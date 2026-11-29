@@ -288,4 +288,17 @@
     <string name="subs_fail_blocked">Subtitles not saved: YouTube did not provide the %1$s subtitles for this video.</string>
     <string name="subs_fail_generic">Subtitles not saved (%1$s). The video itself is fine.</string>
     <string name="menu_glass_title">Options</string>
+    <string name="subs_tap_change">tap to change</string>
+    <string name="sel_all">Select all</string>
+    <string name="sel_count">%1$d selected</string>
+    <string name="sel_trash_title">Move %1$d files to the trash?</string>
+    <string name="sel_forever_title">Delete %1$d files forever?</string>
+    <string name="sel_moved">%1$d moved to the trash</string>
+    <string name="sel_restored">%1$d restored</string>
+    <string name="player_audio_only">Audio only</string>
+    <string name="player_fullscreen">Fullscreen</string>
+    <string name="mode_repeat">Repeat</string>
+    <string name="mode_order">In order</string>
+    <string name="mode_shuffle">Shuffle</string>
+    <string name="mode_once">Play once</string>
 </resources>

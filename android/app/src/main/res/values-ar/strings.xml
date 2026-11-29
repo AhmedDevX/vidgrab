@@ -288,4 +288,17 @@
     <string name="subs_fail_blocked">لم تُحفظ الترجمة: يوتيوب لم يوفّر ترجمة %1$s لهذا الفيديو.</string>
     <string name="subs_fail_generic">لم تُحفظ الترجمة (%1$s). الفيديو نفسه سليم.</string>
     <string name="menu_glass_title">خيارات</string>
+    <string name="subs_tap_change">اضغط للتغيير</string>
+    <string name="sel_all">تحديد الكل</string>
+    <string name="sel_count">تم تحديد %1$d</string>
+    <string name="sel_trash_title">نقل %1$d ملفات إلى سلة المحذوفات؟</string>
+    <string name="sel_forever_title">حذف %1$d ملفات نهائيا؟</string>
+    <string name="sel_moved">تم نقل %1$d إلى سلة المحذوفات</string>
+    <string name="sel_restored">تمت استعادة %1$d</string>
+    <string name="player_audio_only">صوت فقط</string>
+    <string name="player_fullscreen">ملء الشاشة</string>
+    <string name="mode_repeat">تكرار</string>
+    <string name="mode_order">بالترتيب</string>
+    <string name="mode_shuffle">عشوائي</string>
+    <string name="mode_once">مرة واحدة</string>
 </resources>

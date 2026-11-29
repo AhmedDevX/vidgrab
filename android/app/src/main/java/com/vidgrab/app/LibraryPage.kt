@@ -57,6 +57,13 @@ class LibraryPage(private val context: Context) {
         activeText.text = ProgressText.friendly(context, s)
     }
     private var showTrash = false
+    // Multi-select: long-press a row to start, tap rows to add or remove.
+    private var selecting = false
+    private val selected = linkedSetOf<String>()
+    private lateinit var selBar: LinearLayout
+    private val selCount = TextView(context)
+    private lateinit var selRestoreOrTrash: Button
+    private lateinit var selDeleteForever: Button
     private var sort = Sort.NEWEST
     private lateinit var typeBar: View
     private lateinit var sortBtn: Button
@@ -198,6 +205,28 @@ class LibraryPage(private val context: Context) {
             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
             addView(emptyTrashBtn)
         })
+        selBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (6 * dp).toInt())
+            visibility = View.GONE
+        }
+        selCount.apply { textSize = 14f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context)) }
+        selBar.addView(selCount, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (6 * dp).toInt() })
+        fun selBtn(text: Int, onClick: () -> Unit): Button = toolBtn { onClick() }.apply {
+            this.text = context.getString(text); visibility = View.VISIBLE
+        }
+        val btnAll = selBtn(R.string.sel_all) {
+            val all = shownNow.map { it.uri.toString() }
+            if (selected.containsAll(all)) selected.clear() else selected.addAll(all)
+            render()
+        }
+        selRestoreOrTrash = selBtn(R.string.lib_delete) { moveSelected() }
+        selDeleteForever = selBtn(R.string.lib_delete_forever) { deleteSelectedForever() }
+        val btnShare = selBtn(R.string.menu_share) { shareSelected() }
+        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; selected.clear(); render() }
+        for (b in listOf(btnAll, btnShare, selRestoreOrTrash, selDeleteForever, btnCancel))
+            selBar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (4 * dp).toInt() })
+        root.addView(selBar)
         activeCard.apply {
             background = GradientDrawable().apply {
                 cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
@@ -275,6 +304,13 @@ class LibraryPage(private val context: Context) {
             Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type })
         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
             else context.getString(R.string.lib_trash) + " " + trashItems.size
+        // Forget selected files that no longer exist (deleted or moved).
+        val existing = (items + trashItems).map { it.uri.toString() }.toSet()
+        selected.retainAll(existing)
+        selBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        selCount.text = context.getString(R.string.sel_count, selected.size)
+        selRestoreOrTrash.text = context.getString(if (showTrash) R.string.lib_restore else R.string.lib_delete)
+        selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
         val source = if (showTrash) trashItems else filter(items, filter)
         val shown = sorted(source.filter {
             query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort)
@@ -300,8 +336,18 @@ class LibraryPage(private val context: Context) {
         fun px(n: Int) = (n * dp).toInt()
         val card = MaterialCardView(context).apply {
             isClickable = true; isFocusable = true
-            setOnClickListener { if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item) }
-            setOnLongClickListener { if (showTrash) confirmDeleteForever(item) else confirmDelete(item); true }
+            setOnClickListener {
+                if (selecting) toggleSelected(item)
+                else if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item)
+            }
+            setOnLongClickListener {
+                if (selecting) toggleSelected(item) else { selecting = true; selected.clear(); selected.add(item.uri.toString()); render() }
+                true
+            }
+            if (selecting && item.uri.toString() in selected) {
+                strokeColor = 0xFFD9BC90.toInt(); strokeWidth = px(2)
+                setCardBackgroundColor(0x33D9BC90)
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(px(16), px(5), px(16), px(5)) }
@@ -380,6 +426,18 @@ class LibraryPage(private val context: Context) {
                 GlassMenu.show(context, item.name, entries)
             }
         }
+        if (selecting) {
+            // Selection mode: a round check mark instead of the menu button.
+            val on = item.uri.toString() in selected
+            more.setOnClickListener { toggleSelected(item) }
+            more.setImageResource(if (on) R.drawable.ic_play else R.drawable.ic_more)
+            more.setColorFilter(if (on) 0xFF2A1F14.toInt() else sub)
+            more.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
+            }
+            more.setImageDrawable(null)
+        }
         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
         card.addView(row)
         return card
@@ -433,6 +491,68 @@ class LibraryPage(private val context: Context) {
             Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
         }
         refresh()
+    }
+
+    private fun toggleSelected(item: LibItem) {
+        val k = item.uri.toString()
+        if (!selected.add(k)) selected.remove(k)
+        render()
+    }
+
+    private fun selectedItems(): List<LibItem> =
+        (items + trashItems).filter { it.uri.toString() in selected }
+
+    private fun finishSelection() { selecting = false; selected.clear(); refresh() }
+
+    /** Delete (to trash) or restore every selected file, after one confirmation. */
+    private fun moveSelected() {
+        val list = selectedItems()
+        if (list.isEmpty()) return
+        val toPath = if (showTrash) LIVE_PATH else TRASH_PATH
+        val go = {
+            var ok = 0
+            for (it in list) {
+                try {
+                    val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, toPath) }
+                    if (context.contentResolver.update(it.uri, v, null, null) > 0) ok++
+                } catch (_: Exception) {}
+            }
+            Toast.makeText(context, context.getString(if (showTrash) R.string.sel_restored else R.string.sel_moved, ok), Toast.LENGTH_SHORT).show()
+            finishSelection()
+        }
+        if (showTrash) { go(); return }
+        AlertDialog.Builder(context)
+            .setTitle(context.getString(R.string.sel_trash_title, list.size))
+            .setPositiveButton(R.string.lib_move_to_trash) { _, _ -> go() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun deleteSelectedForever() {
+        val list = selectedItems()
+        if (list.isEmpty()) return
+        AlertDialog.Builder(context)
+            .setTitle(context.getString(R.string.sel_forever_title, list.size))
+            .setMessage(R.string.lib_empty_trash_confirm)
+            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
+                list.forEach { try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {} }
+                finishSelection()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun shareSelected() {
+        val list = selectedItems()
+        if (list.isEmpty()) return
+        try {
+            val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(list.map { it.uri }))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            Toast.makeText(context, R.string.lib_cannot_open, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun confirmDelete(it: LibItem) {

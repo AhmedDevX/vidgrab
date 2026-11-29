@@ -663,7 +663,7 @@ class MainActivity : AppCompatActivity() {
         val row = subRow ?: return
         val q = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)]
         row.visibility = if (subInfo?.any == true && !q.audioOnly && playlistPicked == null) View.VISIBLE else View.GONE
-        subValue?.text = describeSub(subSel)
+        subValue?.text = describeSub(subSel) + "  \u00b7  " + getString(R.string.subs_tap_change)
     }
 
     /** A glass row under the quality list: tap to choose subtitles for this video. */
@@ -680,6 +680,8 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showSubtitlePicker() }
         }
         val line = LinearLayout(this).apply {
+            isClickable = true; isFocusable = true
+            setOnClickListener { showSubtitlePicker() }
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(px(18), px(14), px(18), px(14))
@@ -705,34 +707,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSubtitlePicker() {
         val info = subInfo ?: return
-        val entries = mutableListOf<Pair<String, () -> Unit>>()
-        entries += getString(R.string.subs_none) to { subSel = null; refreshSubRow() }
-        if (info.real.isNotEmpty()) entries += getString(R.string.subs_type_real) to
-            { pickSubLanguage(Subs.sortedByName(info.real), SubKind.REAL, false) }
-        if (info.autoOrig.isNotEmpty()) entries += getString(R.string.subs_type_auto) to
-            { pickSubLanguage(info.autoOrig, SubKind.AUTO, true) }
-        if (info.autoTranslated.isNotEmpty()) entries += getString(R.string.subs_type_translated) to
-            { pickSubLanguage(Subs.sortedByName(info.autoTranslated), SubKind.AUTO, false) }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.subs_title)
-            .setItems(entries.map { it.first }.toTypedArray()) { _, which -> entries[which].second() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun pickSubLanguage(codes: List<String>, kind: SubKind, original: Boolean) {
-        val labels = codes.map { Subs.languageName(it) + if (original) " (${getString(R.string.subs_auto_tag)})" else "" }
-        AlertDialog.Builder(this)
-            .setTitle(when {
-                kind == SubKind.REAL -> R.string.subs_type_real
-                original -> R.string.subs_type_auto
-                else -> R.string.subs_type_translated
-            })
-            .setItems(labels.toTypedArray()) { _, which ->
-                subSel = SubSel(kind, codes[which]); refreshSubRow()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        SubtitleChooser.show(this, info) { subSel = it; refreshSubRow() }
     }
 
     // ------------------------------------------------- shared settings card bits

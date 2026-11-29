@@ -2,6 +2,14 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.0
+- Player: the fullscreen button rotates to landscape with hidden system bars and back to portrait on exit.
+- Player: one mode button cycles Repeat, In order, Shuffle, Play once (tied to the Player settings).
+- Player: "Audio only" button turns the picture off and keeps the sound of the same file (no conversion, no background playback).
+- Downloads: long-press a file to select several, then Delete, Share or Select all. In the trash: Restore or Delete forever.
+- Subtitles: the chooser is now a glass list opened from the Subtitles row (Download page and YouTube picker); the row shows the chosen value.
+- Video player: double-tap the right side to skip forward 10 s, the left side to skip back 10 s, with a small animated indicator. Single tap still shows or hides the controls.
+
 ## v1.4.9
 - Progress card shows friendly steps (Preparing, Downloading, Merging, Finishing) with an animated bar instead of raw yt-dlp text. Errors show a plain message, with the technical details behind a Copy details button.
 - Subtitles: auto-generated captions are now kept as .srt, a failed subtitle step no longer drops the video, a second try fetches subtitles alone, and the app says "Subtitles saved: Arabic" or the reason it failed.

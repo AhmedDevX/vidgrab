@@ -119,7 +119,7 @@ object QualityPicker {
             rows.forEachIndexed { k, v -> setRowStyle(act, v, k == qi) }
             val audio = QUALITIES[qi].audioOnly
             subRow.visibility = if (audio || (done && info?.any != true)) View.GONE else View.VISIBLE
-            subValue?.text = if (!done) act.getString(R.string.subs_checking) else describe(sel)
+            subValue?.text = if (!done) act.getString(R.string.subs_checking) else describe(sel) + "  \u00b7  " + act.getString(R.string.subs_tap_change)
         }
 
         QUALITIES.forEachIndexed { i, q ->
@@ -132,23 +132,7 @@ object QualityPicker {
         subValue = ((subRow.getChildAt(1) as LinearLayout).getChildAt(1)) as TextView
         subRow.setOnClickListener {
             val i = info ?: return@setOnClickListener
-            val entries = mutableListOf<Pair<String, () -> Unit>>()
-            fun pick(codes: List<String>, kind: SubKind, original: Boolean, title: Int) {
-                val labels = codes.map { Subs.languageName(it) + if (original) " (${act.getString(R.string.subs_auto_tag)})" else "" }
-                AlertDialog.Builder(act).setTitle(title)
-                    .setItems(labels.toTypedArray()) { _, w -> sel = SubSel(kind, codes[w]); refresh() }
-                    .setNegativeButton(android.R.string.cancel, null).show()
-            }
-            entries += act.getString(R.string.subs_none) to { sel = null; refresh() }
-            if (i.real.isNotEmpty()) entries += act.getString(R.string.subs_type_real) to
-                { pick(Subs.sortedByName(i.real), SubKind.REAL, false, R.string.subs_type_real) }
-            if (i.autoOrig.isNotEmpty()) entries += act.getString(R.string.subs_type_auto) to
-                { pick(i.autoOrig, SubKind.AUTO, true, R.string.subs_type_auto) }
-            if (i.autoTranslated.isNotEmpty()) entries += act.getString(R.string.subs_type_translated) to
-                { pick(Subs.sortedByName(i.autoTranslated), SubKind.AUTO, false, R.string.subs_type_translated) }
-            AlertDialog.Builder(act).setTitle(R.string.subs_title)
-                .setItems(entries.map { it.first }.toTypedArray()) { _, w -> entries[w].second() }
-                .setNegativeButton(android.R.string.cancel, null).show()
+            SubtitleChooser.show(act, i) { sel = it; refresh() }
         }
         col.addView(subRow)
         refresh()
