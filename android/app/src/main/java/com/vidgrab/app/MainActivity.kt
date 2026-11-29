@@ -773,7 +773,7 @@ class MainActivity : AppCompatActivity() {
             iconTint = android.content.res.ColorStateList.valueOf(Ui.primaryText(this@MainActivity))
             setTextColor(Ui.primaryText(this@MainActivity))
             cornerRadius = (26 * dp).toInt()
-            setOnClickListener { showOnly(findViewById(R.id.pageBrowse)) }
+            setOnClickListener { showOnly(this@MainActivity.findViewById<View>(R.id.pageBrowse)) }
         }
         col.addView(browseBtn, minOf(2, col.childCount), LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = px(12); bottomMargin = px(4)

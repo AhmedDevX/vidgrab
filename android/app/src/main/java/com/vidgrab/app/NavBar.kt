@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -62,7 +63,13 @@ class NavBar(
                 setImageResource(it.icon)
                 tag = "icon"
             }
-            cell.addView(icon, LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt()))
+            // Each icon sits on a round frosted-glass circle.
+            val circle = FrameLayout(context).apply {
+                tag = "circle"
+                background = glassCircle(false, Color.WHITE)
+            }
+            circle.addView(icon, FrameLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt(), Gravity.CENTER))
+            cell.addView(circle, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
             val label = TextView(context).apply {
                 text = context.getString(it.label)
                 textSize = 10f
@@ -81,6 +88,18 @@ class NavBar(
         view.addView(row)
     }
 
+    private fun glassCircle(on: Boolean, accent: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        val d = context.resources.displayMetrics.density
+        if (on) {
+            setColor(ColorUtils.setAlphaComponent(accent, 0x38))
+            setStroke(d.toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(accent, 0x99))
+        } else {
+            setColor(0x1AFFFFFF)
+            setStroke(d.toInt().coerceAtLeast(1), 0x2EFFFFFF)
+        }
+    }
+
     fun select(index: Int) {
         if (index == selected) { onSelect(index); return }   // re-tap or programmatic return shows the page again
         selected = index
@@ -90,6 +109,7 @@ class NavBar(
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")
             val label = cell.findViewWithTag<TextView>("label")
+            cell.findViewWithTag<View>("circle").background = glassCircle(on, primary)
             icon.setColorFilter(if (on) primary else inactive)
             label.setTextColor(if (on) primary else inactive)
             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()

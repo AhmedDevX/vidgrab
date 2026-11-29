@@ -323,7 +323,7 @@ class BrowserPage(
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") -> t
             t.contains('.') && !t.contains(' ') -> "https://$t"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(t)
+            else -> "https://www.google.com/search?q=" + Uri.encode(t)
         }
         web.loadUrl(url)
     }
