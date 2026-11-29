@@ -225,13 +225,7 @@
     <string name="lyrics_cover">Cover</string>
     <string name="lyrics_none">No lyrics found for this song</string>
     <string name="home_tagline">Paste a link, get your file.</string>
-    <string name="home_fast">Fast</string>
-    <string name="home_organized">Organized</string>
-    <string name="home_free">Free</string>
-    <string name="home_c1_title">Direct links</string>
-    <string name="home_c1_body">Paste a direct link to a file (video, audio, image, PDF, zip...) and VidGrab downloads it. Files go to Downloads.</string>
-    <string name="home_c2_title">Video sites</string>
-    <string name="home_c2_body">Paste a YouTube link, or a link from many other video sites, then pick the quality you want.</string>
-    <string name="home_c3_title">Audio and playlists</string>
-    <string name="home_c3_body">Save audio as MP3 or M4A, and pick which videos to download from a playlist.</string>
+    <string name="tab_share">Share</string>
+    <string name="icon_glass">Glass</string>
+    <string name="icon_glass_dark">Smoke glass</string>
 </resources>

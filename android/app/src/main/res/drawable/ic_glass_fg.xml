@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- frosted download arrow: translucent fill, bright glass edge -->
+    <path
+        android:fillColor="#59FFFFFF"
+        android:strokeColor="#E6FFFFFF"
+        android:strokeWidth="1.4"
+        android:strokeLineJoin="round"
+        android:pathData="M50,32 h8 v20 h11 L54,68 L39,52 h11 z" />
+    <!-- frosted tray bar -->
+    <path
+        android:fillColor="#40FFFFFF"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeWidth="1.4"
+        android:strokeLineJoin="round"
+        android:pathData="M36,74 h36 v6 h-36 z" />
+    <!-- top-left shine on the arrow shaft -->
+    <path
+        android:fillColor="#80FFFFFF"
+        android:pathData="M51.5,33.5 h2 v17 h-2 z" />
+</vector>

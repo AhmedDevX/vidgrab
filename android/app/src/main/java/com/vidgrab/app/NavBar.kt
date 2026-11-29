@@ -82,7 +82,7 @@ class NavBar(
     }
 
     fun select(index: Int) {
-        if (index == selected) return
+        if (index == selected) { onSelect(index); return }   // re-tap or programmatic return shows the page again
         selected = index
         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
         val inactive = 0xFF8E8A86.toInt()

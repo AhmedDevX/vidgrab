@@ -71,6 +71,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var qualityGroup: android.widget.LinearLayout
     private lateinit var progressBar: ProgressBar
     private var glowBar: GlowProgress? = null
+    private var progressCard: View? = null
+    private var progressRunning = false
     private lateinit var statusText: TextView
 
     private lateinit var filesLabel: TextView
@@ -146,7 +148,8 @@ class MainActivity : AppCompatActivity() {
 
     private val iconAliases = listOf(
         "IconSand" to R.string.icon_sand, "IconOcean" to R.string.icon_ocean, "IconRose" to R.string.icon_rose,
-        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark)
+        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark,
+        "IconGlass" to R.string.icon_glass, "IconGlassDark" to R.string.icon_glass_dark)
 
     private fun aliasEnabled(name: String): Boolean {
         val st = packageManager.getComponentEnabledSetting(android.content.ComponentName(this, "com.vidgrab.app.$name"))
@@ -211,6 +214,8 @@ class MainActivity : AppCompatActivity() {
                 addView(glowBar, LinearLayout.LayoutParams(-1, -2))
                 addView(statusText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
             }
+            card.visibility = View.GONE
+            progressCard = card
             col.addView(card, at, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * dp).toInt() })
         }
         filesLabel = findViewById(R.id.filesLabel)
@@ -342,7 +347,13 @@ class MainActivity : AppCompatActivity() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
-        if (onBrowse && browser?.onBack() == true) return
+        if (onBrowse) {
+            if (browser?.onBack() == true) return
+            navBar.select(0); return      // leave Browse, back to the Download page
+        }
+        val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
+            findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
+        if (onSendOrReceive) { navBar.select(3); return }   // back to the Share hub
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
         if (settingsSub != null) { closeSettingsSub(); return }
@@ -462,36 +473,72 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navBar: NavBar
     private var library: LibraryPage? = null
 
+    private lateinit var allPages: List<View>
+
+    private fun showOnly(page: View) {
+        allPages.forEach { it.visibility = if (it === page) View.VISIBLE else View.GONE }
+        page.alpha = 0f
+        page.animate().alpha(1f).setDuration(180).start()
+    }
+
+    /** Share hub: two big buttons, Send and Receive. */
+    private fun buildSharePage(): View {
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setPadding(px(24), px(24), px(24), px(24))
+            visibility = View.GONE
+        }
+        fun big(icon: Int, label: Int, onClick: () -> Unit) = com.google.android.material.button.MaterialButton(this).apply {
+            text = getString(label); textSize = 18f
+            setIconResource(icon); iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START
+            iconSize = px(28); iconPadding = px(12)
+            cornerRadius = px(30)
+            minimumHeight = px(84)
+            setOnClickListener { onClick() }
+        }
+        col.addView(big(R.drawable.ic_send, R.string.tab_send) {
+            showOnly(findViewById(R.id.pageSend)); ensureDiscovery()
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
+        col.addView(big(R.drawable.ic_inbox, R.string.tab_receive) {
+            showOnly(findViewById(R.id.pageReceive))
+        }, LinearLayout.LayoutParams(-1, -2))
+        (findViewById<View>(R.id.pageBrowse).parent as android.view.ViewGroup).addView(
+            col, android.view.ViewGroup.LayoutParams(-1, -1))
+        return col
+    }
+
     private fun setupBottomNav() {
-        val pages = listOf(
-            findViewById<View>(R.id.pageDownload),
-            findViewById<View>(R.id.pageYoutube),
-            findViewById<View>(R.id.pageLibrary),
-            findViewById<View>(R.id.pageBrowse),
-            findViewById<View>(R.id.pageSend),
-            findViewById<View>(R.id.pageReceive),
-            findViewById<View>(R.id.pageSettings),
-        )
+        val pageShare = buildSharePage()
+        val pageDownload = findViewById<View>(R.id.pageDownload)
+        val pageLibrary = findViewById<View>(R.id.pageLibrary)
+        val pageYoutube = findViewById<View>(R.id.pageYoutube)
+        val pageSettings = findViewById<View>(R.id.pageSettings)
+        allPages = listOf(pageDownload, pageYoutube, pageLibrary, findViewById(R.id.pageBrowse),
+            findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
         youtube = yt
         findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
         val lib = LibraryPage(this).also { it.build() }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
+        // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
         navBar = NavBar(this, listOf(
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
-            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
-            NavBar.Item(R.id.nav_browse, R.drawable.ic_compass, R.string.tab_browse),
-            NavBar.Item(R.id.nav_send, R.drawable.ic_send, R.string.tab_send),
-            NavBar.Item(R.id.nav_receive, R.drawable.ic_inbox, R.string.tab_receive),
+            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
+            NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
         )) { idx ->
-            pages.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
-            pages.getOrNull(idx)?.let { it.alpha = 0f; it.animate().alpha(1f).setDuration(180).start() }
-            if (idx == 1) openYoutubeTab()
-            if (idx == 2) library?.refresh()
-            if (idx == 4) ensureDiscovery()
+            when (idx) {
+                0 -> showOnly(pageDownload)
+                1 -> { showOnly(pageLibrary); library?.refresh() }
+                2 -> { showOnly(pageYoutube); openYoutubeTab() }
+                3 -> showOnly(pageShare)
+                else -> showOnly(pageSettings)
+            }
         }
         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
         navBar.select(0)
@@ -669,7 +716,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(menu, 3)
     }
 
-    /** Empty-home look: big round download button, tagline, Fast/Organized/Free strip and info cards.
+    /** Empty-home look: big round download button and tagline.
      *  Hidden as soon as something is typed or pasted, so it never pushes the quality list down. */
     private fun buildHomeHero() {
         val til = findViewById<View>(R.id.urlLayout) ?: return
@@ -717,45 +764,20 @@ class MainActivity : AppCompatActivity() {
             gravity = android.view.Gravity.CENTER; setTextColor(Ui.secondaryText(this@MainActivity))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18); bottomMargin = px(16) })
 
-        fun glassCard() = com.google.android.material.card.MaterialCardView(this).apply {
-            radius = 26 * dp
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
-        }
-        // Fast / Organized / Free strip
-        val strip = glassCard()
-        val srow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(8), px(16), px(8), px(16)) }
-        for ((ic, label) in listOf(R.drawable.ic_bolt to R.string.home_fast, R.drawable.ic_folder to R.string.home_organized, R.drawable.ic_shield to R.string.home_free)) {
-            srow.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
-                addView(ImageView(context).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
-                    LinearLayout.LayoutParams(px(28), px(28)))
-                addView(TextView(context).apply {
-                    text = getString(label); textSize = 14f; paint.isFakeBoldText = true
-                    setTextColor(Ui.primaryText(this@MainActivity)); setPadding(0, px(6), 0, 0)
-                })
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        strip.addView(srow); block.addView(strip)
-        // Info cards
-        for ((ic, t, b) in listOf(
-            Triple(R.drawable.ic_link, R.string.home_c1_title, R.string.home_c1_body),
-            Triple(R.drawable.ic_play, R.string.home_c2_title, R.string.home_c2_body),
-            Triple(R.drawable.ic_note, R.string.home_c3_title, R.string.home_c3_body))) {
-            val c = glassCard()
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(16), px(18), px(16)) }
-            r.addView(ImageView(this).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
-                LinearLayout.LayoutParams(px(26), px(26)).apply { topMargin = px(2) })
-            val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            tx.addView(TextView(this).apply {
-                text = getString(t); textSize = 17f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(this@MainActivity))
-            })
-            tx.addView(TextView(this).apply {
-                text = getString(b); textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(4), 0, 0)
-            })
-            r.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
-            c.addView(r); block.addView(c)
-        }
         col.addView(block, minOf(1, col.childCount))
+        // Browse lives on the Download page now (it is no longer a bottom tab).
+        val browseBtn = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(R.string.tab_browse)
+            setIconResource(R.drawable.ic_compass)
+            iconTint = android.content.res.ColorStateList.valueOf(Ui.primaryText(this@MainActivity))
+            setTextColor(Ui.primaryText(this@MainActivity))
+            cornerRadius = (26 * dp).toInt()
+            setOnClickListener { showOnly(findViewById(R.id.pageBrowse)) }
+        }
+        col.addView(browseBtn, minOf(2, col.childCount), LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = px(12); bottomMargin = px(4)
+        })
         urlInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable?) {
                 block.visibility = if (e.isNullOrBlank()) View.VISIBLE else View.GONE
@@ -989,7 +1011,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.welcome_title)
             .setMessage(R.string.welcome_body)
             .setPositiveButton(R.string.welcome_open_help) { _, _ ->
-                navBar.select(6)   // Settings tab, where the Help card lives
+                navBar.select(4)   // Settings tab, where the Help card lives
                 showHelp()
             }
             .setNegativeButton(R.string.welcome_close, null)
@@ -1195,6 +1217,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun render(s: ProgressBus.State) {
         progressBar.progress = s.percent.toInt()
+        progressRunning = s.running
+        progressCard?.let { card ->
+            if (s.running || s.error != null) card.visibility = View.VISIBLE
+            else if (s.done) {
+                card.visibility = View.VISIBLE
+                card.postDelayed({ if (!progressRunning) card.visibility = View.GONE }, 3000)
+            } else card.visibility = View.GONE
+        }
         glowBar?.setTarget(if (s.done) 100f else s.percent)
         statusText.text = when {
             s.error != null -> "Failed: ${s.error}"

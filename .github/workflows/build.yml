@@ -162,10 +162,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r windows/requirements.txt
 
+      - name: Stamp the version into the app (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: Set-Content -Path windows/vidgrab_version.py -Value "VERSION = '$env:GITHUB_REF_NAME'"
+
       - name: Run tests
         run: |
           cd windows
-          python -m pytest test_core.py test_share.py
+          python -m pytest test_core.py test_share.py test_update.py
           python test_transfer.py
 
       - name: Build VidGrab.exe

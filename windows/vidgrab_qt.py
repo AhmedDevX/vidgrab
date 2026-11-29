@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
 import vidgrab_core as core
 import vidgrab_share as share
 import vidgrab_transfer as transfer
+import vidgrab_update as updater
+from vidgrab_version import VERSION
 from vidgrab_i18n import I18N
 
 DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VidGrab")
@@ -224,6 +226,10 @@ class Bridge(QObject):
     searchDone = Signal(object)
     sizes = Signal(object)
     searchError = Signal(str)
+    updateFound = Signal(object)
+    updateProgress = Signal(int)
+    updateReady = Signal(str)
+    updateFailed = Signal(str)
 
 
 class TransferUICallbacks(transfer.TransferUI):
@@ -335,6 +341,73 @@ class OfferDialog(QDialog):
         self.accept()
 
 
+class UpdateDialog(QDialog):
+    """Glass-style "update available" prompt. Update downloads the new Windows
+    zip, checks it, then replaces the app files and restarts (or, if this copy
+    cannot replace itself, shows the zip in Explorer)."""
+
+    def __init__(self, parent, info: dict):
+        super().__init__(parent)
+        p = PALETTES[parent.theme]
+        self.info = info
+        self.setStyleSheet(parent.styleSheet() + (
+            f"QDialog {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
+            f"stop:0 {p['glass_grad'][0]}, stop:1 {p['glass_grad'][1]});"
+            f" border: 1px solid {p['border']}; border-radius: 22px; }}"))
+        self.setWindowTitle(I18N.t("upd_title"))
+        self.setMinimumWidth(400)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(26, 24, 26, 22)
+        lay.setSpacing(12)
+        title = QLabel(I18N.t("upd_title"))
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {p['accent']};")
+        lay.addWidget(title)
+        self.msg = QLabel(I18N.t("upd_body", new=info["tag"], cur=VERSION))
+        self.msg.setWordWrap(True)
+        self.msg.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.msg)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setVisible(False)
+        lay.addWidget(self.bar)
+        row = QHBoxLayout()
+        self.later = QPushButton(I18N.t("upd_later"))
+        self.go = QPushButton(I18N.t("upd_now"))
+        self.go.setStyleSheet(f"background: {p['accent']}; color: {p['on_accent']}; border-radius: 16px;")
+        self.later.clicked.connect(self.reject)
+        self.go.clicked.connect(self._start)
+        row.addWidget(self.later)
+        row.addWidget(self.go)
+        lay.addLayout(row)
+
+    def _start(self):
+        self.go.setEnabled(False)
+        self.later.setEnabled(False)
+        self.bar.setVisible(True)
+        self.msg.setText(I18N.t("upd_downloading", pct=0))
+        bridge = self.parent().bridge
+        asset = self.info["asset"]
+
+        def work():
+            try:
+                path = updater.download(
+                    asset, lambda got, total: bridge.updateProgress.emit(int(got * 100 / total) if total else 0))
+                bridge.updateReady.emit(path)
+            except Exception as e:
+                bridge.updateFailed.emit(str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_progress(self, pct: int):
+        self.bar.setValue(pct)
+        self.msg.setText(I18N.t("upd_downloading", pct=pct))
+
+    def on_failed(self, err: str):
+        self.msg.setText(I18N.t("upd_failed", error=err))
+        self.bar.setVisible(False)
+        self.later.setEnabled(True)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -357,6 +430,45 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._apply_language(first=True)
         self._wire_bridge()
+        self._update_dialog = None
+        self._wire_update()
+
+    # ------------------------------------------------------------- update
+
+    def _wire_update(self):
+        self.bridge.updateFound.connect(self._show_update)
+        self.bridge.updateProgress.connect(lambda v: self._update_dialog and self._update_dialog.on_progress(v))
+        self.bridge.updateFailed.connect(lambda e: self._update_dialog and self._update_dialog.on_failed(e))
+        self.bridge.updateReady.connect(self._update_ready)
+        if os.environ.get("VIDGRAB_SHOT") or updater.parse_version(VERSION) is None:
+            return          # screenshots and local "dev" runs never check
+        def check():
+            info = updater.check_latest(VERSION)
+            if info:
+                self.bridge.updateFound.emit(info)
+        QTimer.singleShot(2500, lambda: threading.Thread(target=check, daemon=True).start())
+
+    def _show_update(self, info):
+        self._update_dialog = UpdateDialog(self, info)
+        self._update_dialog.exec()
+        self._update_dialog = None
+
+    def _update_ready(self, path: str):
+        dlg = self._update_dialog
+        if dlg is None:
+            return
+        try:
+            if updater.can_self_replace():
+                updater.apply_update(path)
+                dlg.msg.setText(I18N.t("upd_restart"))
+                QTimer.singleShot(800, QApplication.instance().quit)
+            else:
+                updater.show_in_folder(path)
+                dlg.msg.setText(I18N.t("upd_manual"))
+                dlg.bar.setVisible(False)
+                dlg.later.setEnabled(True)
+        except Exception as e:
+            dlg.on_failed(str(e))
 
     # ------------------------------------------------------------- build
 

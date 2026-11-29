@@ -225,13 +225,7 @@
     <string name="lyrics_cover">الغلاف</string>
     <string name="lyrics_none">لا توجد كلمات لهذه الأغنية</string>
     <string name="home_tagline">الصق الرابط، واحصل على ملفك.</string>
-    <string name="home_fast">سريع</string>
-    <string name="home_organized">منظم</string>
-    <string name="home_free">مجاني</string>
-    <string name="home_c1_title">روابط مباشرة</string>
-    <string name="home_c1_body">الصق رابطا مباشرا لملف (فيديو، صوت، صورة، PDF، zip...) وسيحمله VidGrab. تجد الملفات في التنزيلات.</string>
-    <string name="home_c2_title">مواقع الفيديو</string>
-    <string name="home_c2_body">الصق رابط يوتيوب أو رابطا من مواقع فيديو أخرى كثيرة، ثم اختر الجودة التي تريدها.</string>
-    <string name="home_c3_title">الصوت وقوائم التشغيل</string>
-    <string name="home_c3_body">احفظ الصوت بصيغة MP3 أو M4A، واختر الفيديوهات التي تريد تحميلها من قائمة التشغيل.</string>
+    <string name="tab_share">مشاركة</string>
+    <string name="icon_glass">زجاجي</string>
+    <string name="icon_glass_dark">زجاج دخاني</string>
 </resources>

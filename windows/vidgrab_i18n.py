@@ -148,6 +148,14 @@ STRINGS = {
     "theme_glass": {"en": "Glass", "ar": "زجاجي"},
     "language": {"en": "Language", "ar": "اللغة"},
     "downloads_to": {"en": "Downloads go to: {path}", "ar": "التحميلات إلى: {path}"},
+    "upd_title": {"en": "Update available", "ar": "يوجد تحديث"},
+    "upd_body": {"en": "VidGrab {new} is ready. You have {cur}.", "ar": "الإصدار {new} من فيدجراب جاهز. عندك {cur}."},
+    "upd_now": {"en": "Update", "ar": "تحديث"},
+    "upd_later": {"en": "Later", "ar": "لاحقاً"},
+    "upd_downloading": {"en": "Downloading... {pct}%", "ar": "جاري التحميل... {pct}%"},
+    "upd_restart": {"en": "Update downloaded. VidGrab will close and reopen.", "ar": "تم تحميل التحديث. سيُغلق فيدجراب ويفتح من جديد."},
+    "upd_manual": {"en": "Update downloaded. Unzip it over your VidGrab folder, then start VidGrab again.", "ar": "تم تحميل التحديث. فك الضغط فوق مجلد فيدجراب ثم شغل فيدجراب من جديد."},
+    "upd_failed": {"en": "Update failed: {error}", "ar": "فشل التحديث: {error}"},
 }
 
 

@@ -26,3 +26,4 @@ Thumbs.db
 # fetched ffmpeg binaries (see windows/vendor/README.md)
 windows/vendor/ffmpeg.exe
 windows/vendor/ffprobe.exe
+windows/*.zip
