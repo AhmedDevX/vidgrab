@@ -48,6 +48,11 @@ class PlayerActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var ticker: Runnable? = null
     private var nameView: TextView? = null
+    private var lyricLines: List<Covers.Line> = emptyList()
+    private var lyricViews: List<TextView> = emptyList()
+    private var lyricScroll: android.widget.ScrollView? = null
+    private var lyricBox: LinearLayout? = null
+    private var lyricIdx = -1
     private var queueUris: List<String> = emptyList()
     private var queueNames: List<String> = emptyList()
     private var queueIdx = -1
@@ -194,18 +199,78 @@ class PlayerActivity : AppCompatActivity() {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
         }
-        cover.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt())
-        }, FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
+        val uri = intent.data
+        val art = if (uri != null) Covers.loadCover(this, uri, name, 900) else null
+        if (art != null) {
+            cover.clipToOutline = true
+            cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) },
+                FrameLayout.LayoutParams(-1, -1))
+        } else {
+            cover.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt())
+            }, FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
+        }
         root.addView(cover, FrameLayout.LayoutParams(px(240), px(240), Gravity.CENTER_HORIZONTAL or Gravity.TOP)
             .apply { topMargin = px(150) })
-        root.addView(TextView(this).apply {
+        val title = TextView(this).apply {
             text = name; textSize = 18f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             textDirection = View.TEXT_DIRECTION_LTR
-        }, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+        }
+        root.addView(title, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
             .apply { setMargins(px(28), px(420), px(28), 0) })
+
+        // Lyrics: synced if the text has [mm:ss] stamps, otherwise plain scrolling text.
+        val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
+        lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(8), px(8), px(8)) }
+        fun lyricText(s: String, big: Boolean) = TextView(this).apply {
+            this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
+            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
+        }
+        lyricViews = if (text == null) {
+            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
+        } else if (lyricLines.isNotEmpty()) {
+            lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
+        } else {
+            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
+        }
+        val scroll = android.widget.ScrollView(this).apply { visibility = View.GONE; addView(box) }
+        lyricScroll = scroll; lyricBox = box
+        root.addView(scroll, FrameLayout.LayoutParams(-1, px(340), Gravity.TOP).apply { setMargins(px(24), px(110), px(24), 0) })
+        val pill = TextView(this).apply {
+            this.text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
+            setTextColor(Color.WHITE); background = glass(20)
+            setPadding(px(22), px(8), px(22), px(8))
+            setOnClickListener {
+                val show = scroll.visibility != View.VISIBLE
+                scroll.visibility = if (show) View.VISIBLE else View.GONE
+                cover.visibility = if (show) View.GONE else View.VISIBLE
+                title.visibility = if (show) View.GONE else View.VISIBLE
+                this.text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
+                lyricIdx = -1
+            }
+        }
+        root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP)
+            .apply { topMargin = px(480) })
+    }
+
+    /** Highlights the current synced line and keeps it in view. */
+    private fun updateLyrics(posMs: Long) {
+        if (lyricLines.isEmpty() || lyricScroll?.visibility != View.VISIBLE) return
+        var idx = -1
+        for (i in lyricLines.indices) if (lyricLines[i].ms <= posMs) idx = i else break
+        if (idx == lyricIdx) return
+        lyricIdx = idx
+        lyricViews.forEachIndexed { i, v ->
+            v.setTextColor(if (i == idx) Color.WHITE else 0x88FFFFFF.toInt())
+            v.paint.isFakeBoldText = i == idx
+        }
+        if (idx >= 0) {
+            val v = lyricViews[idx]
+            lyricScroll?.smoothScrollTo(0, (v.top - px(120)).coerceAtLeast(0))
+        }
     }
 
     private fun buildPanel(root: FrameLayout, p: ExoPlayer, video: Boolean, pv: PlayerView?, top: View) {
@@ -304,6 +369,7 @@ class PlayerActivity : AppCompatActivity() {
                     cur.text = clock(p.currentPosition)
                     rem.text = "-" + clock(d - p.currentPosition)
                 }
+                updateLyrics(p.currentPosition)
                 handler.postDelayed(this, 500)
             }
         }

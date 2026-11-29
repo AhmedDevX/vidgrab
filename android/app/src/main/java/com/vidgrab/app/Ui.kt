@@ -18,6 +18,7 @@ object Ui {
     fun background(ctx: Context): Drawable {
         val t = themeName(ctx)
         if (t == "custom") return customBackground(ctx)
+        if (t == "photo") photoBackground(ctx)?.let { return it }
         val (top, bottom, glowA, glowB) = when (t) {
             "light" -> listOf(0xFFFAF6EF.toInt(), 0xFFEDE3D3.toInt(), 0x338A6D4F, 0x33C9A97A)
             "glass" -> listOf(0xFF1A1315.toInt(), 0xFF3A2B2E.toInt(), 0x66C9A0A0, 0x55D9B38C)
@@ -35,6 +36,31 @@ object Ui {
         // glow A top-left, glow B bottom-right
         a.setGradientCenter(0.1f, 0.12f); b.setGradientCenter(0.9f, 0.8f)
         return layers
+    }
+
+    private var photoCache: Pair<Long, android.graphics.Bitmap>? = null
+
+    fun photoFile(ctx: Context) = java.io.File(ctx.filesDir, "bg.jpg")
+
+    /** The user's own photo, cropped to the screen shape, under a dark veil so text stays readable. */
+    private fun photoBackground(ctx: Context): Drawable? {
+        val f = photoFile(ctx)
+        if (!f.exists()) return null
+        var c = photoCache
+        if (c == null || c.first != f.lastModified()) {
+            val src = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return null
+            val dm = ctx.resources.displayMetrics
+            val tw = dm.widthPixels; val th = dm.heightPixels
+            val scale = maxOf(tw / src.width.toFloat(), th / src.height.toFloat())
+            val sw = (src.width * scale).toInt().coerceAtLeast(tw); val sh = (src.height * scale).toInt().coerceAtLeast(th)
+            val scaled = android.graphics.Bitmap.createScaledBitmap(src, sw, sh, true)
+            val out = android.graphics.Bitmap.createBitmap(scaled, (sw - tw) / 2, (sh - th) / 2, tw, th)
+            c = f.lastModified() to out
+            photoCache = c
+        }
+        return LayerDrawable(arrayOf(
+            android.graphics.drawable.BitmapDrawable(ctx.resources, c.second),
+            android.graphics.drawable.ColorDrawable(0xA6000000.toInt())))
     }
 
     /** The accent picked on the colour wheel, or null when no custom colour is set. */

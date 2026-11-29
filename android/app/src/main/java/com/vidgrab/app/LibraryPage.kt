@@ -44,6 +44,17 @@ class LibraryPage(private val context: Context) {
     private var query: String = ""
     private var trashItems: List<LibItem> = emptyList()
     private var shownNow: List<LibItem> = emptyList()
+    private val activeCard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+    private val activeText = TextView(context)
+    private val activeBar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Live progress of the download that is running now (the app downloads one at a time; batches show [3/20]). */
+    fun showActive(s: ProgressBus.State) {
+        activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
+        activeBar.progress = s.percent.toInt()
+        activeText.text = "${s.percent.toInt()}%  ${s.line}"
+    }
     private var showTrash = false
     private var sort = Sort.NEWEST
     private lateinit var typeBar: View
@@ -183,6 +194,30 @@ class LibraryPage(private val context: Context) {
             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
             addView(emptyTrashBtn)
         })
+        activeCard.apply {
+            background = GradientDrawable().apply {
+                cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
+                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+            }
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+            addView(TextView(context).apply {
+                text = context.getString(R.string.lib_active); textSize = 14f; paint.isFakeBoldText = true
+                setTextColor(Ui.primaryText(context))
+            })
+            activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
+            addView(activeText)
+            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
+            addView(Button(context).apply {
+                text = context.getString(android.R.string.cancel)
+                isAllCaps = false
+                setOnClickListener {
+                    context.startService(Intent(context, DownloadService::class.java)
+                        .setAction(DownloadService.ACTION_CANCEL))
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (6 * dp).toInt() })
+        }
+        root.addView(activeCard, LinearLayout.LayoutParams(-1, -2)
+            .apply { setMargins((16 * dp).toInt(), (6 * dp).toInt(), (16 * dp).toInt(), (2 * dp).toInt()) })
         empty.apply {
             text = context.getString(R.string.lib_empty)
             gravity = Gravity.CENTER
@@ -287,6 +322,17 @@ class LibraryPage(private val context: Context) {
             setImageResource(iconRes); setColorFilter(0xFF2A1F14.toInt())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
+        if (item.kind == FileKind.AUDIO) {
+            // Cover art (saved thumbnail or embedded picture), loaded off the main thread.
+            tile.clipToOutline = true
+            Thread {
+                val bmp = Covers.loadCover(context, item.uri, item.name, 160)
+                if (bmp != null) ui.post {
+                    tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+                        FrameLayout.LayoutParams(-1, -1))
+                }
+            }.start()
+        }
         row.addView(tile, LinearLayout.LayoutParams(px(52), px(52)))
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(context).apply {

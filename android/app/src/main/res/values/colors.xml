@@ -26,4 +26,8 @@
     <color name="text_secondary">#FF7A6D62</color>
     <color name="glass_card_fill">#26FFFFFF</color>
     <color name="glass_card_stroke">#44E6CDBD</color>
+    <color name="ic_bg_ocean">#2F5D8A</color>
+    <color name="ic_bg_rose">#8A4F5F</color>
+    <color name="ic_bg_green">#3F6B4F</color>
+    <color name="ic_bg_dark">#1A1512</color>
 </resources>

@@ -32,7 +32,9 @@ class DownloadService : Service() {
         const val EXTRA_USER_AGENT = "userAgent"
         const val EXTRA_COOKIE = "cookie"
         const val EXTRA_REFERER = "referer"
+        const val ACTION_CANCEL = "com.vidgrab.app.CANCEL_DOWNLOAD"
         private const val NOTIF_ID = 1
+        @Volatile var cancelRequested = false
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -43,6 +45,12 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            if (!running) { stopSelf(); return START_NOT_STICKY }
+            cancelRequested = true
+            try { YoutubeDL.getInstance().destroyProcessById("vidgrab") } catch (_: Throwable) {}
+            return START_STICKY
+        }
         val url = intent?.getStringExtra(EXTRA_URL)
         val urls = intent?.getStringArrayExtra(EXTRA_URLS)?.toList()?.takeIf { it.isNotEmpty() }
             ?: listOfNotNull(url)
@@ -62,6 +70,7 @@ class DownloadService : Service() {
         startForeground(NOTIF_ID, Notifs.builder(this).setContentTitle("VidGrab downloading").build())
         acquireWakeLock()
         val direct = intent.getBooleanExtra(EXTRA_DIRECT, false)
+        cancelRequested = false
         scope.launch {
             if (direct) doDirectDownload(
                 url,
@@ -105,6 +114,7 @@ class DownloadService : Service() {
                     conn.inputStream.use { ins ->
                         val buf = ByteArray(1024 * 1024)
                         while (true) {
+                            if (cancelRequested) throw IllegalStateException("cancelled")
                             val n = ins.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -140,10 +150,15 @@ class DownloadService : Service() {
                 false, 100f, "Saved to Downloads/VidGrab/$name", done = true))
             notifyDone("Download complete", name)
         } catch (e: Exception) {
-            ProgressBus.post(ProgressBus.State(
-                false, 0f, "", error = e.message ?: e.toString()))
-            notifyDone("Download failed", e.message ?: "unknown error")
+            if (cancelRequested) {
+                ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
+            } else {
+                ProgressBus.post(ProgressBus.State(
+                    false, 0f, "", error = e.message ?: e.toString()))
+                notifyDone("Download failed", e.message ?: "unknown error")
+            }
         } finally {
+            cancelRequested = false
             running = false
             wakeLock?.let { if (it.isHeld) it.release() }
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -170,7 +185,7 @@ class DownloadService : Service() {
                     lastName = downloadOne(u, format, audioOnly, audioFmt)
                     ok++
                 } catch (e: Exception) {
-                    if (urls.size == 1) throw e
+                    if (cancelRequested || urls.size == 1) throw e
                     failed++
                     lastErr = e
                 }
@@ -183,10 +198,17 @@ class DownloadService : Service() {
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
             notifyDone("Download complete", if (urls.size == 1) lastName else summary)
         } catch (e: Exception) {
-            val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
-            ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
-            notifyDone("Download failed", msg.take(200))
+            if (cancelRequested) {
+                // Stopped by the user: remove the partial files and say so, no error.
+                File(cacheDir, "dl").deleteRecursively()
+                ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
+            } else {
+                val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
+                ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
+                notifyDone("Download failed", msg.take(200))
+            }
         } finally {
+            cancelRequested = false
             batchLabel = ""
             running = false
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -232,6 +254,12 @@ class DownloadService : Service() {
                     if (audioOnly) {
                         req.addOption("-x")
                         req.addOption("--audio-format", audioFmt)
+                        // Cover art and uploaded lyrics/subtitles are saved next to the audio; failures are warnings only.
+                        req.addOption("--write-thumbnail")
+                        req.addOption("--convert-thumbnails", "jpg")
+                        req.addOption("--write-subs")
+                        req.addOption("--sub-langs", "en.*,ar.*")
+                        req.addOption("--convert-subs", "lrc")
                     }
                     try {
                         YoutubeDL.getInstance().execute(req, "vidgrab", onProg)
@@ -247,6 +275,7 @@ class DownloadService : Service() {
             try {
                 runWithFormatFallback()
             } catch (first: Exception) {
+                if (cancelRequested) throw first
                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
                 if (nightlyTried) throw first
                 nightlyTried = true
@@ -260,9 +289,10 @@ class DownloadService : Service() {
                 runWithFormatFallback()
             }
 
-            val produced = tmpDir.listFiles()?.maxByOrNull { it.lastModified() }
+            val produced = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("No output file produced")
             val savedName = copyToDownloads(produced)
+            if (audioOnly) Covers.saveSidecars(this, produced, savedName, tmpDir)
             tmpDir.deleteRecursively()
             return savedName
     }

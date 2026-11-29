@@ -113,6 +113,66 @@ class MainActivity : AppCompatActivity() {
             if (ok) action?.invoke() else denied?.invoke()
         }
 
+    /** Gallery photo as the app background: decoded with the right rotation, shrunk, saved privately. */
+    private val pickBg = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val bmp = android.graphics.ImageDecoder.decodeBitmap(
+                        android.graphics.ImageDecoder.createSource(contentResolver, uri)
+                    ) { dec, info, _ ->
+                        val m = maxOf(info.size.width, info.size.height)
+                        if (m > 1600) {
+                            val k = 1600f / m
+                            dec.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
+                        }
+                        dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                    Ui.photoFile(this@MainActivity).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    true
+                } catch (_: Throwable) { false }
+            }
+            if (ok) {
+                prefs.edit().putString("theme", "photo").apply()
+                recreate()
+            } else Toast.makeText(this@MainActivity, R.string.bg_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val iconAliases = listOf(
+        "IconSand" to R.string.icon_sand, "IconOcean" to R.string.icon_ocean, "IconRose" to R.string.icon_rose,
+        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark)
+
+    private fun aliasEnabled(name: String): Boolean {
+        val st = packageManager.getComponentEnabledSetting(android.content.ComponentName(this, "com.vidgrab.app.$name"))
+        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && name == "IconSand")
+    }
+
+    private fun showIconPicker() {
+        val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.icon_pick)
+            .setSingleChoiceItems(iconAliases.map { getString(it.second) }.toTypedArray(), cur) { d, which ->
+                // Enable the chosen alias first, then disable the others, so the app always has a launcher icon.
+                iconAliases.forEachIndexed { i, (n, _) ->
+                    if (i == which) packageManager.setComponentEnabledSetting(
+                        android.content.ComponentName(this, "com.vidgrab.app.$n"),
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                }
+                iconAliases.forEachIndexed { i, (n, _) ->
+                    if (i != which) packageManager.setComponentEnabledSetting(
+                        android.content.ComponentName(this, "com.vidgrab.app.$n"),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                }
+                Toast.makeText(this, R.string.icon_note, Toast.LENGTH_LONG).show()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private val pickFiles =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (!uris.isNullOrEmpty()) {
@@ -480,10 +540,12 @@ class MainActivity : AppCompatActivity() {
         when (prefs.getString("theme", "dark")) {
             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
             "glass" -> findViewById<RadioButton>(R.id.themeGlass).isChecked = true
-            "custom" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
+            "custom", "photo" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
             else -> findViewById<RadioButton>(R.id.themeDark).isChecked = true
         }
         findViewById<View>(R.id.accentPickBtn).setOnClickListener { showColorPicker() }
+        findViewById<View>(R.id.bgPickBtn).setOnClickListener { pickBg.launch("image/*") }
+        findViewById<View>(R.id.iconPickBtn).setOnClickListener { showIconPicker() }
         val isArabic = resources.configuration.locales[0]?.language == "ar"
         findViewById<RadioButton>(if (isArabic) R.id.langAr else R.id.langEn).isChecked = true
 
@@ -889,6 +951,7 @@ class MainActivity : AppCompatActivity() {
             else -> s.line
         }
         if (s.error != null) showErrorOnce(s.error)
+        library?.showActive(s)
         if (s.done) library?.refresh()
     }
 

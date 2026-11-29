@@ -211,4 +211,17 @@
     <string name="update_failed">تعذر تنزيل أو تثبيت التحديث. حاول لاحقا.</string>
     <string name="update_allow_install">اسمح لـ VidGrab بتثبيت التطبيقات ثم اضغط تحديث مرة أخرى.</string>
     <string name="update_no_apk">لا يوجد APK لهذا الجهاز في الإصدار. سيتم فتح صفحة الإصدار.</string>
+    <string name="lib_active">جاري التنزيل الآن</string>
+    <string name="icon_pick">أيقونة التطبيق</string>
+    <string name="icon_sand">رملي (الافتراضي)</string>
+    <string name="icon_ocean">أزرق</string>
+    <string name="icon_rose">وردي</string>
+    <string name="icon_green">أخضر</string>
+    <string name="icon_dark">داكن</string>
+    <string name="icon_note">تم تغيير الأيقونة. قد يستغرق اللانشر بضع ثوان لتحديثها وقد يغلق بعضها التطبيق.</string>
+    <string name="bg_pick">خلفية من صورة (المعرض)</string>
+    <string name="bg_failed">تعذر استخدام هذه الصورة</string>
+    <string name="lyrics_btn">الكلمات</string>
+    <string name="lyrics_cover">الغلاف</string>
+    <string name="lyrics_none">لا توجد كلمات لهذه الأغنية</string>
 </resources>

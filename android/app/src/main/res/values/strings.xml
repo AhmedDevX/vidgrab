@@ -211,4 +211,17 @@
     <string name="update_failed">Could not download or install the update. Try again later.</string>
     <string name="update_allow_install">Allow VidGrab to install apps, then press Update again.</string>
     <string name="update_no_apk">No APK for this device in the release. Opening the release page.</string>
+    <string name="lib_active">Downloading now</string>
+    <string name="icon_pick">App icon</string>
+    <string name="icon_sand">Sand (default)</string>
+    <string name="icon_ocean">Ocean blue</string>
+    <string name="icon_rose">Rose</string>
+    <string name="icon_green">Green</string>
+    <string name="icon_dark">Dark</string>
+    <string name="icon_note">Icon changed. Your launcher may take a few seconds to refresh it, and some launchers close the app.</string>
+    <string name="bg_pick">Photo background (from gallery)</string>
+    <string name="bg_failed">Could not use this image</string>
+    <string name="lyrics_btn">Lyrics</string>
+    <string name="lyrics_cover">Cover</string>
+    <string name="lyrics_none">No lyrics found for this song</string>
 </resources>
