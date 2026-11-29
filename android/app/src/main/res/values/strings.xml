@@ -267,4 +267,25 @@
     <string name="speedtest_done">Done. The full report is copied: paste it in a message.</string>
     <string name="more_facebook">Facebook</string>
     <string name="more_whatsapp">WhatsApp</string>
+    <string name="phase_preparing">Preparing...</string>
+    <string name="phase_downloading">Downloading %1$d%%</string>
+    <string name="phase_merging">Merging video and audio...</string>
+    <string name="phase_subtitles">Getting subtitles...</string>
+    <string name="phase_finishing">Finishing up...</string>
+    <string name="dl_done_named">Done: %1$s</string>
+    <string name="dl_done_many">Done: %1$d of %2$d saved</string>
+    <string name="dl_n_failed">(%1$d failed)</string>
+    <string name="dl_failed_short">The download did not finish. Tap for details.</string>
+    <string name="dl_failed_title">Download failed</string>
+    <string name="dl_failed_msg">Something went wrong and the download did not finish. You can try again. If it keeps happening, copy the details and send them to the developer.</string>
+    <string name="dl_copy_details">Copy details</string>
+    <string name="dl_details_copied">Details copied</string>
+    <string name="dl_close">Close</string>
+    <string name="dl_complete_title">Download complete</string>
+    <string name="subs_saved">Subtitles saved: %1$s</string>
+    <string name="subs_fail_429">Subtitles not saved: YouTube is limiting subtitle requests right now. Try again in a few minutes.</string>
+    <string name="subs_fail_none">Subtitles not saved: this video has no %1$s subtitles available.</string>
+    <string name="subs_fail_blocked">Subtitles not saved: YouTube did not provide the %1$s subtitles for this video.</string>
+    <string name="subs_fail_generic">Subtitles not saved (%1$s). The video itself is fine.</string>
+    <string name="menu_glass_title">Options</string>
 </resources>

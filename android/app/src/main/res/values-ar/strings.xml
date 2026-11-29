@@ -267,4 +267,25 @@
     <string name="speedtest_done">تم. التقرير الكامل اتنسخ: الصقه في رسالة.</string>
     <string name="more_facebook">فيسبوك</string>
     <string name="more_whatsapp">واتساب</string>
+    <string name="phase_preparing">جاري التجهيز...</string>
+    <string name="phase_downloading">جاري التحميل %1$d%%</string>
+    <string name="phase_merging">جاري دمج الفيديو والصوت...</string>
+    <string name="phase_subtitles">جاري جلب الترجمة...</string>
+    <string name="phase_finishing">لمسات أخيرة...</string>
+    <string name="dl_done_named">تم: %1$s</string>
+    <string name="dl_done_many">تم: حُفظ %1$d من %2$d</string>
+    <string name="dl_n_failed">(فشل %1$d)</string>
+    <string name="dl_failed_short">التحميل لم يكتمل. اضغط للتفاصيل.</string>
+    <string name="dl_failed_title">فشل التحميل</string>
+    <string name="dl_failed_msg">حصلت مشكلة والتحميل لم يكتمل. جرّب مرة تانية. ولو المشكلة مستمرة انسخ التفاصيل وابعتها للمطوّر.</string>
+    <string name="dl_copy_details">نسخ التفاصيل</string>
+    <string name="dl_details_copied">تم نسخ التفاصيل</string>
+    <string name="dl_close">إغلاق</string>
+    <string name="dl_complete_title">اكتمل التحميل</string>
+    <string name="subs_saved">تم حفظ الترجمة: %1$s</string>
+    <string name="subs_fail_429">لم تُحفظ الترجمة: يوتيوب يحدّ طلبات الترجمة حاليا. جرّب بعد دقائق.</string>
+    <string name="subs_fail_none">لم تُحفظ الترجمة: الفيديو ده ملوش ترجمة %1$s متاحة.</string>
+    <string name="subs_fail_blocked">لم تُحفظ الترجمة: يوتيوب لم يوفّر ترجمة %1$s لهذا الفيديو.</string>
+    <string name="subs_fail_generic">لم تُحفظ الترجمة (%1$s). الفيديو نفسه سليم.</string>
+    <string name="menu_glass_title">خيارات</string>
 </resources>

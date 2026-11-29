@@ -30,7 +30,7 @@ object QualityPicker {
     }
 
     /** A glass row: frosted circle with an icon, then a title and a second line. */
-    private fun glassRow(act: Activity, icon: Int, title: String, sub: String?, titleView: ((TextView) -> Unit)? = null,
+    fun glassRow(act: android.content.Context, icon: Int, title: String, sub: String?, titleView: ((TextView) -> Unit)? = null,
                          subView: ((TextView) -> Unit)? = null): LinearLayout {
         val dp = act.resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
@@ -62,7 +62,7 @@ object QualityPicker {
         }
     }
 
-    private fun setRowStyle(act: Activity, row: View, selected: Boolean) {
+    fun setRowStyle(act: android.content.Context, row: View, selected: Boolean) {
         val dp = act.resources.displayMetrics.density
         row.background = GradientDrawable().apply {
             cornerRadius = 26 * dp

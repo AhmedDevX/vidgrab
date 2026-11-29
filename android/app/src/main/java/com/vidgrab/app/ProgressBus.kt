@@ -11,6 +11,8 @@ object ProgressBus {
         val line: String,
         val done: Boolean = false,
         val error: String? = null,
+        /** -1 = show [line] as is (file transfers); 0 preparing, 1 downloading, 2 merging, 3 subtitles, 4 finishing. */
+        val phase: Int = -1,
     )
 
     private val _state = MutableStateFlow<State?>(null)

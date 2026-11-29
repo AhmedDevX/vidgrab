@@ -28,6 +28,13 @@ class GlowProgress(context: Context) : View(context) {
         addUpdateListener { shinePos = it.animatedValue as Float; invalidate() }
     }
 
+    private var indeterminate = false
+
+    /** While true (preparing, merging...) a soft block sweeps across the bar instead of a percent. */
+    fun setIndeterminate(on: Boolean) {
+        if (indeterminate != on) { indeterminate = on; invalidate() }
+    }
+
     /** Percent 0..100. Animates from the value shown now. */
     fun setTarget(percent: Float) {
         val t = percent.coerceIn(0f, 100f)
@@ -50,6 +57,19 @@ class GlowProgress(context: Context) : View(context) {
         val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
         rect.set(0f, 0f, w, h)
         c.drawRoundRect(rect, r, r, track)
+        if (indeterminate) {
+            val bw = w * 0.38f
+            val x = -bw + (w + bw) * shinePos
+            rect.set(x.coerceAtLeast(0f), 0f, (x + bw).coerceAtMost(w), h)
+            if (rect.width() <= 0f) return
+            fill.shader = LinearGradient(x, 0f, x + bw, 0f,
+                intArrayOf(0x00D8BC92, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), 0x00B98F6A), null, Shader.TileMode.CLAMP)
+            c.save()
+            clip.reset(); clip.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW); c.clipPath(clip)
+            c.drawRect(rect, fill)
+            c.restore()
+            return
+        }
         val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
         if (fw <= 0f) return
         fill.shader = LinearGradient(0f, 0f, fw, 0f, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), Shader.TileMode.CLAMP)

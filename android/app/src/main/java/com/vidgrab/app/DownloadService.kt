@@ -70,7 +70,7 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         if (running) {
-            ProgressBus.post(ProgressBus.State(true, 0f, "A download is already running"))
+            ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 0))
             return START_STICKY
         }
         running = true
@@ -155,15 +155,15 @@ class DownloadService : Service() {
                 conn.disconnect()
             }
             ProgressBus.post(ProgressBus.State(
-                false, 100f, "Saved to Downloads/VidGrab/$name", done = true))
-            notifyDone("Download complete", name)
+                false, 100f, getString(R.string.dl_done_named, name), done = true))
+            notifyDone(getString(R.string.dl_complete_title), name)
         } catch (e: Exception) {
             if (cancelRequested) {
                 ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
             } else {
                 ProgressBus.post(ProgressBus.State(
                     false, 0f, "", error = e.message ?: e.toString()))
-                notifyDone("Download failed", e.message ?: "unknown error")
+                notifyDone(getString(R.string.dl_failed_title), getString(R.string.dl_failed_short))
             }
         } finally {
             cancelRequested = false
@@ -178,6 +178,8 @@ class DownloadService : Service() {
     @Volatile private var nightlyTried = false
     @Volatile private var subSaveMode = 2
     @Volatile private var subsNote = ""
+    @Volatile private var curPhase = 0
+    private val ytLog = StringBuilder()
 
     /** Downloads each URL in turn (one URL = a normal single download). */
     private fun doDownload(urls: List<String>, format: String, audioOnly: Boolean, audioFmt: String, subs: SubSel? = null) {
@@ -202,11 +204,11 @@ class DownloadService : Service() {
             }
             batchLabel = ""
             if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
-            val summary = if (urls.size == 1) "Saved to Downloads/VidGrab/$lastName" + subsNote
-            else "Saved $ok of ${urls.size} to Downloads/VidGrab" +
-                (if (failed > 0) " ($failed failed)" else "")
+            val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + subsNote
+            else getString(R.string.dl_done_many, ok, urls.size) +
+                (if (failed > 0) " " + getString(R.string.dl_n_failed, failed) else "")
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
-            notifyDone("Download complete", if (urls.size == 1) lastName else summary)
+            notifyDone(getString(R.string.dl_complete_title), if (urls.size == 1) lastName else summary)
         } catch (e: Exception) {
             if (cancelRequested) {
                 // Stopped by the user: remove the partial files and say so, no error.
@@ -215,7 +217,7 @@ class DownloadService : Service() {
             } else {
                 val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
                 ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
-                notifyDone("Download failed", msg.take(200))
+                notifyDone(getString(R.string.dl_failed_title), getString(R.string.dl_failed_short))
             }
         } finally {
             cancelRequested = false
@@ -240,9 +242,14 @@ class DownloadService : Service() {
                 request.addOption("-x")
                 request.addOption("--audio-format", audioFmt)
             }
+            curPhase = 0
+            ytLog.setLength(0)
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
                 val pct = if (progress < 0) 0f else progress
-                ProgressBus.post(ProgressBus.State(true, pct, batchLabel + line.take(80)))
+                // Raw yt-dlp lines are never shown: they only pick a friendly phase and feed the subtitle result.
+                if (ytLog.length < 6000 && line.isNotBlank()) ytLog.append(line.take(300)).append('\n')
+                ProgressText.phaseOf(line, pct, curPhase)?.let { curPhase = it }
+                ProgressBus.post(ProgressBus.State(true, pct, "", phase = curPhase))
                 val n = Notifs.progressBuilder(this)
                     .setContentTitle("VidGrab downloading")
                     .setContentText(batchLabel + "${pct.toInt()}%")
@@ -256,6 +263,7 @@ class DownloadService : Service() {
             // Reuse the info read when the link was checked (no second page read / JS challenge) while it is fresh.
             var infoFile: File? = InfoCache.fresh(this, url)
             var fast = infoFile == null && Engine.fastModeEnabled(this)
+            var useSubs = true
             fun runWithFormatFallback() {
                 val selectors = listOf(format, null, "best*")
                 var last: Exception? = null
@@ -281,7 +289,7 @@ class DownloadService : Service() {
                             req.addOption("--write-subs")
                             req.addOption("--sub-langs", "en.*,ar.*")
                             req.addOption("--convert-subs", "lrc")
-                        } else if (subs != null) {
+                        } else if (subs != null && useSubs) {
                             // Video subtitles: written as .srt (kept), and embedded when the user chose that.
                             for ((flag, value) in Subs.options(subs, subSaveMode != 1)) {
                                 if (value == null) req.addOption(flag) else req.addOption(flag, value)
@@ -297,11 +305,18 @@ class DownloadService : Service() {
                             if (infoFile != null) {
                                 infoFile = null; InfoCache.drop(this, url)
                                 tmpDir.deleteRecursively(); tmpDir.mkdirs()
-                                ProgressBus.post(ProgressBus.State(true, 0f, "Reading the link again..."))
+                                ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 0))
                                 continue
                             }
                             if (fast) {
                                 fast = false
+                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
+                                continue
+                            }
+                            if (subs != null && useSubs) {
+                                // Maybe the subtitle step broke the run (for example embedding): get the video without it,
+                                // the subtitles are fetched on their own afterwards.
+                                useSubs = false
                                 tmpDir.deleteRecursively(); tmpDir.mkdirs()
                                 continue
                             }
@@ -322,7 +337,7 @@ class DownloadService : Service() {
                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
                 if (nightlyTried) throw first
                 nightlyTried = true
-                ProgressBus.post(ProgressBus.State(true, 0f, "Retrying with nightly yt-dlp..."))
+                ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 0))
                 try {
                     Engine.update(this, nightly = true)
                 } catch (_: Exception) {
@@ -336,15 +351,56 @@ class DownloadService : Service() {
                 ?: throw IllegalStateException("No output file produced")
             val savedName = copyToDownloads(produced)
             if (!audioOnly && subs != null) {
-                val srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
-                // Separate file wanted, or the container (webm) cannot hold the embedded track: save the .srt too.
-                val keepSeparate = subSaveMode != 0 || produced.extension.equals("webm", true)
-                if (srts.isEmpty()) subsNote = " (no subtitles could be saved)"
-                else if (keepSeparate) srts.forEach { try { copyToDownloads(it) } catch (_: Exception) {} }
+                var srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
+                var secondPass = false
+                if (srts.isEmpty() && !cancelRequested) {
+                    // The video came without subtitles. Try once more for the subtitles alone, with a fresh read of the link
+                    // (the saved read may have old subtitle links), and keep what yt-dlp says about why it failed.
+                    ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 3))
+                    try {
+                        val req = YoutubeDLRequest(url)
+                        Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                        req.addOption("--no-playlist")
+                        req.addOption("--skip-download")
+                        for ((flag, value) in Subs.options(subs, false)) {
+                            if (value == null) req.addOption(flag) else req.addOption(flag, value)
+                        }
+                        req.addOption("--sleep-subtitles", "2")
+                        req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
+                        YoutubeDL.getInstance().execute(req, "vidgrab-subs") { _, _, line ->
+                            if (ytLog.length < 6000 && line.isNotBlank()) ytLog.append(line.take(300)).append('\n')
+                        }
+                    } catch (e: Exception) {
+                        if (ytLog.length < 6000) ytLog.append(e.message?.take(300) ?: "").append('\n')
+                    }
+                    srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
+                    secondPass = srts.isNotEmpty()
+                }
+                val langName = Subs.languageName(subs.lang)
+                if (srts.isEmpty()) {
+                    subsNote = " " + getString(subsFailReason(ytLog.toString()), langName)
+                } else {
+                    // Always keep the .srt when it was fetched alone, when the user wants a file, or when the container
+                    // (webm) cannot hold the embedded track.
+                    val keepSeparate = secondPass || subSaveMode != 0 || produced.extension.equals("webm", true)
+                    if (keepSeparate) srts.forEach { try { copyToDownloads(it) } catch (_: Exception) {} }
+                    subsNote = " " + getString(R.string.subs_saved, langName)
+                }
             }
             if (audioOnly) Covers.saveSidecars(this, produced, savedName, tmpDir)
             tmpDir.deleteRecursively()
             return savedName
+    }
+
+    /** A plain reason for the subtitle result, from what yt-dlp printed. */
+    private fun subsFailReason(log: String): Int {
+        val l = log.lowercase()
+        return when {
+            "429" in l || "too many requests" in l -> R.string.subs_fail_429
+            "no subtitles" in l || "no automatic captions" in l -> R.string.subs_fail_none
+            "subtitle" in l || "caption" in l || "unable to download" in l -> R.string.subs_fail_blocked
+            else -> R.string.subs_fail_generic
+        }
     }
 
     private fun copyToDownloads(file: File): String {

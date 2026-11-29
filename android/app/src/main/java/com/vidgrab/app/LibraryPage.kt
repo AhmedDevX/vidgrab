@@ -53,7 +53,8 @@ class LibraryPage(private val context: Context) {
     fun showActive(s: ProgressBus.State) {
         activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
         activeBar.setTarget(s.percent)
-        activeText.text = "${s.percent.toInt()}%  ${s.line}"
+        activeBar.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
+        activeText.text = ProgressText.friendly(context, s)
     }
     private var showTrash = false
     private var sort = Sort.NEWEST
@@ -368,24 +369,15 @@ class LibraryPage(private val context: Context) {
             contentDescription = context.getString(R.string.lib_delete)
             setPadding(px(8), px(8), px(8), px(8))
             setOnClickListener { v ->
-                PopupMenu(context, v).apply {
-                    if (showTrash) {
-                        menu.add(0, 4, 0, R.string.lib_restore)
-                        menu.add(0, 5, 1, R.string.lib_delete_forever)
-                    } else {
-                        menu.add(0, 1, 0, R.string.menu_open)
-                        menu.add(0, 2, 1, R.string.menu_share)
-                        menu.add(0, 3, 2, R.string.lib_delete)
-                    }
-                    setOnMenuItemClickListener { m ->
-                        when (m.itemId) {
-                            1 -> open(item); 2 -> share(item); 3 -> confirmDelete(item)
-                            4 -> moveTo(item, LIVE_PATH, R.string.lib_restored)
-                            else -> confirmDeleteForever(item)
-                        }
-                        true
-                    }
-                }.show()
+                val entries = if (showTrash) listOf(
+                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.lib_restore)) { moveTo(item, LIVE_PATH, R.string.lib_restored) },
+                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
+                ) else listOf(
+                    GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
+                    GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
+                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
+                )
+                GlassMenu.show(context, item.name, entries)
             }
         }
         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))

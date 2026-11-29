@@ -79,7 +79,10 @@ object Subs {
      *  (yt-dlp keeps files written with --write-subs even when embedding). */
     fun options(sel: SubSel, embed: Boolean): List<Pair<String, String?>> {
         val out = mutableListOf<Pair<String, String?>>()
-        out += (if (sel.kind == SubKind.REAL) "--write-subs" else "--write-auto-subs") to null
+        // Both flags: real subtitles win when the language has them, else the auto captions are used.
+        // With --write-subs yt-dlp also keeps the .srt after embedding (it deletes auto-caption files otherwise).
+        out += "--write-subs" to null
+        out += "--write-auto-subs" to null
         out += "--sub-langs" to sel.lang
         out += "--convert-subs" to "srt"
         if (embed) out += "--embed-subs" to null

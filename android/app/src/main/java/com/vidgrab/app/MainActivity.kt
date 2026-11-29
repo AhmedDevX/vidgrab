@@ -1562,16 +1562,17 @@ class MainActivity : AppCompatActivity() {
             if (s.running || s.error != null) card.visibility = View.VISIBLE
             else if (s.done) {
                 card.visibility = View.VISIBLE
-                card.postDelayed({ if (!progressRunning) card.visibility = View.GONE }, 3000)
+                card.postDelayed({ if (!progressRunning) card.visibility = View.GONE }, 9000)
             } else card.visibility = View.GONE
         }
         glowBar?.setTarget(if (s.done) 100f else s.percent)
-        statusText.text = when {
-            s.error != null -> "Failed: ${s.error}"
-            s.done -> s.line
-            s.running -> "${s.percent.toInt()}%  ${s.line}"
-            else -> s.line
+        val friendly = ProgressText.friendly(this, s)
+        if (statusText.text.toString() != friendly) {
+            statusText.alpha = 0.3f
+            statusText.text = friendly
+            statusText.animate().alpha(1f).setDuration(220).start()
         }
+        glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
         if (s.error != null) showErrorOnce(s.error)
         library?.showActive(s)
         if (s.done) library?.refresh()
@@ -1580,16 +1581,16 @@ class MainActivity : AppCompatActivity() {
     private fun showErrorOnce(err: String) {
         if (err == lastErrorDialog) return
         lastErrorDialog = err
-        AlertDialog.Builder(this)
-            .setTitle("Download failed")
-            .setMessage(err)
-            .setPositiveButton("Copy error") { _, _ ->
+        GlassDialog.build(
+            this, getString(R.string.dl_failed_title), getString(R.string.dl_failed_msg),
+            getString(R.string.dl_copy_details), {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("VidGrab error", err))
-                toast("Error copied")
-            }
-            .setNegativeButton("Close", null)
-            .show()
+                cm.setPrimaryClip(ClipData.newPlainText("VidGrab details", err))
+                toast(getString(R.string.dl_details_copied))
+            },
+            getString(R.string.dl_close), null,
+            badge = R.drawable.ic_close, positiveIcon = R.drawable.ic_file,
+        ).dialog.show()
     }
 
     // ----------------------------------------------------------------- send
