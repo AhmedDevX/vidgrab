@@ -40,6 +40,27 @@ jobs:
       # Gradle can fetch platform 34 / build-tools 34.0.0 on a clean runner.
       - uses: android-actions/setup-android@v3
 
+      # Signing: if the four secrets exist, decode the keystore and build the
+      # release variant with it. If they do not, build the debug variant so
+      # the workflow still produces an installable APK.
+      - name: Set up signing
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.VIDGRAB_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/vidgrab-release.jks"
+            echo "variant=Release" >> "$GITHUB_OUTPUT"
+            echo "VIDGRAB_KEYSTORE_FILE=$RUNNER_TEMP/vidgrab-release.jks" >> "$GITHUB_ENV"
+            echo "VIDGRAB_KEYSTORE_PASSWORD=${{ secrets.VIDGRAB_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "VIDGRAB_KEY_ALIAS=${{ secrets.VIDGRAB_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "VIDGRAB_KEY_PASSWORD=${{ secrets.VIDGRAB_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "Release signing key found."
+          else
+            echo "variant=Debug" >> "$GITHUB_OUTPUT"
+            echo "No signing secrets; building a debug-signed APK."
+          fi
+
       # The project caps its build JVM at 900 MB (fine on a laptop, too
       # small for a cold dex/package of the bundled ffmpeg + Python libs).
       # GRADLE_USER_HOME properties outrank the project's gradle.properties,
@@ -54,23 +75,33 @@ jobs:
           } >> ~/.gradle/gradle.properties
           cat ~/.gradle/gradle.properties
 
-      - name: Show toolchain
+      - name: Install the exact SDK packages the build pins
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" || true
+
+      - name: Show toolchain and free memory
         run: |
           java -version
           echo "ANDROID_HOME=$ANDROID_HOME"
-          sdkmanager --list_installed || true
+          free -m
+          df -h /
+          sdkmanager --list_installed | head -40 || true
 
       - name: Build APKs
         run: |
           set -o pipefail
           chmod +x android/gradlew
           cd android
-          VERSION_ARG=""
+          ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a"
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            VERSION_ARG="-PvidgrabVersionName=${GITHUB_REF_NAME}"
+            CODE="${GITHUB_REF_NAME#v}"
+            case "$CODE" in ''|*[!0-9]*) CODE=2 ;; esac
+            ARGS="$ARGS -PvidgrabVersionName=${GITHUB_REF_NAME} -PvidgrabVersionCode=$CODE"
           fi
-          ./gradlew :app:assembleDebug --console=plain --stacktrace \
-            -PvidgrabUniversal=false $VERSION_ARG 2>&1 | tee ../gradle-build.log
+          ./gradlew :app:assemble${{ steps.signing.outputs.variant }} \
+            --no-daemon --max-workers=2 --console=plain --stacktrace \
+            $ARGS 2>&1 | tee ../gradle-build.log
 
       - name: Keep the Gradle log when the build fails
         if: failure()
@@ -85,11 +116,21 @@ jobs:
       - name: Bundle license notices
         run: zip -r VidGrab-NOTICES.zip LICENSE docs/CREDITS.md docs/licenses
 
+      - name: Name the APKs for people, not for build tools
+        run: |
+          set -e
+          VARIANT="$(echo '${{ steps.signing.outputs.variant }}' | tr 'A-Z' 'a-z')"
+          SRC="android/app/build/outputs/apk/$VARIANT"
+          mkdir -p phone-apks
+          cp "$SRC/app-arm64-v8a-$VARIANT.apk" "phone-apks/VidGrab-${GITHUB_REF_NAME}-phone-64bit.apk"
+          cp "$SRC/app-armeabi-v7a-$VARIANT.apk" "phone-apks/VidGrab-${GITHUB_REF_NAME}-phone-32bit.apk"
+          ls -l phone-apks
+
       - name: Store APKs as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-apks
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: phone-apks/*.apk
 
       - name: Store notices + Android ffmpeg source as workflow artifacts
         uses: actions/upload-artifact@v4
@@ -159,19 +200,15 @@ jobs:
         with:
           path: dist
 
-      - name: Name the files after the tag
+      - name: Prepare the release files
         run: |
           set -e
-          cd dist/android-apks
-          for f in *.apk; do
-            cp "$f" "../../vidgrab-${GITHUB_REF_NAME}-${f#app-}"
-          done
-          cd ../..
           mv dist/android-notices-and-source/VidGrab-NOTICES.zip VidGrab-NOTICES-android.zip
           mv dist/windows-notices-and-source/VidGrab-NOTICES.zip VidGrab-NOTICES-windows.zip
           cd dist/windows-app-dir
-          zip -qr "../../vidgrab-${GITHUB_REF_NAME}-windows.zip" .
+          zip -qr "../../VidGrab-${GITHUB_REF_NAME}-windows.zip" .
           cd ../..
+          ls -l dist/android-apks
 
       - name: Create the release and attach everything
         uses: softprops/action-gh-release@v2
@@ -180,18 +217,18 @@ jobs:
           body: |
             Built automatically from tag ${{ github.ref_name }}.
 
-            - Android APKs are debug-signed sideload builds. Use
-              `vidgrab-${{ github.ref_name }}-arm64-v8a-debug.apk` on any
-              modern phone; the v7a and x86_64 builds are for older phones
-              and emulators.
+            - Android: install `VidGrab-${{ github.ref_name }}-phone-64bit.apk`
+              on any phone from the last several years, or
+              `VidGrab-${{ github.ref_name }}-phone-32bit.apk` on an older
+              32-bit phone.
             - `vidgrab-${{ github.ref_name }}-windows.zip` is the unpacked
               Windows build: unzip it and run `VidGrab.exe`. No Python needed.
             - `VidGrab-NOTICES-*.zip` hold the third-party license texts;
               the `ffmpeg-*-src` archives are the corresponding source for
               the bundled GPL ffmpeg builds.
           files: |
-            vidgrab-${{ github.ref_name }}-*.apk
-            vidgrab-${{ github.ref_name }}-windows.zip
+            dist/android-apks/*.apk
+            VidGrab-${{ github.ref_name }}-windows.zip
             VidGrab-NOTICES-android.zip
             VidGrab-NOTICES-windows.zip
             dist/android-notices-and-source/ffmpeg-*.tar.xz

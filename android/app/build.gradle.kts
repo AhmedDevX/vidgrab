@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing comes from the environment (GitHub Actions decodes the
+// keystore from a secret and exports these). With no keystore present the
+// release build is signed with the debug key instead, so a build never
+// fails just because the secrets are missing - it is only less upgradeable.
+val releaseKeystore: String? = System.getenv("VIDGRAB_KEYSTORE_FILE")
+val releaseStorePass: String? = System.getenv("VIDGRAB_KEYSTORE_PASSWORD")
+val releaseAlias: String? = System.getenv("VIDGRAB_KEY_ALIAS")
+val releaseKeyPass: String? = System.getenv("VIDGRAB_KEY_PASSWORD")
+val hasReleaseKey = releaseKeystore != null && releaseStorePass != null &&
+    releaseAlias != null && releaseKeyPass != null
+
 android {
     namespace = "com.vidgrab.app"
     compileSdk = 34
@@ -12,7 +23,9 @@ android {
         applicationId = "com.vidgrab.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
+        // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
+        versionCode = (project.findProperty("vidgrabVersionCode") as String?)
+            ?.toIntOrNull() ?: 2
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
             ?.removePrefix("v") ?: "0.1.0"
@@ -24,8 +37,15 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            // CI ships phone builds only: -PvidgrabAbis=arm64-v8a,armeabi-v7a
+            val abis = (project.findProperty("vidgrabAbis") as String?)
+                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            include(*abis.toTypedArray())
+            // The universal APK is ~240 MB and is only needed for odd
+            // devices; CI passes -PvidgrabUniversal=false to skip it and
+            // keep packaging inside a normal runner's memory.
+            isUniversalApk = (project.findProperty("vidgrabUniversal") as String?) != "false"
         }
     }
 
@@ -56,6 +76,28 @@ android {
         unitTests.all { it.maxHeapSize = "700m"; it.maxParallelForks = 1; it.forkEvery = 1 }
     }
 
+    // AGP signs v2-only when minSdk >= 24. Some OEM package installers and
+    // third-party "APK installer" apps reject v2-only files with "There was
+    // a problem parsing the package", so sign with v1 + v2 + v3 always.
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+        if (hasReleaseKey) {
+            create("releaseKey") {
+                storeFile = file(releaseKeystore!!)
+                storePassword = releaseStorePass
+                keyAlias = releaseAlias
+                keyPassword = releaseKeyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -63,6 +105,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Signed with the project key when the secrets exist, otherwise
+            // with the debug key so the APK still installs.
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("releaseKey")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {

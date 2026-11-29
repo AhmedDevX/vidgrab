@@ -112,6 +112,21 @@ git push origin v11
 
 The workflow builds the Android APKs and the Windows build, then creates a GitHub Release named after the tag with every file attached (`vidgrab-v11-arm64-v8a-debug.apk`, `vidgrab-v11-windows.zip`, the license notices and the ffmpeg source archives).
 
+### Release signing (one-time setup)
+
+The workflow signs the APK with your own key when four repository secrets exist, and falls back to the debug key when they do not (the build never fails, it is only less upgradeable).
+
+1. Create a keystore once, on your PC, and keep the `.jks` file backed up somewhere safe (never commit it):
+   `keytool -genkeypair -v -keystore vidgrab-release.jks -alias vidgrab -keyalg RSA -keysize 4096 -validity 10000`
+2. Turn it into text: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("vidgrab-release.jks")) | Set-Clipboard`
+3. In GitHub: repo -> Settings -> Secrets and variables -> Actions -> New repository secret, add:
+   - `VIDGRAB_KEYSTORE_BASE64` (the clipboard text)
+   - `VIDGRAB_KEYSTORE_PASSWORD`
+   - `VIDGRAB_KEY_ALIAS` (`vidgrab`)
+   - `VIDGRAB_KEY_PASSWORD`
+
+From then on every release is signed with that key, so a new version installs over the old one. If the key is lost, users have to uninstall once before installing a newer build.
+
 **Manual: run it yourself.**
 
 1. On your repo page open the **Actions** tab → **Build binaries** → **Run workflow**.
