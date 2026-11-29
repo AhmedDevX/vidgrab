@@ -228,4 +228,15 @@
     <string name="tab_share">مشاركة</string>
     <string name="icon_glass">زجاجي</string>
     <string name="icon_glass_dark">زجاج دخاني</string>
+    <string name="notif_title">الإشعارات</string>
+    <string name="notif_progress">تقدم التحميل</string>
+    <string name="notif_progress_hint">التقدم أثناء التحميل. أندرويد يطلب إشعارا للتحميل في الخلفية، فلو أوقفته يتحول لإشعار صامت ومصغر.</string>
+    <string name="notif_done">اكتمال التحميل</string>
+    <string name="notif_done_hint">إشعار عند انتهاء الملف.</string>
+    <string name="notif_update">تحديث متاح</string>
+    <string name="notif_update_hint">اسأل عن الإصدارات الجديدة عند فتح التطبيق.</string>
+    <string name="notif_system">إعدادات إشعارات أندرويد</string>
+    <string name="share_app">مشاركة التطبيق</string>
+    <string name="share_app_preparing">جاري تجهيز ملف التطبيق...</string>
+    <string name="share_app_fail">تعذر تجهيز ملف التطبيق.</string>
 </resources>

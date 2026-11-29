@@ -76,6 +76,7 @@ object Updater {
 
     /** Call once from MainActivity.onCreate. Runs once per app process. */
     fun checkOnOpen(act: AppCompatActivity) {
+        if (!Notifs.enabled(act, Notifs.KEY_UPDATE)) return   // the user turned the update prompt off
         if (checked) return
         checked = true
         act.lifecycleScope.launch {

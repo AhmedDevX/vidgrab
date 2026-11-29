@@ -228,4 +228,15 @@
     <string name="tab_share">Share</string>
     <string name="icon_glass">Glass</string>
     <string name="icon_glass_dark">Smoke glass</string>
+    <string name="notif_title">Notifications</string>
+    <string name="notif_progress">Download progress</string>
+    <string name="notif_progress_hint">Progress while a download runs. Android needs a notification for background downloads, so when this is off it becomes a silent, minimized one.</string>
+    <string name="notif_done">Download complete</string>
+    <string name="notif_done_hint">A notification when a file finishes.</string>
+    <string name="notif_update">Update available</string>
+    <string name="notif_update_hint">Ask about new versions when the app opens.</string>
+    <string name="notif_system">Android notification settings</string>
+    <string name="share_app">Share the app</string>
+    <string name="share_app_preparing">Preparing the app file...</string>
+    <string name="share_app_fail">Could not prepare the app file.</string>
 </resources>

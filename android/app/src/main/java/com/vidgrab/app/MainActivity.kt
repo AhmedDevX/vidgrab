@@ -504,7 +504,8 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
         col.addView(big(R.drawable.ic_inbox, R.string.tab_receive) {
             showOnly(findViewById(R.id.pageReceive))
-        }, LinearLayout.LayoutParams(-1, -2))
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
+        col.addView(big(R.drawable.ic_share, R.string.share_app) { shareApp() }, LinearLayout.LayoutParams(-1, -2))
         (findViewById<View>(R.id.pageBrowse).parent as android.view.ViewGroup).addView(
             col, android.view.ViewGroup.LayoutParams(-1, -1))
         return col
@@ -624,6 +625,84 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.pageSettings).scrollTo(0, 0)
     }
 
+    /** Settings > Notifications: one switch each for progress, complete and update prompt. */
+    private fun buildNotificationsCard(col: LinearLayout): View {
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val card = com.google.android.material.card.MaterialCardView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
+            radius = 26 * dp
+            visibility = View.GONE
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(18), px(10), px(18), px(14))
+        }
+        fun row(key: String, title: Int, hint: Int) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, px(10), 0, px(10))
+            }
+            val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            tx.addView(TextView(this).apply {
+                text = getString(title); textSize = 17f; paint.isFakeBoldText = true
+                setTextColor(Ui.primaryText(this@MainActivity))
+            })
+            tx.addView(TextView(this).apply {
+                text = getString(hint); textSize = 13f
+                setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(2), 0, 0)
+            })
+            line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(12) })
+            line.addView(androidx.appcompat.widget.SwitchCompat(this).apply {
+                isChecked = Notifs.enabled(this@MainActivity, key)
+                setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
+            })
+            inner.addView(line)
+        }
+        row(Notifs.KEY_PROGRESS, R.string.notif_progress, R.string.notif_progress_hint)
+        row(Notifs.KEY_DONE, R.string.notif_done, R.string.notif_done_hint)
+        row(Notifs.KEY_UPDATE, R.string.notif_update, R.string.notif_update_hint)
+        inner.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(R.string.notif_system)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                } catch (_: Exception) {}
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        card.addView(inner)
+        col.addView(card)
+        return card
+    }
+
+    /** Share the installed APK (this phone's build) through the Android share sheet. */
+    private fun shareApp() {
+        toast(getString(R.string.share_app_preparing))
+        lifecycleScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                try {
+                    val src = java.io.File(applicationInfo.sourceDir)
+                    val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+                    val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+                    val out = java.io.File(dir, "VidGrab-" + ver.replace(Regex("[^A-Za-z0-9._-]"), "") + ".apk")
+                    if (!out.exists() || out.length() != src.length()) src.copyTo(out, overwrite = true)
+                    androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", out)
+                } catch (_: Exception) { null }
+            }
+            if (uri == null) { toast(getString(R.string.share_app_fail)); return@launch }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("VidGrab", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try { startActivity(Intent.createChooser(send, getString(R.string.share_app))) }
+            catch (_: Exception) { toast(getString(R.string.share_app_fail)) }
+        }
+    }
+
     private fun setupSettingsMenu() {
         val scroll = findViewById<android.widget.ScrollView>(R.id.pageSettings)
         val col = scroll.getChildAt(0) as LinearLayout
@@ -631,18 +710,20 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
-        val cards = (2..8).map { col.getChildAt(it) }
+        val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col)
         cards.forEach { it.visibility = View.GONE }
-        // index in the page, title, icon, tile
-        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int)
+        // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
+        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
         val groups = listOf(
-            listOf(Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+            listOf(Row(-1, R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
+                Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
                 Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
                 Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
             listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),
                 Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
             listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
-                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange)))
+                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange),
+                Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue)))
         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         // back header, shown only inside a sub-page
@@ -679,6 +760,7 @@ class MainActivity : AppCompatActivity() {
                     context.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
                     foreground = getDrawable(out.resourceId)
                     setOnClickListener {
+                        r.action?.let { run -> run(); return@setOnClickListener }
                         val target = cards[r.card - 2]
                         settingsMenu?.visibility = View.GONE
                         settingsTitleViews.forEach { it.visibility = View.GONE }

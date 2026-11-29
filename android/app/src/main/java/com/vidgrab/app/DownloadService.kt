@@ -67,7 +67,7 @@ class DownloadService : Service() {
         }
         running = true
         Notifs.ensureChannel(this)
-        startForeground(NOTIF_ID, Notifs.builder(this).setContentTitle("VidGrab downloading").build())
+        startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("VidGrab downloading").build())
         acquireWakeLock()
         val direct = intent.getBooleanExtra(EXTRA_DIRECT, false)
         cancelRequested = false
@@ -125,7 +125,7 @@ class DownloadService : Service() {
                                 ProgressText.line(
                                     this@DownloadService, name, received, total, t0
                                 ).take(90)))
-                            startForeground(NOTIF_ID, Notifs.builder(this@DownloadService)
+                            startForeground(NOTIF_ID, Notifs.progressBuilder(this@DownloadService)
                                 .setContentTitle("VidGrab downloading")
                                 .setContentText(batchLabel + "${pct.toInt()}%")
                                 .setProgress(100, pct.toInt(), total <= 0)
@@ -232,7 +232,7 @@ class DownloadService : Service() {
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
                 val pct = if (progress < 0) 0f else progress
                 ProgressBus.post(ProgressBus.State(true, pct, batchLabel + line.take(80)))
-                val n = Notifs.builder(this)
+                val n = Notifs.progressBuilder(this)
                     .setContentTitle("VidGrab downloading")
                     .setContentText(batchLabel + "${pct.toInt()}%")
                     .setProgress(100, pct.toInt(), false)
@@ -249,6 +249,9 @@ class DownloadService : Service() {
                     val req = YoutubeDLRequest(url)
                     Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
                     req.addOption("--no-playlist")
+                    // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
+                    req.addOption("--cache-dir", File(cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath)
+                    req.addOption("--concurrent-fragments", "4")
                     if (sel != null) req.addOption("-f", sel)
                     req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
                     if (audioOnly) {
@@ -326,6 +329,7 @@ class DownloadService : Service() {
     }
 
     private fun notifyDone(title: String, text: String) {
+        if (!Notifs.enabled(this, Notifs.KEY_DONE)) return
         val n = Notifs.builder(this)
             .setContentTitle(title)
             .setContentText(text)
