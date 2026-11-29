@@ -1,36 +1,64 @@
 package com.vidgrab.app
 
+import android.animation.ObjectAnimator
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
-import android.widget.Button
+import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Dark glass card dialog in the app's look: translucent card, light border, sand primary button, glass secondary button. */
+/** Dark glass card dialog in the app's look: frosted card (real window blur on Android 12+), light border,
+ *  gradient icon badge on top, and pill buttons that each carry a round icon (download arrow, X). */
 object GlassDialog {
     class Parts(val dialog: Dialog, val body: LinearLayout)
 
-    fun button(ctx: Context, text: String, primary: Boolean, onClick: () -> Unit): Button {
+    /** Pill button with a round icon circle at the start. */
+    fun button(ctx: Context, text: String, primary: Boolean, icon: Int, onClick: () -> Unit): View {
         val dp = ctx.resources.displayMetrics.density
-        return Button(ctx).apply {
-            this.text = text; isAllCaps = false; textSize = 15f; paint.isFakeBoldText = true
-            stateListAnimator = null
-            minHeight = (44 * dp).toInt(); minimumHeight = (44 * dp).toInt()
-            setPadding((22 * dp).toInt(), 0, (22 * dp).toInt(), 0)
-            setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isClickable = true; isFocusable = true
+            minimumHeight = (52 * dp).toInt()
+            setPadding((10 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (8 * dp).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 22 * dp
-                if (primary) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
-                else { setColor(0x24FFFFFF); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF) }
+                cornerRadius = 30 * dp
+                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
             }
-            setOnClickListener { onClick() }
+            val circle = FrameLayout(ctx).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (primary) 0xFF2A1F14.toInt() else 0x33FFFFFF)
+                }
+            }
+            circle.addView(ImageView(ctx).apply {
+                setImageResource(icon)
+                setColorFilter(if (primary) 0xFFE3C99F.toInt() else Color.WHITE)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt(), Gravity.CENTER))
+            addView(circle, LinearLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt()))
+            addView(TextView(ctx).apply {
+                this.text = text; textSize = 15.5f; paint.isFakeBoldText = true
+                setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
+                setPadding((10 * dp).toInt(), 0, 0, 0)
+            })
+            setOnClickListener {
+                animate().scaleX(0.96f).scaleY(0.96f).setDuration(70).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(90).start(); onClick()
+                }.start()
+            }
         }
     }
 
@@ -39,45 +67,79 @@ object GlassDialog {
         positive: String?, onPositive: (() -> Unit)?,
         negative: String?, onNegative: (() -> Unit)?,
         cancelable: Boolean = true,
+        badge: Int? = null,
+        positiveIcon: Int = R.drawable.ic_download,
+        negativeIcon: Int = R.drawable.ic_close,
     ): Parts {
         val dp = ctx.resources.displayMetrics.density
         val dialog = Dialog(ctx)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val centered = badge != null
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((24 * dp).toInt(), (22 * dp).toInt(), (24 * dp).toInt(), (18 * dp).toInt())
+            if (centered) gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((24 * dp).toInt(), (26 * dp).toInt(), (24 * dp).toInt(), (22 * dp).toInt())
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xF2241C17.toInt(), 0xF2191310.toInt())).apply {
-                cornerRadius = 28 * dp; setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
+                intArrayOf(0xD92B221C.toInt(), 0xD91A1411.toInt())).apply {
+                cornerRadius = 32 * dp; setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF)
+            }
+        }
+        var pulse: ObjectAnimator? = null
+        if (badge != null) {
+            val b = FrameLayout(ctx).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+                elevation = 8 * dp
+            }
+            b.addView(ImageView(ctx).apply {
+                setImageResource(badge); setColorFilter(0xFF2A1F14.toInt())
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt(), Gravity.CENTER))
+            card.addView(b, LinearLayout.LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))
+            pulse = ObjectAnimator.ofPropertyValuesHolder(b,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.08f),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.08f)).apply {
+                duration = 900; repeatCount = ObjectAnimator.INFINITE; repeatMode = ObjectAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
             }
         }
         card.addView(TextView(ctx).apply {
-            text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+            text = title; textSize = 21f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+            if (centered) { gravity = Gravity.CENTER; setPadding(0, (14 * dp).toInt(), 0, 0) }
         })
         if (message != null) card.addView(TextView(ctx).apply {
             text = message; textSize = 15f; setTextColor(0xFFD9CDBF.toInt())
-            setPadding(0, (10 * dp).toInt(), 0, 0)
+            if (centered) gravity = Gravity.CENTER
+            setPadding(0, (8 * dp).toInt(), 0, 0)
         })
         val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        card.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
+        card.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
         if (positive != null || negative != null) {
-            val row = LinearLayout(ctx).apply { gravity = Gravity.END }
-            if (negative != null) row.addView(button(ctx, negative, false) { dialog.dismiss(); onNegative?.invoke() },
-                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (10 * dp).toInt() })
-            if (positive != null) row.addView(button(ctx, positive, true) { dialog.dismiss(); onPositive?.invoke() })
-            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (18 * dp).toInt() })
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            if (negative != null) row.addView(button(ctx, negative, false, negativeIcon) { dialog.dismiss(); onNegative?.invoke() },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (10 * dp).toInt() })
+            if (positive != null) row.addView(button(ctx, positive, true, positiveIcon) { dialog.dismiss(); onPositive?.invoke() },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (20 * dp).toInt() })
         }
         dialog.setContentView(card)
         dialog.setCancelable(cancelable)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setDimAmount(0.55f)
+            setDimAmount(0.5f)
             setLayout((ctx.resources.displayMetrics.widthPixels * 0.9f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (Build.VERSION.SDK_INT >= 31) {
+                // Frosted look: blur the app behind the card where the phone supports it.
+                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                attributes = attributes.apply { blurBehindRadius = 28 }
+            }
         }
-        card.alpha = 0f; card.scaleX = 0.92f; card.scaleY = 0.92f
+        card.alpha = 0f; card.translationY = 40f; card.scaleX = 0.94f; card.scaleY = 0.94f
         dialog.setOnShowListener {
-            card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
+            card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(260).start()
+            pulse?.start()
         }
+        dialog.setOnDismissListener { pulse?.cancel() }
         return Parts(dialog, body)
     }
 }

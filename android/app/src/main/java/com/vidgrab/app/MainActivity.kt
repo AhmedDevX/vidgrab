@@ -17,6 +17,7 @@ import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ListView
 import android.widget.ProgressBar
@@ -255,6 +256,9 @@ class MainActivity : AppCompatActivity() {
 
         setupBottomNav()
         setupSettings()
+        setupSettingsMenu()
+        styleUrlBar()
+        buildHomeHero()
         findViewById<TextView>(R.id.versionPill).text =
             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
         showOwnFingerprint()
@@ -341,6 +345,7 @@ class MainActivity : AppCompatActivity() {
         if (onBrowse && browser?.onBack() == true) return
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
+        if (settingsSub != null) { closeSettingsSub(); return }
         super.onBackPressed()
     }
 
@@ -555,6 +560,226 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    // ---- Settings as a menu of grouped glass cards; each row opens its own sub-page ----
+    private var settingsSub: View? = null
+    private var settingsMenu: View? = null
+    private var settingsHeader: View? = null
+    private var settingsTitleViews: List<View> = emptyList()
+
+    private fun closeSettingsSub() {
+        settingsSub?.visibility = View.GONE
+        settingsSub = null
+        settingsHeader?.visibility = View.GONE
+        settingsMenu?.visibility = View.VISIBLE
+        settingsTitleViews.forEach { it.visibility = View.VISIBLE }
+        findViewById<View>(R.id.pageSettings).scrollTo(0, 0)
+    }
+
+    private fun setupSettingsMenu() {
+        val scroll = findViewById<android.widget.ScrollView>(R.id.pageSettings)
+        val col = scroll.getChildAt(0) as LinearLayout
+        if (col.childCount < 9) return
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
+        val cards = (2..8).map { col.getChildAt(it) }
+        cards.forEach { it.visibility = View.GONE }
+        // index in the page, title, icon, tile
+        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int)
+        val groups = listOf(
+            listOf(Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+                Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
+                Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
+            listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),
+                Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
+            listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
+                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange)))
+        val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        // back header, shown only inside a sub-page
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(px(4), px(4), px(4), px(4))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_back); setColorFilter(Ui.primaryText(context))
+                contentDescription = getString(android.R.string.cancel)
+                setPadding(px(10), px(10), px(10), px(10))
+                setOnClickListener { closeSettingsSub() }
+            }, LinearLayout.LayoutParams(px(48), px(48)))
+        }
+        val headerTitle = TextView(this).apply {
+            textSize = 22f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(this@MainActivity))
+        }
+        header.addView(headerTitle)
+        settingsHeader = header
+        for (g in groups) {
+            val card = com.google.android.material.card.MaterialCardView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
+                radius = 26 * dp
+            }
+            val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            g.forEachIndexed { i, r ->
+                val line = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    isClickable = true; isFocusable = true
+                    setPadding(px(16), px(14), px(16), px(14))
+                    val out = android.util.TypedValue()
+                    context.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                    foreground = getDrawable(out.resourceId)
+                    setOnClickListener {
+                        val target = cards[r.card - 2]
+                        settingsMenu?.visibility = View.GONE
+                        settingsTitleViews.forEach { it.visibility = View.GONE }
+                        headerTitle.text = getString(r.title)
+                        header.visibility = View.VISIBLE
+                        target.visibility = View.VISIBLE
+                        settingsSub = target
+                        scroll.scrollTo(0, 0)
+                    }
+                }
+                val tile = FrameLayout(this).apply { setBackgroundResource(r.tile) }
+                tile.addView(ImageView(this).apply {
+                    setImageResource(r.icon); setColorFilter(0xFF2A1F14.toInt())
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, FrameLayout.LayoutParams(px(22), px(22), android.view.Gravity.CENTER))
+                line.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))
+                line.addView(TextView(this).apply {
+                    text = getString(r.title); textSize = 17f; paint.isFakeBoldText = true
+                    setTextColor(Ui.primaryText(this@MainActivity))
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
+                line.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.ic_back); setColorFilter(Ui.secondaryText(this@MainActivity))
+                    rotation = if (rtl) 0f else 180f
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(px(20), px(20)))
+                inner.addView(line)
+                if (i < g.size - 1) inner.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) },
+                    LinearLayout.LayoutParams(-1, 1).apply { marginStart = px(72) })
+            }
+            card.addView(inner)
+            menu.addView(card)
+        }
+        settingsMenu = menu
+        col.addView(header, 2)
+        col.addView(menu, 3)
+    }
+
+    /** Empty-home look: big round download button, tagline, Fast/Organized/Free strip and info cards.
+     *  Hidden as soon as something is typed or pasted, so it never pushes the quality list down. */
+    private fun buildHomeHero() {
+        val til = findViewById<View>(R.id.urlLayout) ?: return
+        var cur: View = til
+        while (cur.parent is View && (cur.parent as View).parent !is android.widget.ScrollView) cur = cur.parent as View
+        val col = cur.parent as? LinearLayout ?: return
+        if ((col.parent as? View) == null) return
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val block = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL }
+
+        val hero = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFE9D3AB.toInt(), 0xFFC49A70.toInt(), 0xFFA9805C.toInt())).apply { shape = GradientDrawable.OVAL }
+            elevation = 14 * dp
+            isClickable = true; isFocusable = true
+            contentDescription = getString(R.string.download)
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(px(72), px(72), android.view.Gravity.CENTER))
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.trim()
+                if (!t.isNullOrEmpty() && (t.startsWith("http://") || t.startsWith("https://"))) {
+                    urlInput.setText(t)
+                    fetchInfo()
+                } else {
+                    urlInput.requestFocus()
+                    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                        .showSoftInput(urlInput, 0)
+                }
+            }
+            animate().scaleX(1.04f).scaleY(1.04f).setDuration(1400).withEndAction(object : Runnable {
+                var up = false
+                override fun run() {
+                    animate().scaleX(if (up) 1.04f else 1f).scaleY(if (up) 1.04f else 1f).setDuration(1400).withEndAction(this).start()
+                    up = !up
+                }
+            }).start()
+        }
+        block.addView(hero, LinearLayout.LayoutParams(px(168), px(168)).apply { topMargin = px(22) })
+        block.addView(TextView(this).apply {
+            text = getString(R.string.home_tagline); textSize = 17f; paint.isFakeBoldText = true
+            gravity = android.view.Gravity.CENTER; setTextColor(Ui.secondaryText(this@MainActivity))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18); bottomMargin = px(16) })
+
+        fun glassCard() = com.google.android.material.card.MaterialCardView(this).apply {
+            radius = 26 * dp
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
+        }
+        // Fast / Organized / Free strip
+        val strip = glassCard()
+        val srow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(8), px(16), px(8), px(16)) }
+        for ((ic, label) in listOf(R.drawable.ic_bolt to R.string.home_fast, R.drawable.ic_folder to R.string.home_organized, R.drawable.ic_shield to R.string.home_free)) {
+            srow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
+                addView(ImageView(context).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
+                    LinearLayout.LayoutParams(px(28), px(28)))
+                addView(TextView(context).apply {
+                    text = getString(label); textSize = 14f; paint.isFakeBoldText = true
+                    setTextColor(Ui.primaryText(this@MainActivity)); setPadding(0, px(6), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        strip.addView(srow); block.addView(strip)
+        // Info cards
+        for ((ic, t, b) in listOf(
+            Triple(R.drawable.ic_link, R.string.home_c1_title, R.string.home_c1_body),
+            Triple(R.drawable.ic_play, R.string.home_c2_title, R.string.home_c2_body),
+            Triple(R.drawable.ic_note, R.string.home_c3_title, R.string.home_c3_body))) {
+            val c = glassCard()
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(16), px(18), px(16)) }
+            r.addView(ImageView(this).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
+                LinearLayout.LayoutParams(px(26), px(26)).apply { topMargin = px(2) })
+            val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            tx.addView(TextView(this).apply {
+                text = getString(t); textSize = 17f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(this@MainActivity))
+            })
+            tx.addView(TextView(this).apply {
+                text = getString(b); textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(4), 0, 0)
+            })
+            r.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
+            c.addView(r); block.addView(c)
+        }
+        col.addView(block, minOf(1, col.childCount))
+        urlInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) {
+                block.visibility = if (e.isNullOrBlank()) View.VISIBLE else View.GONE
+            }
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+        })
+    }
+
+    /** Paste bar in the glass style: pill shape, link icon at the start, paste-from-clipboard icon at the end. */
+    private fun styleUrlBar() {
+        val til = findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.urlLayout) ?: return
+        val dp = resources.displayMetrics.density
+        til.setBoxCornerRadii(28 * dp, 28 * dp, 28 * dp, 28 * dp)
+        til.boxBackgroundColor = 0x1FFFFFFF
+        til.setBoxStrokeColor(0x55FFFFFF)
+        til.setStartIconDrawable(R.drawable.ic_link)
+        til.endIconMode = com.google.android.material.textfield.TextInputLayout.END_ICON_CUSTOM
+        til.setEndIconDrawable(R.drawable.ic_clip)
+        til.setEndIconOnClickListener {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+            if (!t.isNullOrEmpty()) urlInput.setText(t)
+        }
     }
 
     private fun setupSettings() {

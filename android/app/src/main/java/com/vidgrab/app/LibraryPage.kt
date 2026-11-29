@@ -207,7 +207,7 @@ class LibraryPage(private val context: Context) {
             activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
             addView(activeText)
             addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
-            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false) {
+            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false, R.drawable.ic_close) {
                 context.startService(Intent(context, DownloadService::class.java)
                     .setAction(DownloadService.ACTION_CANCEL))
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
@@ -323,6 +323,17 @@ class LibraryPage(private val context: Context) {
             tile.clipToOutline = true
             Thread {
                 val bmp = Covers.loadCover(context, item.uri, item.name, 160)
+                if (bmp != null) ui.post {
+                    tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+                        FrameLayout.LayoutParams(-1, -1))
+                }
+            }.start()
+        }
+        if (item.kind == FileKind.VIDEO || item.kind == FileKind.IMAGE) {
+            // Real preview picture from the system (video frame or image), loaded off the main thread.
+            tile.clipToOutline = true
+            Thread {
+                val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
                 if (bmp != null) ui.post {
                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))

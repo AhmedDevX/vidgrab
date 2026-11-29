@@ -34,28 +34,28 @@ class NavBar(
         val dp = context.resources.displayMetrics.density
         val surface = color(com.google.android.material.R.attr.colorSurface, Color.DKGRAY)
         val outline = color(com.google.android.material.R.attr.colorOutline, Color.GRAY)
+        // Flat full-width dark bar, deliberately darker than the page behind it so it stands out.
         view = MaterialCardView(context).apply {
-            radius = 30 * dp
-            cardElevation = 6 * dp
-            setCardBackgroundColor(ColorUtils.setAlphaComponent(surface, 0xF2))
-            strokeWidth = (1.2f * dp).toInt().coerceAtLeast(1)
-            strokeColor = ColorUtils.setAlphaComponent(outline, 0xAA)
+            radius = 0f
+            cardElevation = 10 * dp
+            setCardBackgroundColor(0xFF0B0A0C.toInt())
+            strokeWidth = 0
             layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt()) }
+            ).apply { setMargins(0, 0, 0, 0) }
         }
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding((6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
+        row.setPadding((2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt(), (10 * dp).toInt())
         items.forEachIndexed { i, it ->
             val cell = LinearLayout(context).apply {
                 id = it.id
-                orientation = LinearLayout.HORIZONTAL
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
                 contentDescription = context.getString(it.label)
-                setPadding((6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt())
+                setPadding((2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt())
                 setOnClickListener { select(i) }
             }
             val icon = ImageView(context).apply {
@@ -65,16 +65,16 @@ class NavBar(
             cell.addView(icon, LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt()))
             val label = TextView(context).apply {
                 text = context.getString(it.label)
-                textSize = 12.5f
+                textSize = 10f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
                 tag = "label"
-                visibility = View.GONE
-                setPadding((6 * dp).toInt(), 0, 0, 0)
+                setPadding(0, (3 * dp).toInt(), 0, 0)
                 paint.isFakeBoldText = true
             }
             cell.addView(label, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             cells += cell
             row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -85,21 +85,14 @@ class NavBar(
         if (index == selected) return
         selected = index
         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
-        val onSurface = color(com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
-        val dp = context.resources.displayMetrics.density
+        val inactive = 0xFF8E8A86.toInt()
         cells.forEachIndexed { i, cell ->
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")
             val label = cell.findViewWithTag<TextView>("label")
-            icon.setColorFilter(if (on) primary else onSurface)
-            label.setTextColor(primary)
-            label.visibility = if (on) View.VISIBLE else View.GONE
-            cell.background = if (on) GradientDrawable().apply {
-                cornerRadius = 24 * dp
-                setColor(ColorUtils.setAlphaComponent(primary, 0x2E))
-            } else null
-            (cell.layoutParams as LinearLayout.LayoutParams).weight = if (on) 2.4f else 1f
-            cell.requestLayout()
+            icon.setColorFilter(if (on) primary else inactive)
+            label.setTextColor(if (on) primary else inactive)
+            icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
         }
         onSelect(index)
     }

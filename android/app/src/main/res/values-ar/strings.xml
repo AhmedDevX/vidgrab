@@ -89,7 +89,7 @@
     <string name="file_download_msg">%1$s من %2$s</string>
     <string name="download_unsupported">نوع التحميل هذا غير مدعوم</string>
 
-    <string name="tab_library">الملفات</string>
+    <string name="tab_library">التنزيلات</string>
     <string name="size_note">الأحجام تقديرية من بيانات الموقع وممكن تختلف عن الملف المحفوظ.</string>
     <string name="size_unknown_q">الحجم غير معروف</string>
     <string name="lib_all">الكل</string>
@@ -106,7 +106,7 @@
     <string name="autopaste">لصق الرابط المنسوخ تلقائياً عند فتح التطبيق</string>
     <string name="pasted_toast">تم لصق الرابط المنسوخ</string>
     <string name="tagline">الصق الرابط وخد ملفك.</string>
-    <string name="my_files">ملفاتي</string>
+    <string name="my_files">التنزيلات</string>
     <string name="search_files">ابحث في الملفات</string>
     <string name="q_video_audio">فيديو + صوت</string>
     <string name="q_audio_only">صوت فقط</string>
@@ -224,4 +224,14 @@
     <string name="lyrics_btn">الكلمات</string>
     <string name="lyrics_cover">الغلاف</string>
     <string name="lyrics_none">لا توجد كلمات لهذه الأغنية</string>
+    <string name="home_tagline">الصق الرابط، واحصل على ملفك.</string>
+    <string name="home_fast">سريع</string>
+    <string name="home_organized">منظم</string>
+    <string name="home_free">مجاني</string>
+    <string name="home_c1_title">روابط مباشرة</string>
+    <string name="home_c1_body">الصق رابطا مباشرا لملف (فيديو، صوت، صورة، PDF، zip...) وسيحمله VidGrab. تجد الملفات في التنزيلات.</string>
+    <string name="home_c2_title">مواقع الفيديو</string>
+    <string name="home_c2_body">الصق رابط يوتيوب أو رابطا من مواقع فيديو أخرى كثيرة، ثم اختر الجودة التي تريدها.</string>
+    <string name="home_c3_title">الصوت وقوائم التشغيل</string>
+    <string name="home_c3_body">احفظ الصوت بصيغة MP3 أو M4A، واختر الفيديوهات التي تريد تحميلها من قائمة التشغيل.</string>
 </resources>

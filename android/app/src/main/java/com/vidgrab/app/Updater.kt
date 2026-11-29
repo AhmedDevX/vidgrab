@@ -88,6 +88,7 @@ object Updater {
                 act.getString(R.string.update_message, rel.tag, "v$current"),
                 act.getString(R.string.update_btn), { startUpdate(act, rel) },
                 act.getString(R.string.update_later), null,
+                badge = R.drawable.ic_download,
             ).dialog.show()
         }
     }
@@ -114,7 +115,7 @@ object Updater {
         var job: Job? = null
         val parts = GlassDialog.build(
             act, act.getString(R.string.update_title), null,
-            null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false)
+            null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false, badge = R.drawable.ic_download)
         parts.body.addView(label); parts.body.addView(bar)
         parts.dialog.show()
         val dialog = parts.dialog

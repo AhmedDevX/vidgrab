@@ -89,7 +89,7 @@
     <string name="file_download_msg">%1$s from %2$s</string>
     <string name="download_unsupported">This download type is not supported</string>
 
-    <string name="tab_library">Files</string>
+    <string name="tab_library">Downloads</string>
     <string name="size_note">Sizes are estimates from the site\'s data and can differ from the saved file.</string>
     <string name="size_unknown_q">size unknown</string>
     <string name="lib_all">All</string>
@@ -106,7 +106,7 @@
     <string name="autopaste">Auto-paste copied links when the app opens</string>
     <string name="pasted_toast">Pasted the copied link</string>
     <string name="tagline">Paste a link, get your file.</string>
-    <string name="my_files">My Files</string>
+    <string name="my_files">Downloads</string>
     <string name="search_files">Search files</string>
     <string name="q_video_audio">Video + audio</string>
     <string name="q_audio_only">Audio only</string>
@@ -224,4 +224,14 @@
     <string name="lyrics_btn">Lyrics</string>
     <string name="lyrics_cover">Cover</string>
     <string name="lyrics_none">No lyrics found for this song</string>
+    <string name="home_tagline">Paste a link, get your file.</string>
+    <string name="home_fast">Fast</string>
+    <string name="home_organized">Organized</string>
+    <string name="home_free">Free</string>
+    <string name="home_c1_title">Direct links</string>
+    <string name="home_c1_body">Paste a direct link to a file (video, audio, image, PDF, zip...) and VidGrab downloads it. Files go to Downloads.</string>
+    <string name="home_c2_title">Video sites</string>
+    <string name="home_c2_body">Paste a YouTube link, or a link from many other video sites, then pick the quality you want.</string>
+    <string name="home_c3_title">Audio and playlists</string>
+    <string name="home_c3_body">Save audio as MP3 or M4A, and pick which videos to download from a playlist.</string>
 </resources>
