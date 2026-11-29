@@ -24,6 +24,7 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = px(8) }
+            radius = 28 * dp
             isClickable = true; isFocusable = true
             setOnClickListener { onClick() }
             contentDescription = q.label
@@ -33,12 +34,18 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(14), px(14), px(14), px(14))
         }
+        // Frosted glass circle, same look as the navigation bar circles.
         val tile = FrameLayout(ctx).apply {
-            setBackgroundResource(if (q.audioOnly) R.drawable.tile_orange else R.drawable.tile_blue)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0x33FFFFFF)
+                setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x66B98F6A)
+            }
+            elevation = 2 * dp
         }
         tile.addView(ImageView(ctx).apply {
             setImageResource(if (q.audioOnly) R.drawable.ic_note else R.drawable.ic_play)
-            setColorFilter(0xFF2A1F14.toInt())
+            setColorFilter(0xFFB98F6A.toInt())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER))
         row.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))

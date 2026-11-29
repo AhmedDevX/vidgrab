@@ -259,4 +259,10 @@
     <string name="speed_title">Speed</string>
     <string name="fast_title">Fast YouTube mode (experimental)</string>
     <string name="fast_hint">Skips YouTube\'s slow JavaScript step by using a different player client. It may offer fewer qualities, and some videos (for example made for kids) will not work with it. If it fails, VidGrab retries the normal way.</string>
+    <string name="subs_checking">Checking...</string>
+    <string name="subs_preparing">Reading the video, the download starts right after...</string>
+    <string name="speedtest_btn">Run speed test</string>
+    <string name="speedtest_need_link">Paste a YouTube link on the Download page first.</string>
+    <string name="speedtest_running">Running the test, this can take a minute or two...</string>
+    <string name="speedtest_done">Done. The full report is copied: paste it in a message.</string>
 </resources>

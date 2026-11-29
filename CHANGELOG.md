@@ -2,6 +2,11 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.4.7
+- The quality picker opened from the YouTube tab is now a glass dialog with the Subtitles row. The link is read as soon as the picker opens, and the download reuses it.
+- Quality rows on the Download page use frosted glass circles.
+- Settings > Speed: "Run speed test" times each yt-dlp step and copies a report.
+
 ## v1.4.6
 - Subtitles for video downloads: real subtitles, auto-generated captions and auto-translated subtitles, chosen per video, with defaults in Settings > Subtitles. Saved inside the video, as a separate `.srt`, or both.
 - Faster start: a link is read once and the result is reused by the download. Optional experimental Fast YouTube mode in Settings > Speed (off by default).

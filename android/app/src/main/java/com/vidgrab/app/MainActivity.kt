@@ -823,6 +823,26 @@ class MainActivity : AppCompatActivity() {
     private fun buildSpeedCard(col: LinearLayout): View {
         val (card, inner) = newOptionsCard(col)
         switchLine(inner, "fast_yt", false, R.string.fast_title, R.string.fast_hint)
+        inner.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(R.string.speedtest_btn); isAllCaps = false
+            setOnClickListener {
+                val u = urlInput.text.toString().trim()
+                if (!u.startsWith("http")) { toast(getString(R.string.speedtest_need_link)); return@setOnClickListener }
+                isEnabled = false
+                toast(getString(R.string.speedtest_running))
+                lifecycleScope.launch {
+                    val report = withContext(Dispatchers.IO) { SpeedTest.run(this@MainActivity, u) }
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("VidGrab speed report", report))
+                    isEnabled = true
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(R.string.speedtest_btn)
+                        .setMessage(getString(R.string.speedtest_done) + "\n\n" + report.take(1500))
+                        .setPositiveButton(android.R.string.ok, null).show()
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * resources.displayMetrics.density).toInt() })
         return card
     }
 
@@ -1465,15 +1485,10 @@ class MainActivity : AppCompatActivity() {
 
     /** From the YouTube tab: pick a quality (video sizes and both audio formats), then download. */
     private fun showDownloadPicker(url: String) {
-        val labels = QUALITIES.map { qualityLabel(it) }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(R.string.yt_pick_quality)
-            .setItems(labels) { _, which ->
-                startDownloadFor(arrayOf(url), QUALITIES[which], false)
-                toast(getString(R.string.download_starting))
-            }
-            .setNegativeButton(R.string.playlist_cancel, null)
-            .show()
+        QualityPicker.show(this, url, prefs) { q, sub ->
+            startDownloadFor(arrayOf(url), q, false, sub)
+            toast(getString(R.string.download_starting))
+        }
     }
 
     /** First open: explain the sign-in, then load YouTube Home. */

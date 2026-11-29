@@ -259,4 +259,10 @@
     <string name="speed_title">السرعة</string>
     <string name="fast_title">وضع يوتيوب السريع (تجريبي)</string>
     <string name="fast_hint">يتخطى خطوة الجافاسكريبت البطيئة في يوتيوب باستخدام عميل تشغيل مختلف. ممكن تظهر جودات أقل، وبعض الفيديوهات (مثل فيديوهات الأطفال) لن تعمل به. لو فشل يعيد VidGrab المحاولة بالطريقة العادية.</string>
+    <string name="subs_checking">جاري الفحص...</string>
+    <string name="subs_preparing">جاري قراءة الفيديو، والتحميل يبدأ بعدها مباشرة...</string>
+    <string name="speedtest_btn">تشغيل اختبار السرعة</string>
+    <string name="speedtest_need_link">الصق رابط يوتيوب في صفحة التحميل أولا.</string>
+    <string name="speedtest_running">الاختبار شغال، ممكن ياخد دقيقة أو دقيقتين...</string>
+    <string name="speedtest_done">تم. التقرير الكامل اتنسخ: الصقه في رسالة.</string>
 </resources>
