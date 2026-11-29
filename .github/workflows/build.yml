@@ -38,7 +38,12 @@ jobs:
 
       # Installs the SDK command-line tools and accepts the licences, so
       # Gradle can fetch platform 34 / build-tools 34.0.0 on a clean runner.
+      # packages is named explicitly: v3's default is "tools platform-tools"
+      # and Google no longer serves the legacy "tools" package
+      # (android-actions/setup-android#537), which fails the step.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       # Signing: if the four secrets exist, decode the keystore and build the
       # release variant with it. If they do not, build the debug variant so
