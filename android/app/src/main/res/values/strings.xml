@@ -301,4 +301,9 @@
     <string name="mode_order">In order</string>
     <string name="mode_shuffle">Shuffle</string>
     <string name="mode_once">Play once</string>
+    <string name="bg_playing">Playing</string>
+    <string name="bg_paused">Paused</string>
+    <string name="bg_pause">Pause</string>
+    <string name="bg_play">Play</string>
+    <string name="bg_stop">Stop</string>
 </resources>

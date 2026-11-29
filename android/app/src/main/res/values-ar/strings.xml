@@ -301,4 +301,9 @@
     <string name="mode_order">بالترتيب</string>
     <string name="mode_shuffle">عشوائي</string>
     <string name="mode_once">مرة واحدة</string>
+    <string name="bg_playing">قيد التشغيل</string>
+    <string name="bg_paused">متوقف مؤقتا</string>
+    <string name="bg_pause">إيقاف مؤقت</string>
+    <string name="bg_play">تشغيل</string>
+    <string name="bg_stop">إيقاف</string>
 </resources>

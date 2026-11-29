@@ -59,6 +59,22 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun px(n: Int) = (n * resources.displayMetrics.density).toInt()
 
+    private var kindNow = FileKind.VIDEO
+    private var audioOnlyMode = false
+
+    private fun backgroundAudio() = kindNow == FileKind.AUDIO || audioOnlyMode
+
+    /** Audio (a song, or a video in audio-only mode) keeps playing in the background through a foreground service. */
+    private fun syncService() {
+        val p = player ?: return
+        val svc = Intent(this, PlaybackService::class.java)
+        if (backgroundAudio()) {
+            if (p.isPlaying) try { androidx.core.content.ContextCompat.startForegroundService(this, svc) } catch (_: Exception) {}
+        } else {
+            stopService(svc)
+        }
+    }
+
     private val prefs by lazy { getSharedPreferences("vidgrab_settings", MODE_PRIVATE) }
 
     // ---- fullscreen: landscape + hidden system bars, back to portrait on exit
@@ -160,8 +176,23 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        val p = ExoPlayer.Builder(this).build()
+        // Audio focus (pauses for calls), pause when headphones are unplugged, and keep the CPU awake for local playback.
+        val p = ExoPlayer.Builder(this)
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(if (kind == FileKind.AUDIO) androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC
+                    else androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL)
+            .build()
         player = p
+        kindNow = kind
+        PlaybackBridge.player = p
+        PlaybackBridge.title = name
+        p.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { syncService() }
+        })
         val err = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -277,17 +308,17 @@ class PlayerActivity : AppCompatActivity() {
                 textDirection = View.TEXT_DIRECTION_LTR
             }, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(px(28), px(390), px(28), 0) })
             root.addView(overlay, root.indexOfChild(pv) + 1, FrameLayout.LayoutParams(-1, -1))
-            var audioOnly = false
             val toggle = ImageView(this).apply {
                 setImageResource(R.drawable.ic_note); setColorFilter(Color.WHITE)
                 setPadding(px(10), px(10), px(10), px(10))
                 contentDescription = getString(R.string.player_audio_only)
                 setOnClickListener {
-                    audioOnly = !audioOnly
+                    audioOnlyMode = !audioOnlyMode
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnly).build()
-                    overlay.visibility = if (audioOnly) View.VISIBLE else View.GONE
-                    setColorFilter(if (audioOnly) 0xFFD9BC90.toInt() else Color.WHITE)
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnlyMode).build()
+                    overlay.visibility = if (audioOnlyMode) View.VISIBLE else View.GONE
+                    setColorFilter(if (audioOnlyMode) 0xFFD9BC90.toInt() else Color.WHITE)
+                    syncService()
                 }
             }
             (top as LinearLayout).addView(toggle, LinearLayout.LayoutParams(px(44), px(44)))
@@ -559,14 +590,23 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Back on screen: the in-app controls take over from the notification.
+        stopService(Intent(this, PlaybackService::class.java))
+    }
+
     override fun onStop() {
         super.onStop()
-        player?.pause()
+        // Songs and audio-only video keep playing in the background (the service shows the notification); video pauses.
+        if (!(backgroundAudio() && player?.isPlaying == true)) player?.pause()
     }
 
     override fun onDestroy() {
         ticker?.let { handler.removeCallbacks(it) }
         playerView?.player = null
+        stopService(Intent(this, PlaybackService::class.java))
+        PlaybackBridge.player = null
         player?.release()
         player = null
         super.onDestroy()

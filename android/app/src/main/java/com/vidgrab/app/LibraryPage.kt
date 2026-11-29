@@ -430,13 +430,14 @@ class LibraryPage(private val context: Context) {
             // Selection mode: a round check mark instead of the menu button.
             val on = item.uri.toString() in selected
             more.setOnClickListener { toggleSelected(item) }
-            more.setImageResource(if (on) R.drawable.ic_play else R.drawable.ic_more)
-            more.setColorFilter(if (on) 0xFF2A1F14.toInt() else sub)
+            more.setPadding(px(9), px(9), px(9), px(9))
+            more.setColorFilter(0xFF2A1F14.toInt())
             more.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
             }
-            more.setImageDrawable(null)
+            // Selected: gold circle with a dark check mark. Not selected: an empty ring.
+            if (on) more.setImageResource(R.drawable.ic_check) else more.setImageDrawable(null)
         }
         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
         card.addView(row)
