@@ -2,6 +2,9 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.4.8
+- "Made by Ahmed" page: Facebook and WhatsApp buttons next to GitHub.
+
 ## v1.4.7
 - The quality picker opened from the YouTube tab is now a glass dialog with the Subtitles row. The link is read as soon as the picker opens, and the download reuses it.
 - Quality rows on the Download page use frosted glass circles.

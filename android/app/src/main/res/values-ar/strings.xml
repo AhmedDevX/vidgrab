@@ -265,4 +265,6 @@
     <string name="speedtest_need_link">الصق رابط يوتيوب في صفحة التحميل أولا.</string>
     <string name="speedtest_running">الاختبار شغال، ممكن ياخد دقيقة أو دقيقتين...</string>
     <string name="speedtest_done">تم. التقرير الكامل اتنسخ: الصقه في رسالة.</string>
+    <string name="more_facebook">فيسبوك</string>
+    <string name="more_whatsapp">واتساب</string>
 </resources>

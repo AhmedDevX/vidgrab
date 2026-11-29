@@ -44,6 +44,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val GITHUB_URL = "https://github.com/AhmedDevX"
+        private const val FACEBOOK_URL = "https://www.facebook.com/share/1Bf8gwKPaJ/"
+        private const val WHATSAPP_URL = "https://wa.me/201280443768"
         private const val REPO_URL = "https://github.com/AhmedDevX/vidgrab"
         // ---- Support page details. PLACEHOLDERS: empty values hide the matching button.
         // These are public in this open-source app; keep them out of README and release notes.
@@ -271,7 +273,9 @@ class MainActivity : AppCompatActivity() {
         Updater.checkOnOpen(this)
 
         findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
-        findViewById<Button>(R.id.githubButton).setOnClickListener { openLink(GITHUB_URL) }
+        findViewById<Button>(R.id.githubButton).setOnClickListener { openInApp(GITHUB_URL, "com.github.android") }
+        findViewById<Button>(R.id.facebookButton).setOnClickListener { openInApp(FACEBOOK_URL, "com.facebook.katana", "com.facebook.lite") }
+        findViewById<Button>(R.id.whatsappButton).setOnClickListener { openInApp(WHATSAPP_URL, "com.whatsapp", "com.whatsapp.w4b") }
         findViewById<Button>(R.id.starButton).setOnClickListener { openLink(REPO_URL) }
         findViewById<Button>(R.id.instapayButton).apply {
             visibility = if (INSTAPAY_IPA.isEmpty() && INSTAPAY_LINK.isEmpty()) View.GONE else View.VISIBLE
@@ -1294,6 +1298,18 @@ class MainActivity : AppCompatActivity() {
             .setItems(items.toTypedArray()) { _, which -> actions[which]() }
             .setNegativeButton(R.string.support_wallet_done, null)
             .show()
+    }
+
+    /** Opens the link straight in the given app when it is installed, otherwise in the browser. */
+    private fun openInApp(url: String, vararg packages: String) {
+        for (pkg in packages) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg))
+                return
+            } catch (_: Exception) {
+            }
+        }
+        openLink(url)
     }
 
     private fun openLink(url: String) {
