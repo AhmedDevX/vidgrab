@@ -1,0 +1,266 @@
+package com.vidgrab.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+
+/**
+ * YouTube tab: the normal m.youtube.com site inside a WebView, so the user signs in
+ * the usual way and sees their own Home and Subscriptions. VidGrab never sees the
+ * password; cookies stay in this app's WebView storage on the phone.
+ *
+ * Downloading: (1) a floating Download button shows on a video page; (2) a small
+ * injected script adds a round download button on video thumbnails in the feeds
+ * (best effort, YouTube can change its page and break it). Both only report a
+ * video id; the app then builds the URL and shows its quality list.
+ */
+class YouTubePage(
+    private val context: Context,
+    private val onDownload: (String) -> Unit,
+) {
+    val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val web = WebView(context)
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
+    private val floatBtn = LinearLayout(context)
+    private val homeTab = TextView(context)
+    private val subsTab = TextView(context)
+    private val main = Handler(Looper.getMainLooper())
+    private var loaded = false
+    private var showingSubs = false
+    private var lastClickMs = 0L
+
+    companion object {
+        const val HOME = "https://m.youtube.com/"
+        const val SUBS = "https://m.youtube.com/feed/subscriptions"
+        private val ID_RE = Regex("^[A-Za-z0-9_-]{11}$")
+        private val URL_ID_RE = Regex("(?:[?&]v=|/shorts/)([A-Za-z0-9_-]{11})(?:[&?/]|$)")
+
+        /** Adds a round download button on video thumbnails; calls VidGrabYT.download(id). */
+        private val SCRIPT = """
+(function(){
+ if(window.__vg) return; window.__vg=1;
+ var RE=/(?:[?&]v=|\/shorts\/)([A-Za-z0-9_-]{11})(?:[&?\/]|${'$'})/;
+ var st=document.createElement('style');
+ st.textContent='.vg-btn{position:absolute;top:6px;right:6px;z-index:2147483000;width:34px;height:34px;border-radius:17px;background:#D8BC92;color:#2A1F14;font:700 18px/34px sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.5)}';
+ (document.head||document.documentElement).appendChild(st);
+ function scan(){
+  var as=document.querySelectorAll('a[href]');
+  for(var i=0;i<as.length;i++){
+   var a=as[i]; if(a.__vg) continue;
+   var m=RE.exec(a.getAttribute('href')||''); if(!m) continue;
+   var r=a.getBoundingClientRect(); if(r.width<110||r.height<55) continue;
+   a.__vg=1;
+   if(a.querySelector('.vg-btn')) continue;
+   if(getComputedStyle(a).position==='static') a.style.position='relative';
+   var b=document.createElement('span'); b.className='vg-btn'; b.textContent='\u2193'; b.setAttribute('data-id',m[1]);
+   a.appendChild(b);
+  }
+ }
+ var last=0;
+ function hit(e){
+  var t=e.target&&e.target.closest?e.target.closest('.vg-btn'):null;
+  if(!t) return;
+  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+  var now=Date.now(); if(now-last<700) return; last=now;
+  try{ VidGrabYT.download(t.getAttribute('data-id')); }catch(x){}
+ }
+ document.addEventListener('click',hit,true);
+ document.addEventListener('touchend',hit,true);
+ var tm=null;
+ new MutationObserver(function(){ clearTimeout(tm); tm=setTimeout(scan,400); }).observe(document.documentElement,{childList:true,subtree:true});
+ setInterval(scan,2000); scan();
+})();
+"""
+    }
+
+    private inner class Bridge {
+        @JavascriptInterface
+        fun download(id: String?) {
+            val vid = id ?: return
+            if (!ID_RE.matches(vid)) return
+            main.post {
+                val host = try { Uri.parse(web.url).host ?: "" } catch (_: Exception) { "" }
+                if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+                    onDownload("https://www.youtube.com/watch?v=$vid")
+                }
+            }
+        }
+    }
+
+    private fun glass(radius: Float, dp: Float) = GradientDrawable().apply {
+        cornerRadius = radius * dp
+        setColor(context.getColor(R.color.card_fill))
+        setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+    }
+
+    private fun styleTabs() {
+        val dp = context.resources.displayMetrics.density
+        fun style(t: TextView, on: Boolean) {
+            t.background = if (on) GradientDrawable().apply {
+                cornerRadius = 22 * dp; setColor(0xFFD8BC92.toInt())
+            } else glass(22f, dp)
+            t.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+        }
+        style(homeTab, !showingSubs)
+        style(subsTab, showingSubs)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun build() {
+        val dp = context.resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+
+        fun tab(t: TextView, text: String, onClick: () -> Unit) = t.apply {
+            this.text = text
+            textSize = 15f; paint.isFakeBoldText = true
+            gravity = Gravity.CENTER
+            setPadding(px(10), px(10), px(10), px(10))
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+        tab(homeTab, context.getString(R.string.yt_home)) { open(false) }
+        tab(subsTab, context.getString(R.string.yt_subs)) { open(true) }
+        val tabs = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(homeTab, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(subsTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8) })
+        }
+        progress.apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
+        }
+
+        floatBtn.apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = 26 * dp }
+            setPadding(px(14), px(12), px(16), px(12))
+            isClickable = true
+            visibility = View.GONE
+            setOnClickListener {
+                val id = videoId(web.url)
+                if (id != null) onDownload("https://www.youtube.com/watch?v=$id")
+            }
+            addView(android.widget.ImageView(context).apply {
+                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
+            }, LinearLayout.LayoutParams(px(20), px(20)))
+            addView(TextView(context).apply {
+                text = context.getString(R.string.download); textSize = 15f; paint.isFakeBoldText = true
+                setTextColor(0xFF2A1F14.toInt())
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+        }
+
+        val webHost = FrameLayout(context).apply {
+            background = GradientDrawable().apply { cornerRadius = 22 * dp; setColor(android.graphics.Color.BLACK) }
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) {
+                    o.setRoundRect(0, 0, v.width, v.height, 22 * dp)
+                }
+            }
+        }
+        webHost.addView(web, FrameLayout.LayoutParams(-1, -1))
+        webHost.addView(floatBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END)
+            .apply { setMargins(0, 0, px(12), px(12)) })
+
+        root.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(14), px(40), px(14), 0) })
+        root.addView(progress, LinearLayout.LayoutParams(-1, px(3)).apply { setMargins(px(30), px(3), px(30), px(3)) })
+        root.addView(webHost, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(px(10), 0, px(10), px(4)) })
+        styleTabs()
+        setupWeb()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+    private fun setupWeb() {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            allowFileAccess = false
+            allowContentAccess = false
+            // Google often refuses sign-in inside a WebView whose user agent says "wv".
+            // Present the plain mobile Chrome user agent instead (not guaranteed to be accepted).
+            userAgentString = userAgentString
+                .replace("; wv", "")
+                .replace(Regex("Version/\\d+\\.\\d+\\s"), "")
+        }
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(web, true)
+        }
+        web.addJavascriptInterface(Bridge(), "VidGrabYT")
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val s = request.url.scheme?.lowercase()
+                return s != "http" && s != "https"
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                updateFloat(url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                updateFloat(url)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                updateFloat(url)
+                val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
+                if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+                    view.evaluateJavascript(SCRIPT, null)
+                }
+                CookieManager.getInstance().flush()
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                progress.progress = newProgress
+                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
+            }
+        }
+    }
+
+    private fun videoId(url: String?): String? =
+        if (url == null) null else URL_ID_RE.find(url)?.groupValues?.get(1)
+
+    private fun updateFloat(url: String?) {
+        val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
+        val onYt = host == "youtube.com" || host.endsWith(".youtube.com")
+        floatBtn.visibility = if (onYt && videoId(url) != null) View.VISIBLE else View.GONE
+    }
+
+    private fun open(subs: Boolean) {
+        showingSubs = subs
+        styleTabs()
+        loaded = true
+        web.loadUrl(if (subs) SUBS else HOME)
+    }
+
+    /** Load Home the first time the tab is opened. */
+    fun ensureLoaded() {
+        if (!loaded) open(false)
+    }
+
+    /** Returns true when it consumed the back press. */
+    fun onBack(): Boolean = if (web.canGoBack()) { web.goBack(); true } else false
+
+    fun destroy() = web.destroy()
+}

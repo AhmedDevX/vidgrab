@@ -39,6 +39,28 @@ import kotlin.coroutines.resume
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        private const val GITHUB_URL = "https://github.com/AhmedDevX"
+        private const val REPO_URL = "https://github.com/AhmedDevX/vidgrab"
+        // ---- Support page details. PLACEHOLDERS: empty values hide the matching button.
+        // These are public in this open-source app; keep them out of README and release notes.
+        /** InstaPay payment link from InstaPay > Request money > share link (looks like https://ipn.eg/S/name/instapay/...). */
+        private const val INSTAPAY_LINK = "https://ipn.eg/S/ahmed01280443768/instapay/0OMfMX"
+        /** InstaPay address (IPA), copied to the clipboard on tap (looks like name@instapay). */
+        private const val INSTAPAY_IPA = "ahmed01280443768@instapay"
+        /** Wallet provider name shown on the button (for example "Vodafone Cash"). */
+        private const val WALLET_PROVIDER = "Orange Cash"
+        /** Wallet number, copied to the clipboard on tap. */
+        private const val WALLET_NUMBER = "01280443768"
+        /** Optional USSD code opened in the dialer (Orange Cash menu on Orange lines, from orange.eg). Empty = no dial option. */
+        private const val WALLET_USSD = "#7115#"
+        private const val INSTAPAY_PACKAGE = "com.egyptianbanks.instapay"
+        /** My Orange Egypt / Orange Max it app. */
+        private const val WALLET_APP_PACKAGE = "com.orange.mobinilandme"
+        /** Rabt repo and releases (the repo is named "rapt"). If empty, the Rabt button opens the GitHub profile. */
+        private const val RABT_URL = "https://github.com/AhmedDevX/rapt/releases/latest"
+    }
+
     private val urlRegex = Regex("https?://\\S+")
 
     private lateinit var urlInput: EditText
@@ -122,6 +144,8 @@ class MainActivity : AppCompatActivity() {
         QUALITIES.forEachIndexed { index, q ->
             val row = QualityRow(this, q) { selectQuality(index) }
             qualityGroup.addView(row.view)
+            row.view.translationY = 36f
+            row.view.animate().translationY(0f).setDuration(280).setStartDelay(index * 45L).start()
             qualityRows += row
         }
         selectQuality(0)
@@ -153,6 +177,30 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.versionPill).text =
             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
         showOwnFingerprint()
+        Updater.checkOnOpen(this)
+
+        findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
+        findViewById<Button>(R.id.githubButton).setOnClickListener { openLink(GITHUB_URL) }
+        findViewById<Button>(R.id.starButton).setOnClickListener { openLink(REPO_URL) }
+        findViewById<Button>(R.id.instapayButton).apply {
+            visibility = if (INSTAPAY_IPA.isEmpty() && INSTAPAY_LINK.isEmpty()) View.GONE else View.VISIBLE
+            text = getString(R.string.support_instapay) + if (INSTAPAY_IPA.isEmpty()) "" else "\n" + INSTAPAY_IPA
+            setOnClickListener { supportInstaPay() }
+        }
+        findViewById<Button>(R.id.walletButton).apply {
+            visibility = if (WALLET_NUMBER.isEmpty()) View.GONE else View.VISIBLE
+            text = getString(R.string.support_wallet) + "\n" +
+                (if (WALLET_PROVIDER.isEmpty()) "" else "$WALLET_PROVIDER: ") + WALLET_NUMBER
+            setOnClickListener { supportWallet() }
+        }
+        // Rabt button: opens the Rabt releases page; falls back to the GitHub profile if RABT_URL is empty.
+        findViewById<Button>(R.id.rabtButton).setOnClickListener {
+            openLink(if (RABT_URL.isNotEmpty()) RABT_URL else GITHUB_URL)
+        }
+        if (!prefs.getBoolean("welcome_shown", false)) {
+            prefs.edit().putBoolean("welcome_shown", true).apply()
+            showWelcome()
+        }
 
         handleIntent(intent)
         lifecycleScope.launch {
@@ -189,6 +237,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var browser: BrowserPage? = null
+    private var youtube: YouTubePage? = null
 
     private fun setupBrowser() {
         val b = BrowserPage(
@@ -209,6 +258,8 @@ class MainActivity : AppCompatActivity() {
     override fun onBackPressed() {
         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
         if (onBrowse && browser?.onBack() == true) return
+        val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+        if (onYoutube && youtube?.onBack() == true) return
         super.onBackPressed()
     }
 
@@ -253,7 +304,12 @@ class MainActivity : AppCompatActivity() {
             }
             res.onSuccess { hits ->
                 status.text = if (hits.isEmpty()) getString(R.string.search_none) else ""
-                hits.forEach { box.addView(resultRow(it)) }
+                hits.forEachIndexed { i, h ->
+                    val r = resultRow(h)
+                    r.alpha = 0f
+                    r.animate().alpha(1f).setDuration(220).setStartDelay(i * 30L).start()
+                    box.addView(r)
+                }
             }
         }
     }
@@ -283,9 +339,10 @@ class MainActivity : AppCompatActivity() {
         row.addView(tv, android.widget.LinearLayout.LayoutParams(
             0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.setOnClickListener {
+            collapseResults(row)
             urlInput.setText(h.url)
             fetchInfo()
-            findViewById<View>(R.id.pageDownload).let { (it as? android.widget.ScrollView)?.smoothScrollTo(0, 0) }
+            findViewById<android.widget.ScrollView>(R.id.downloadScroll).smoothScrollTo(0, 0)
         }
         lifecycleScope.launch {
             val bmp = withContext(Dispatchers.IO) {
@@ -302,6 +359,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         browser?.destroy()
+        youtube?.destroy()
         offerDialog?.dismiss()
         offerDialog = null
         nsd?.close()
@@ -321,17 +379,22 @@ class MainActivity : AppCompatActivity() {
     private fun setupBottomNav() {
         val pages = listOf(
             findViewById<View>(R.id.pageDownload),
+            findViewById<View>(R.id.pageYoutube),
             findViewById<View>(R.id.pageLibrary),
             findViewById<View>(R.id.pageBrowse),
             findViewById<View>(R.id.pageSend),
             findViewById<View>(R.id.pageReceive),
             findViewById<View>(R.id.pageSettings),
         )
+        val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
+        youtube = yt
+        findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
         val lib = LibraryPage(this).also { it.build() }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
         navBar = NavBar(this, listOf(
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
+            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
             NavBar.Item(R.id.nav_browse, R.drawable.ic_compass, R.string.tab_browse),
             NavBar.Item(R.id.nav_send, R.drawable.ic_send, R.string.tab_send),
@@ -339,8 +402,10 @@ class MainActivity : AppCompatActivity() {
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
         )) { idx ->
             pages.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
-            if (idx == 1) library?.refresh()
-            if (idx == 3) ensureDiscovery()
+            pages.getOrNull(idx)?.let { it.alpha = 0f; it.animate().alpha(1f).setDuration(180).start() }
+            if (idx == 1) openYoutubeTab()
+            if (idx == 2) library?.refresh()
+            if (idx == 4) ensureDiscovery()
         }
         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
         navBar.select(0)
@@ -361,16 +426,64 @@ class MainActivity : AppCompatActivity() {
             else -> {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
                 setTheme(R.style.Theme_VidGrab)
+                // Custom colour: also try Material's tonal palette from the picked colour (Android 11+, best effort).
+                val accent = Ui.customAccent(this)
+                if (prefs.getString("theme", "dark") == "custom" && accent != null && Build.VERSION.SDK_INT >= 30) {
+                    try {
+                        com.google.android.material.color.DynamicColors.applyToActivityIfAvailable(
+                            this,
+                            com.google.android.material.color.DynamicColorsOptions.Builder().setContentBasedSource(accent).build()
+                        )
+                    } catch (_: Throwable) { }
+                }
             }
         }
+    }
+
+    private fun showColorPicker() {
+        val dp = resources.displayMetrics.density
+        val wheel = ColorWheelView(this)
+        Ui.customAccent(this)?.let { wheel.setColor(it) }
+        val preview = View(this).apply { setBackgroundColor(wheel.color) }
+        val seek = android.widget.SeekBar(this).apply {
+            max = 100
+            progress = (wheel.brightness * 100).toInt()
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    wheel.setBrightness(p / 100f)
+                }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+            })
+        }
+        wheel.onChange = { preview.setBackgroundColor(it) }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
+            addView(wheel, android.widget.LinearLayout.LayoutParams(-1, -2))
+            addView(TextView(context).apply { text = getString(R.string.accent_brightness) })
+            addView(seek)
+            addView(preview, android.widget.LinearLayout.LayoutParams(-1, (28 * dp).toInt()))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.accent_title)
+            .setView(box)
+            .setPositiveButton(R.string.accent_apply) { _, _ ->
+                prefs.edit().putInt("accent_color", wheel.color).putString("theme", "custom").apply()
+                recreate()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun setupSettings() {
         when (prefs.getString("theme", "dark")) {
             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
             "glass" -> findViewById<RadioButton>(R.id.themeGlass).isChecked = true
+            "custom" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
             else -> findViewById<RadioButton>(R.id.themeDark).isChecked = true
         }
+        findViewById<View>(R.id.accentPickBtn).setOnClickListener { showColorPicker() }
         val isArabic = resources.configuration.locales[0]?.language == "ar"
         findViewById<RadioButton>(if (isArabic) R.id.langAr else R.id.langEn).isChecked = true
 
@@ -378,13 +491,21 @@ class MainActivity : AppCompatActivity() {
             isChecked = autoPasteEnabled()
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autopaste", on).apply() }
         }
+        findViewById<android.widget.CompoundButton>(R.id.autoplaySwitch).apply {
+            isChecked = prefs.getBoolean("autoplay_next", true)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autoplay_next", on).apply() }
+        }
+        findViewById<android.widget.CompoundButton>(R.id.loopSwitch).apply {
+            isChecked = prefs.getBoolean("loop_video", false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("loop_video", on).apply() }
+        }
         findViewById<RadioGroup>(R.id.themeGroup).setOnCheckedChangeListener { _, id ->
             val name = when (id) {
                 R.id.themeLight -> "light"
                 R.id.themeGlass -> "glass"
                 else -> "dark"
             }
-            if (name != prefs.getString("theme", "dark")) {
+            if (id != -1 && name != prefs.getString("theme", "dark")) {
                 prefs.edit().putString("theme", name).apply()
                 recreate()
             }
@@ -396,6 +517,171 @@ class MainActivity : AppCompatActivity() {
                 AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
             }
         }
+    }
+
+    /** After a search result is tapped, hide the other results so the options and Download are in view. */
+    private fun collapseResults(keep: View) {
+        val box = findViewById<android.widget.LinearLayout>(R.id.searchResults)
+        for (i in 0 until box.childCount) {
+            val c = box.getChildAt(i)
+            if (c !== keep) c.visibility = View.GONE
+        }
+        val status = findViewById<TextView>(R.id.searchStatus)
+        status.text = getString(R.string.search_show_all)
+        status.setOnClickListener {
+            for (i in 0 until box.childCount) box.getChildAt(i).visibility = View.VISIBLE
+            status.text = ""
+            status.setOnClickListener(null)
+        }
+    }
+
+    // ------------------------------------------------------------- playlists
+
+    private var playlistUrl: String? = null
+    private var playlistPicked: List<String>? = null
+
+    /** A pure YouTube playlist link (youtube.com/playlist?list=...). A watch link with &list= is treated as one video. */
+    private fun isPlaylistUrl(u: String): Boolean {
+        val uri = Uri.parse(u)
+        val host = (uri.host ?: return false).lowercase()
+        val yt = host == "youtube.com" || host.endsWith(".youtube.com")
+        return yt && (uri.path ?: "").startsWith("/playlist") &&
+            !uri.getQueryParameter("list").isNullOrEmpty()
+    }
+
+    private fun loadPlaylist(url: String) {
+        infoText.text = getString(R.string.playlist_loading)
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try { Result.success(Search.playlist(this@MainActivity, url)) }
+                catch (e: Exception) { Result.failure(e) }
+            }
+            res.onFailure {
+                infoText.text = getString(R.string.playlist_failed, (it.message ?: "").take(200))
+            }
+            res.onSuccess { hits ->
+                if (hits.isEmpty()) {
+                    infoText.text = getString(R.string.playlist_empty)
+                } else {
+                    showPlaylistPicker(url, hits)
+                }
+            }
+        }
+    }
+
+    private fun showPlaylistPicker(url: String, hits: List<SearchHit>) {
+        infoText.text = getString(R.string.playlist_found, hits.size)
+        val labels = hits.mapIndexed<SearchHit, CharSequence> { i, h ->
+            val d = Search.formatDuration(h.durationSec)
+            "${i + 1}. ${h.title}" + if (d.isEmpty()) "" else "  ($d)"
+        }.toTypedArray()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.playlist_found, hits.size))
+            .setMultiChoiceItems(labels, null, null)
+            .setPositiveButton(R.string.playlist_download_selected, null)
+            .setNeutralButton(R.string.playlist_select_all, null)
+            .setNegativeButton(R.string.playlist_cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            val lv = dialog.listView
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val all = lv.checkedItemCount < hits.size
+                for (i in hits.indices) lv.setItemChecked(i, all)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val chosen = hits.indices.filter { lv.isItemChecked(it) }.map { hits[it].url }
+                if (chosen.isEmpty()) {
+                    toast(getString(R.string.playlist_none_selected))
+                } else {
+                    playlistUrl = url
+                    playlistPicked = chosen
+                    infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    // ------------------------------------------------------------- help
+
+    private fun copyText(t: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("VidGrab", t))
+        toast(getString(R.string.support_copied, t))
+    }
+
+    /** Copies the IPA, then opens the InstaPay payment link, or the InstaPay app (or its Play page). */
+    private fun supportInstaPay() {
+        if (INSTAPAY_IPA.isNotEmpty()) copyText(INSTAPAY_IPA)
+        if (INSTAPAY_LINK.isNotEmpty()) {
+            openLink(INSTAPAY_LINK)
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(INSTAPAY_PACKAGE)
+        if (launch != null) {
+            try { startActivity(launch) } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
+        } else {
+            openLink("https://play.google.com/store/apps/details?id=$INSTAPAY_PACKAGE")
+        }
+    }
+
+    /** Copies the wallet number, then offers: open the provider app, dial its USSD menu, or just keep the copy. */
+    private fun supportWallet() {
+        copyText(WALLET_NUMBER)
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        items += getString(R.string.support_wallet_app)
+        actions += {
+            val launch = packageManager.getLaunchIntentForPackage(WALLET_APP_PACKAGE)
+            if (launch != null) {
+                try { startActivity(launch) } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
+            } else {
+                openLink("https://play.google.com/store/apps/details?id=$WALLET_APP_PACKAGE")
+            }
+        }
+        if (WALLET_USSD.isNotEmpty()) {
+            items += getString(R.string.support_wallet_dial, WALLET_USSD)
+            actions += {
+                try {
+                    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(WALLET_USSD))))
+                } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.support_wallet_title, WALLET_PROVIDER, WALLET_NUMBER))
+            .setItems(items.toTypedArray()) { _, which -> actions[which]() }
+            .setNegativeButton(R.string.support_wallet_done, null)
+            .show()
+    }
+
+    private fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            toast(getString(R.string.link_open_failed))
+        }
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.help_title)
+            .setMessage(R.string.help_body)
+            .setPositiveButton(R.string.help_close, null)
+            .show()
+    }
+
+    private fun showWelcome() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.welcome_title)
+            .setMessage(R.string.welcome_body)
+            .setPositiveButton(R.string.welcome_open_help) { _, _ ->
+                navBar.select(6)   // Settings tab, where the Help card lives
+                showHelp()
+            }
+            .setNegativeButton(R.string.welcome_close, null)
+            .setCancelable(true)
+            .show()
     }
 
     // ------------------------------------------------------------- download
@@ -416,7 +702,13 @@ class MainActivity : AppCompatActivity() {
     private fun fetchInfo() {
         val url = currentUrl() ?: return
         directUrl = null
+        playlistUrl = null
+        playlistPicked = null
         applySizes(null, 0)
+        if (isPlaylistUrl(url)) {
+            loadPlaylist(url)
+            return
+        }
         infoText.text = getString(R.string.fetching)
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -425,6 +717,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val req = YoutubeDLRequest(url)
                     Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
+                    req.addOption("--no-playlist")
                     val info = YoutubeDL.getInstance().getInfo(req)
                     val mins = info.duration.let { if (it > 0) " - ${it / 60} min" else "" }
                     val fmts = (info.formats ?: arrayListOf()).map { SizeEstimate.fromVideoFormat(it) }
@@ -491,6 +784,18 @@ class MainActivity : AppCompatActivity() {
     private fun startDownload() {
         val url = currentUrl() ?: return
         val quality = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)]
+        val picked = playlistPicked
+        if (isPlaylistUrl(url) && (picked == null || playlistUrl != url)) {
+            fetchInfo()   // playlist link: list the videos first so the user can choose
+            return
+        }
+        val urls: Array<String> =
+            if (picked != null && playlistUrl == url) picked.toTypedArray() else arrayOf(url)
+        startDownloadFor(urls, quality, directUrl == url)
+        statusText.text = getString(R.string.download_starting)
+    }
+
+    private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -498,12 +803,51 @@ class MainActivity : AppCompatActivity() {
         }
         startService(
             Intent(this, DownloadService::class.java)
-                .putExtra(DownloadService.EXTRA_URL, url)
+                .putExtra(DownloadService.EXTRA_URL, urls[0])
+                .putExtra(DownloadService.EXTRA_URLS, urls)
                 .putExtra(DownloadService.EXTRA_FORMAT, quality.format)
                 .putExtra(DownloadService.EXTRA_AUDIO_ONLY, quality.audioOnly)
-                .putExtra(DownloadService.EXTRA_DIRECT, directUrl == url)
+                .putExtra(DownloadService.EXTRA_AUDIO_FORMAT, quality.audioFormat)
+                .putExtra(DownloadService.EXTRA_DIRECT, direct)
         )
-        statusText.text = getString(R.string.download_starting)
+    }
+
+    private fun qualityLabel(q: Quality): String = when (q.label) {
+        "Best quality" -> getString(R.string.q_best_quality)
+        "Audio MP3" -> getString(R.string.q_audio_mp3)
+        "Audio M4A" -> getString(R.string.q_audio_m4a)
+        else -> q.label
+    }
+
+    /** From the YouTube tab: pick a quality (video sizes and both audio formats), then download. */
+    private fun showDownloadPicker(url: String) {
+        val labels = QUALITIES.map { qualityLabel(it) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.yt_pick_quality)
+            .setItems(labels) { _, which ->
+                startDownloadFor(arrayOf(url), QUALITIES[which], false)
+                toast(getString(R.string.download_starting))
+            }
+            .setNegativeButton(R.string.playlist_cancel, null)
+            .show()
+    }
+
+    /** First open: explain the sign-in, then load YouTube Home. */
+    private fun openYoutubeTab() {
+        val yt = youtube ?: return
+        if (prefs.getBoolean("yt_notice_shown", false)) {
+            yt.ensureLoaded()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.yt_notice_title)
+            .setMessage(R.string.yt_notice_body)
+            .setPositiveButton(R.string.yt_notice_ok) { _, _ ->
+                prefs.edit().putBoolean("yt_notice_shown", true).apply()
+                yt.ensureLoaded()
+            }
+            .setNegativeButton(R.string.playlist_cancel, null)
+            .show()
     }
 
     private fun refreshEngineVersion() {

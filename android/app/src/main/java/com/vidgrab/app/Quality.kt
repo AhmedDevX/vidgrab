@@ -4,6 +4,8 @@ data class Quality(
     val label: String,
     val format: String,
     val audioOnly: Boolean = false,
+    /** Target container for audioOnly: "mp3" or "m4a" (MP4 audio). */
+    val audioFormat: String = "mp3",
 )
 
 /** yt-dlp format selectors presented to the user as quality choices. */
@@ -13,5 +15,6 @@ val QUALITIES = listOf(
     Quality("720p", "bv*[height<=720]+ba/b[height<=720]"),
     Quality("480p", "bv*[height<=480]+ba/b[height<=480]"),
     Quality("360p", "bv*[height<=360]+ba/b[height<=360]"),
-    Quality("Audio only (MP3)", "ba/b", audioOnly = true),
+    Quality("Audio MP3", "ba/b", audioOnly = true, audioFormat = "mp3"),
+    Quality("Audio M4A", "ba[ext=m4a]/ba/b", audioOnly = true, audioFormat = "m4a"),
 )

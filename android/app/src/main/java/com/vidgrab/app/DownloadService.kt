@@ -24,8 +24,10 @@ class DownloadService : Service() {
 
     companion object {
         const val EXTRA_URL = "url"
+        const val EXTRA_URLS = "urls"
         const val EXTRA_FORMAT = "format"
         const val EXTRA_AUDIO_ONLY = "audioOnly"
+        const val EXTRA_AUDIO_FORMAT = "audioFormat"
         const val EXTRA_DIRECT = "direct"
         const val EXTRA_USER_AGENT = "userAgent"
         const val EXTRA_COOKIE = "cookie"
@@ -42,8 +44,11 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val url = intent?.getStringExtra(EXTRA_URL)
+        val urls = intent?.getStringArrayExtra(EXTRA_URLS)?.toList()?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(url)
         val format = intent?.getStringExtra(EXTRA_FORMAT) ?: "bv*+ba/b"
         val audioOnly = intent?.getBooleanExtra(EXTRA_AUDIO_ONLY, false) ?: false
+        val audioFmt = intent?.getStringExtra(EXTRA_AUDIO_FORMAT) ?: "mp3"
         if (url == null) {
             stopSelf()
             return START_NOT_STICKY
@@ -63,7 +68,7 @@ class DownloadService : Service() {
                 intent.getStringExtra(EXTRA_USER_AGENT),
                 intent.getStringExtra(EXTRA_COOKIE),
                 intent.getStringExtra(EXTRA_REFERER),
-            ) else doDownload(url, format, audioOnly)
+            ) else doDownload(urls, format, audioOnly, audioFmt)
         }
         return START_STICKY
     }
@@ -112,7 +117,7 @@ class DownloadService : Service() {
                                 ).take(90)))
                             startForeground(NOTIF_ID, Notifs.builder(this@DownloadService)
                                 .setContentTitle("VidGrab downloading")
-                                .setContentText("${pct.toInt()}%")
+                                .setContentText(batchLabel + "${pct.toInt()}%")
                                 .setProgress(100, pct.toInt(), total <= 0)
                                 .setOngoing(true)
                                 .build())
@@ -146,26 +151,68 @@ class DownloadService : Service() {
         }
     }
 
-    private fun doDownload(url: String, format: String, audioOnly: Boolean) {
+    @Volatile private var batchLabel: String = ""
+    @Volatile private var nightlyTried = false
+
+    /** Downloads each URL in turn (one URL = a normal single download). */
+    private fun doDownload(urls: List<String>, format: String, audioOnly: Boolean, audioFmt: String) {
         try {
             Engine.ensureInit(this)
             if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
+            nightlyTried = false
+            var ok = 0
+            var failed = 0
+            var lastName = ""
+            var lastErr: Exception? = null
+            for ((i, u) in urls.withIndex()) {
+                batchLabel = if (urls.size > 1) "[${i + 1}/${urls.size}] " else ""
+                try {
+                    lastName = downloadOne(u, format, audioOnly, audioFmt)
+                    ok++
+                } catch (e: Exception) {
+                    if (urls.size == 1) throw e
+                    failed++
+                    lastErr = e
+                }
+            }
+            batchLabel = ""
+            if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
+            val summary = if (urls.size == 1) "Saved to Downloads/VidGrab/$lastName"
+            else "Saved $ok of ${urls.size} to Downloads/VidGrab" +
+                (if (failed > 0) " ($failed failed)" else "")
+            ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
+            notifyDone("Download complete", if (urls.size == 1) lastName else summary)
+        } catch (e: Exception) {
+            val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
+            ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
+            notifyDone("Download failed", msg.take(200))
+        } finally {
+            batchLabel = ""
+            running = false
+            wakeLock?.let { if (it.isHeld) it.release() }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
 
+    /** One yt-dlp download into the temp folder, then copy to Downloads. Returns the saved name. */
+    private fun downloadOne(url: String, format: String, audioOnly: Boolean, audioFmt: String): String {
             val tmpDir = File(cacheDir, "dl").apply { deleteRecursively(); mkdirs() }
             val request = YoutubeDLRequest(url)
             Engine.jsRuntimeOption(this)?.let { request.addOption(it.first, it.second) }
+            request.addOption("--no-playlist")
             request.addOption("-f", format)
             request.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
             if (audioOnly) {
                 request.addOption("-x")
-                request.addOption("--audio-format", "mp3")
+                request.addOption("--audio-format", audioFmt)
             }
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
                 val pct = if (progress < 0) 0f else progress
-                ProgressBus.post(ProgressBus.State(true, pct, line.take(80)))
+                ProgressBus.post(ProgressBus.State(true, pct, batchLabel + line.take(80)))
                 val n = Notifs.builder(this)
                     .setContentTitle("VidGrab downloading")
-                    .setContentText("${pct.toInt()}%")
+                    .setContentText(batchLabel + "${pct.toInt()}%")
                     .setProgress(100, pct.toInt(), false)
                     .setOngoing(true)
                     .build()
@@ -179,11 +226,12 @@ class DownloadService : Service() {
                 for (sel in selectors) {
                     val req = YoutubeDLRequest(url)
                     Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                    req.addOption("--no-playlist")
                     if (sel != null) req.addOption("-f", sel)
                     req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
                     if (audioOnly) {
                         req.addOption("-x")
-                        req.addOption("--audio-format", "mp3")
+                        req.addOption("--audio-format", audioFmt)
                     }
                     try {
                         YoutubeDL.getInstance().execute(req, "vidgrab", onProg)
@@ -200,6 +248,8 @@ class DownloadService : Service() {
                 runWithFormatFallback()
             } catch (first: Exception) {
                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
+                if (nightlyTried) throw first
+                nightlyTried = true
                 ProgressBus.post(ProgressBus.State(true, 0f, "Retrying with nightly yt-dlp..."))
                 try {
                     Engine.update(this, nightly = true)
@@ -214,18 +264,7 @@ class DownloadService : Service() {
                 ?: throw IllegalStateException("No output file produced")
             val savedName = copyToDownloads(produced)
             tmpDir.deleteRecursively()
-            ProgressBus.post(ProgressBus.State(false, 100f, "Saved to Downloads/VidGrab/$savedName", done = true))
-            notifyDone("Download complete", savedName)
-        } catch (e: Exception) {
-            val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
-            ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
-            notifyDone("Download failed", msg.take(200))
-        } finally {
-            running = false
-            wakeLock?.let { if (it.isHeld) it.release() }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
+            return savedName
     }
 
     private fun copyToDownloads(file: File): String {

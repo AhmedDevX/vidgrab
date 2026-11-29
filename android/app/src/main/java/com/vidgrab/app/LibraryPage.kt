@@ -3,6 +3,7 @@ package com.vidgrab.app
 import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
@@ -41,11 +42,32 @@ class LibraryPage(private val context: Context) {
     private var filter: FileKind? = null
     private var items: List<LibItem> = emptyList()
     private var query: String = ""
+    private var trashItems: List<LibItem> = emptyList()
+    private var shownNow: List<LibItem> = emptyList()
+    private var showTrash = false
+    private var sort = Sort.NEWEST
+    private lateinit var typeBar: View
+    private lateinit var sortBtn: Button
+    private lateinit var trashBtn: Button
+    private lateinit var emptyTrashBtn: Button
+
+    enum class Sort { NEWEST, NAME, SIZE, TYPE }
 
     companion object {
         /** Filter helper, kept pure for tests. */
         fun filter(all: List<LibItem>, kind: FileKind?): List<LibItem> =
             if (kind == null) all else all.filter { it.kind == kind }
+
+        private const val LIVE_PATH = "Download/VidGrab/"
+        private const val TRASH_PATH = "Download/.VidGrabTrash/"
+
+        /** Pure sorting helper. TYPE groups videos, then audio, then images, then other, each A to Z. */
+        fun sorted(all: List<LibItem>, sort: Sort): List<LibItem> = when (sort) {
+            Sort.NEWEST -> all.sortedByDescending { it.addedSec }
+            Sort.NAME -> all.sortedBy { it.name.lowercase() }
+            Sort.SIZE -> all.sortedByDescending { it.size }
+            Sort.TYPE -> all.sortedWith(compareBy<LibItem> { it.kind.ordinal }.thenBy { it.name.lowercase() })
+        }
 
         fun humanSize(n: Long): String = when {
             n >= 1_000_000_000L -> "%.1f GB".format(n / 1e9)
@@ -54,7 +76,7 @@ class LibraryPage(private val context: Context) {
             else -> "$n B"
         }
 
-        fun query(context: Context): List<LibItem> {
+        fun query(context: Context, trash: Boolean = false): List<LibItem> {
             val out = mutableListOf<LibItem>()
             val proj = arrayOf(
                 MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
@@ -63,7 +85,7 @@ class LibraryPage(private val context: Context) {
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
                 "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING}=0",
-                arrayOf("Download/VidGrab%"),
+                arrayOf(if (trash) "Download/.VidGrabTrash%" else "Download/VidGrab%"),
                 "${MediaStore.Downloads.DATE_ADDED} DESC",
             )?.use { c ->
                 while (c.moveToNext()) {
@@ -124,9 +146,42 @@ class LibraryPage(private val context: Context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { marginEnd = (6 * dp).toInt() })
         }
-        root.addView(HorizontalScrollView(context).apply {
+        typeBar = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(bar)
+        }
+        root.addView(typeBar)
+        fun toolBtn(onClick: (View) -> Unit) = Button(context).apply {
+            isAllCaps = false
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            textSize = 13.5f; paint.isFakeBoldText = true
+            setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+            stateListAnimator = null
+            setTextColor(Ui.primaryText(context))
+            background = GradientDrawable().apply {
+                cornerRadius = 20 * dp; setColor(context.getColor(R.color.card_fill))
+                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+            }
+            setOnClickListener(onClick)
+        }
+        sortBtn = toolBtn { v ->
+            PopupMenu(context, v).apply {
+                menu.add(0, 0, 0, R.string.sort_newest)
+                menu.add(0, 1, 1, R.string.sort_name)
+                menu.add(0, 2, 2, R.string.sort_size)
+                menu.add(0, 3, 3, R.string.sort_type)
+                setOnMenuItemClickListener { m -> sort = Sort.values()[m.itemId]; render(); true }
+            }.show()
+        }
+        trashBtn = toolBtn { showTrash = !showTrash; render() }
+        emptyTrashBtn = toolBtn { confirmEmptyTrash() }
+        emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
+        root.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
+            addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+            addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+            addView(emptyTrashBtn)
         })
         empty.apply {
             text = context.getString(R.string.lib_empty)
@@ -146,6 +201,7 @@ class LibraryPage(private val context: Context) {
 
     fun refresh() {
         items = try { query(context) } catch (_: Exception) { emptyList() }
+        trashItems = try { query(context, trash = true) } catch (_: Exception) { emptyList() }
         render()
     }
 
@@ -177,19 +233,40 @@ class LibraryPage(private val context: Context) {
             }
             b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
         }
-        val shown = filter(items, filter).filter {
-            query.isEmpty() || it.name.contains(query, ignoreCase = true) }
+        typeBar.visibility = if (showTrash) View.GONE else View.VISIBLE
+        emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
+        sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
+            Sort.NEWEST -> R.string.sort_newest; Sort.NAME -> R.string.sort_name
+            Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type })
+        trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
+            else context.getString(R.string.lib_trash) + " " + trashItems.size
+        val source = if (showTrash) trashItems else filter(items, filter)
+        val shown = sorted(source.filter {
+            query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort)
+        shownNow = shown
         list.removeAllViews()
+        empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else R.string.lib_empty)
         empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
-        shown.forEach { item -> list.addView(rowFor(item, dp, sub)) }
+        var lastKind: FileKind? = null
+        shown.forEach { item ->
+            if (sort == Sort.TYPE && item.kind != lastKind) {
+                lastKind = item.kind
+                list.addView(TextView(context).apply {
+                    text = kindLabel(item.kind); textSize = 14f; paint.isFakeBoldText = true
+                    setTextColor(primary)
+                    setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (2 * dp).toInt())
+                })
+            }
+            list.addView(rowFor(item, dp, sub))
+        }
     }
 
     private fun rowFor(item: LibItem, dp: Float, sub: Int): View {
         fun px(n: Int) = (n * dp).toInt()
         val card = MaterialCardView(context).apply {
             isClickable = true; isFocusable = true
-            setOnClickListener { open(item) }
-            setOnLongClickListener { confirmDelete(item); true }
+            setOnClickListener { if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item) }
+            setOnLongClickListener { if (showTrash) confirmDeleteForever(item) else confirmDelete(item); true }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(px(16), px(5), px(16), px(5)) }
@@ -236,11 +313,20 @@ class LibraryPage(private val context: Context) {
             setPadding(px(8), px(8), px(8), px(8))
             setOnClickListener { v ->
                 PopupMenu(context, v).apply {
-                    menu.add(0, 1, 0, R.string.menu_open)
-                    menu.add(0, 2, 1, R.string.menu_share)
-                    menu.add(0, 3, 2, R.string.lib_delete)
+                    if (showTrash) {
+                        menu.add(0, 4, 0, R.string.lib_restore)
+                        menu.add(0, 5, 1, R.string.lib_delete_forever)
+                    } else {
+                        menu.add(0, 1, 0, R.string.menu_open)
+                        menu.add(0, 2, 1, R.string.menu_share)
+                        menu.add(0, 3, 2, R.string.lib_delete)
+                    }
                     setOnMenuItemClickListener { m ->
-                        when (m.itemId) { 1 -> open(item); 2 -> share(item); else -> confirmDelete(item) }
+                        when (m.itemId) {
+                            1 -> open(item); 2 -> share(item); 3 -> confirmDelete(item)
+                            4 -> moveTo(item, LIVE_PATH, R.string.lib_restored)
+                            else -> confirmDeleteForever(item)
+                        }
                         true
                     }
                 }.show()
@@ -273,19 +359,61 @@ class LibraryPage(private val context: Context) {
             }
             return
         }
+        // Queue for "auto-play next": the videos in the order currently shown.
+        val queue = if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == FileKind.VIDEO } else emptyList()
         context.startActivity(Intent(context, PlayerActivity::class.java)
             .setData(it.uri)
+            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
+            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_NAMES, ArrayList(queue.map { v -> v.name }))
+            .putExtra(PlayerActivity.EXTRA_QUEUE_INDEX, queue.indexOfFirst { v -> v.uri == it.uri })
             .putExtra(PlayerActivity.EXTRA_KIND, it.kind.name)
             .putExtra(PlayerActivity.EXTRA_NAME, it.name)
             .putExtra(PlayerActivity.EXTRA_MIME, it.mime))
     }
 
+    /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.
+     *  Works for files this install created; files from an older install may refuse (shown as a message). */
+    private fun moveTo(it: LibItem, path: String, doneMsg: Int) {
+        try {
+            val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, path) }
+            if (context.contentResolver.update(it.uri, v, null, null) > 0) {
+                Toast.makeText(context, doneMsg, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
+        }
+        refresh()
+    }
+
     private fun confirmDelete(it: LibItem) {
+        AlertDialog.Builder(context)
+            .setTitle(R.string.lib_trash_title)
+            .setMessage(it.name)
+            .setPositiveButton(R.string.lib_move_to_trash) { _, _ -> moveTo(it, TRASH_PATH, R.string.lib_moved) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmDeleteForever(it: LibItem) {
         AlertDialog.Builder(context)
             .setTitle(R.string.lib_delete_title)
             .setMessage(it.name)
-            .setPositiveButton(R.string.lib_delete) { _, _ ->
+            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
                 try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {}
+                refresh()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmEmptyTrash() {
+        AlertDialog.Builder(context)
+            .setTitle(R.string.lib_empty_trash)
+            .setMessage(R.string.lib_empty_trash_confirm)
+            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
+                trashItems.forEach { try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {} }
                 refresh()
             }
             .setNegativeButton(android.R.string.cancel, null)

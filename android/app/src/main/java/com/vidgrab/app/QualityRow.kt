@@ -47,7 +47,8 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
         mid.addView(TextView(ctx).apply {
             text = when (q.label) {
                 "Best quality" -> ctx.getString(R.string.q_best_quality)
-                "Audio only (MP3)" -> ctx.getString(R.string.q_audio_mp3)
+                "Audio MP3" -> ctx.getString(R.string.q_audio_mp3)
+                "Audio M4A" -> ctx.getString(R.string.q_audio_m4a)
                 else -> q.label
             }; textSize = 20f; paint.isFakeBoldText = true
             setTextColor(Ui.primaryText(ctx))

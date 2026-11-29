@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="nav_download" type="id" />
+    <item name="nav_youtube" type="id" />
     <item name="nav_library" type="id" />
     <item name="nav_browse" type="id" />
     <item name="nav_send" type="id" />

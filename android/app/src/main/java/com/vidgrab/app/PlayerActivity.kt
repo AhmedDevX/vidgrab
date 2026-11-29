@@ -33,6 +33,9 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_KIND = "kind"
         const val EXTRA_NAME = "name"
         const val EXTRA_MIME = "mime"
+        const val EXTRA_QUEUE_URIS = "queue_uris"
+        const val EXTRA_QUEUE_NAMES = "queue_names"
+        const val EXTRA_QUEUE_INDEX = "queue_index"
         val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
         fun clock(ms: Long): String {
             val s = (ms.coerceAtLeast(0) / 1000).toInt()
@@ -44,6 +47,10 @@ class PlayerActivity : AppCompatActivity() {
     private var playerView: PlayerView? = null
     private val handler = Handler(Looper.getMainLooper())
     private var ticker: Runnable? = null
+    private var nameView: TextView? = null
+    private var queueUris: List<String> = emptyList()
+    private var queueNames: List<String> = emptyList()
+    private var queueIdx = -1
 
     private fun px(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -105,7 +112,27 @@ class PlayerActivity : AppCompatActivity() {
         }
         root.addView(err, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
+        val settings = getSharedPreferences("vidgrab_settings", MODE_PRIVATE)
+        if (kind == FileKind.VIDEO) {
+            queueUris = intent.getStringArrayListExtra(EXTRA_QUEUE_URIS) ?: emptyList()
+            queueNames = intent.getStringArrayListExtra(EXTRA_QUEUE_NAMES) ?: emptyList()
+            queueIdx = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1)
+            // Loop video setting (Settings > Player). Off by default.
+            if (settings.getBoolean("loop_video", false)) p.repeatMode = Player.REPEAT_MODE_ONE
+        }
         p.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                // Auto-play next (Settings > Player). On by default; only videos opened from the Files list have a queue.
+                if (state == Player.STATE_ENDED && kind == FileKind.VIDEO &&
+                    settings.getBoolean("autoplay_next", true) &&
+                    queueIdx >= 0 && queueIdx + 1 < queueUris.size) {
+                    queueIdx += 1
+                    nameView?.text = queueNames.getOrNull(queueIdx) ?: ""
+                    p.setMediaItem(MediaItem.fromUri(Uri.parse(queueUris[queueIdx])))
+                    p.prepare()
+                    p.playWhenReady = true
+                }
+            }
             override fun onPlayerError(error: PlaybackException) {
                 msg.text = getString(R.string.player_error, error.errorCodeName)
                 err.visibility = View.VISIBLE
@@ -133,6 +160,7 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(px(44), px(44)))
         bar.addView(TextView(this).apply {
+            nameView = this
             text = name; maxLines = 1; textSize = 15f; paint.isFakeBoldText = true
             setTextColor(Color.WHITE)
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
@@ -235,9 +263,10 @@ class PlayerActivity : AppCompatActivity() {
                 intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
         }
-        var repeat = false
+        var repeat = p.repeatMode == Player.REPEAT_MODE_ONE
         val rep = ImageView(this).apply {
-            setImageResource(R.drawable.ic_repeat); setColorFilter(0x88FFFFFF.toInt())
+            setImageResource(R.drawable.ic_repeat)
+            setColorFilter(if (repeat) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
             setPadding(px(8), px(8), px(8), px(8))
             setOnClickListener {
                 repeat = !repeat

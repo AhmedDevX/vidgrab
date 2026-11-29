@@ -51,6 +51,20 @@ object Search {
         return hits
     }
 
+    /** List the videos of a playlist URL without downloading (flat extraction). */
+    fun playlist(context: Context, url: String, max: Int = 200): List<SearchHit> {
+        Engine.ensureInit(context)
+        if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
+        val req = YoutubeDLRequest(url)
+        Engine.jsRuntimeOption(context)?.let { req.addOption(it.first, it.second) }
+        req.addOption("--flat-playlist")
+        req.addOption("--dump-json")
+        req.addOption("--no-warnings")
+        req.addOption("--playlist-end", max.toString())
+        val resp = YoutubeDL.getInstance().execute(req, null, null)
+        return parseLines(resp.out)
+    }
+
     fun run(context: Context, query: String, count: Int = 15): List<SearchHit> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()

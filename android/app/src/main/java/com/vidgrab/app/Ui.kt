@@ -17,6 +17,7 @@ object Ui {
 
     fun background(ctx: Context): Drawable {
         val t = themeName(ctx)
+        if (t == "custom") return customBackground(ctx)
         val (top, bottom, glowA, glowB) = when (t) {
             "light" -> listOf(0xFFFAF6EF.toInt(), 0xFFEDE3D3.toInt(), 0x338A6D4F, 0x33C9A97A)
             "glass" -> listOf(0xFF1A1315.toInt(), 0xFF3A2B2E.toInt(), 0x66C9A0A0, 0x55D9B38C)
@@ -34,6 +35,36 @@ object Ui {
         // glow A top-left, glow B bottom-right
         a.setGradientCenter(0.1f, 0.12f); b.setGradientCenter(0.9f, 0.8f)
         return layers
+    }
+
+    /** The accent picked on the colour wheel, or null when no custom colour is set. */
+    fun customAccent(ctx: Context): Int? {
+        val p = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+        return if (p.contains("accent_color")) p.getInt("accent_color", 0) else null
+    }
+
+    /** Black pick = pure black (AMOLED). Any other colour = a dark-to-light tonal range of that hue. */
+    private fun customBackground(ctx: Context): Drawable {
+        val accent = customAccent(ctx) ?: 0xFFD9BC90.toInt()
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accent, hsv)
+        if (hsv[2] < 0.06f) return android.graphics.drawable.ColorDrawable(Color.BLACK)
+        fun tone(s: Float, v: Float) = Color.HSVToColor(floatArrayOf(hsv[0], s.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
+        fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+        val top = tone(hsv[1] * 0.8f + 0.1f, 0.07f + 0.09f * hsv[2])
+        val bottom = tone(hsv[1] * 0.7f + 0.1f, 0.16f + 0.2f * hsv[2])
+        val glowA = withAlpha(tone(hsv[1], 0.5f + 0.5f * hsv[2]), 0x66)
+        val glowB = withAlpha(tone(hsv[1] * 0.55f, 0.75f + 0.25f * hsv[2]), 0x44)
+        val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
+        fun glow(color: Int) = GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 520f
+            colors = intArrayOf(color, color and 0x00FFFFFF)
+            shape = GradientDrawable.RECTANGLE
+        }
+        val a = glow(glowA); val b = glow(glowB)
+        a.setGradientCenter(0.1f, 0.12f); b.setGradientCenter(0.9f, 0.8f)
+        return LayerDrawable(arrayOf(base, a, b))
     }
 
     fun isLight(ctx: Context) = themeName(ctx) == "light"

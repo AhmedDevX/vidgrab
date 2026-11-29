@@ -103,7 +103,7 @@ class VisualRenderTest {
         )
         root.layout(0, 0, widthPx, heightPx)
         if (picker) {
-            val sv = activity.findViewById<android.widget.ScrollView>(R.id.pageDownload)
+            val sv = activity.findViewById<android.widget.ScrollView>(R.id.downloadScroll)
             sv.scrollTo(0, 900)
             root.measure(View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY))
