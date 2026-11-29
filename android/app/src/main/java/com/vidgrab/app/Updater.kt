@@ -83,12 +83,12 @@ object Updater {
             val current = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
             if (rel.tag.isEmpty() || !isNewer(rel.tag, current)) return@launch
             if (act.isFinishing || act.isDestroyed) return@launch
-            AlertDialog.Builder(act)
-                .setTitle(R.string.update_title)
-                .setMessage(act.getString(R.string.update_message, rel.tag, "v$current"))
-                .setPositiveButton(R.string.update_btn) { _, _ -> startUpdate(act, rel) }
-                .setNegativeButton(R.string.update_later, null)
-                .show()
+            GlassDialog.build(
+                act, act.getString(R.string.update_title),
+                act.getString(R.string.update_message, rel.tag, "v$current"),
+                act.getString(R.string.update_btn), { startUpdate(act, rel) },
+                act.getString(R.string.update_later), null,
+            ).dialog.show()
         }
     }
 
@@ -105,19 +105,19 @@ object Updater {
         val file = File(dir, "VidGrab-${rel.tag}.apk")
         if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) { install(act, file); return }
 
-        val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        val label = TextView(act).apply { text = act.getString(R.string.update_downloading, 0) }
-        val box = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = (20 * act.resources.displayMetrics.density).toInt()
-            setPadding(p, p, p, 0)
-            addView(label); addView(bar)
+        val bar = GlowProgress(act)
+        val label = TextView(act).apply {
+            text = act.getString(R.string.update_downloading, 0)
+            setTextColor(0xFFD9CDBF.toInt()); textSize = 14f
+            setPadding(0, 0, 0, (10 * act.resources.displayMetrics.density).toInt())
         }
         var job: Job? = null
-        val dialog = AlertDialog.Builder(act)
-            .setTitle(R.string.update_title).setView(box).setCancelable(false)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> job?.cancel() }
-            .show()
+        val parts = GlassDialog.build(
+            act, act.getString(R.string.update_title), null,
+            null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false)
+        parts.body.addView(label); parts.body.addView(bar)
+        parts.dialog.show()
+        val dialog = parts.dialog
         job = act.lifecycleScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 try {
@@ -141,7 +141,7 @@ object Updater {
                                     val pct = (done * 100 / total).toInt()
                                     if (pct != lastPct) {
                                         lastPct = pct
-                                        withContext(Dispatchers.Main) { bar.progress = pct; label.text = act.getString(R.string.update_downloading, pct) }
+                                        withContext(Dispatchers.Main) { bar.setTarget(pct.toFloat()); label.text = act.getString(R.string.update_downloading, pct) }
                                     }
                                 }
                             }

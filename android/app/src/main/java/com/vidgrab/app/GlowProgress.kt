@@ -1,0 +1,67 @@
+package com.vidgrab.app
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+
+/** Rounded progress bar with a sand gradient fill that glides to each new value and carries a moving shine. */
+class GlowProgress(context: Context) : View(context) {
+    private val dp = resources.displayMetrics.density
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private val clip = Path()
+    private var shown = 0f
+    private var shinePos = 0f
+    private var glide: ValueAnimator? = null
+    private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1300; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+        addUpdateListener { shinePos = it.animatedValue as Float; invalidate() }
+    }
+
+    /** Percent 0..100. Animates from the value shown now. */
+    fun setTarget(percent: Float) {
+        val t = percent.coerceIn(0f, 100f)
+        glide?.cancel()
+        glide = ValueAnimator.ofFloat(shown, t).apply {
+            duration = 380; interpolator = DecelerateInterpolator()
+            addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); sweep.start() }
+    override fun onDetachedFromWindow() { sweep.cancel(); glide?.cancel(); super.onDetachedFromWindow() }
+
+    override fun onMeasure(w: Int, h: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(w), (10 * dp).toInt())
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
+        rect.set(0f, 0f, w, h)
+        c.drawRoundRect(rect, r, r, track)
+        val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
+        if (fw <= 0f) return
+        fill.shader = LinearGradient(0f, 0f, fw, 0f, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), Shader.TileMode.CLAMP)
+        rect.set(0f, 0f, fw, h)
+        c.save()
+        clip.reset(); clip.addRoundRect(rect, r, r, Path.Direction.CW); c.clipPath(clip)
+        c.drawRect(rect, fill)
+        val bw = 60 * dp
+        val x = -bw + (fw + bw) * shinePos
+        shine.shader = LinearGradient(x, 0f, x + bw, 0f,
+            intArrayOf(0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+        c.drawRect(rect, shine)
+        c.restore()
+    }
+}

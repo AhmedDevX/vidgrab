@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
+import android.widget.LinearLayout
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -67,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var infoText: TextView
     private lateinit var qualityGroup: android.widget.LinearLayout
     private lateinit var progressBar: ProgressBar
+    private var glowBar: GlowProgress? = null
     private lateinit var statusText: TextView
 
     private lateinit var filesLabel: TextView
@@ -191,6 +194,24 @@ class MainActivity : AppCompatActivity() {
         qualityGroup = findViewById(R.id.qualityGroup)
         progressBar = findViewById(R.id.progressBar)
         statusText = findViewById(R.id.statusText)
+        // Glass card with the animated progress bar replaces the plain bar + text.
+        (progressBar.parent as? LinearLayout)?.let { col ->
+            val dp = resources.displayMetrics.density
+            val at = col.indexOfChild(progressBar)
+            col.removeView(progressBar); col.removeView(statusText)
+            glowBar = GlowProgress(this)
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = 20 * dp; setColor(getColor(R.color.card_fill))
+                    setStroke(dp.toInt().coerceAtLeast(1), getColor(R.color.card_stroke))
+                }
+                setPadding((16 * dp).toInt(), (14 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+                addView(glowBar, LinearLayout.LayoutParams(-1, -2))
+                addView(statusText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+            }
+            col.addView(card, at, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * dp).toInt() })
+        }
         filesLabel = findViewById(R.id.filesLabel)
         devicesHint = findViewById(R.id.devicesHint)
         deviceList = findViewById(R.id.deviceList)
@@ -561,15 +582,20 @@ class MainActivity : AppCompatActivity() {
             isChecked = prefs.getBoolean("loop_video", false)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("loop_video", on).apply() }
         }
-        findViewById<RadioGroup>(R.id.themeGroup).setOnCheckedChangeListener { _, id ->
-            val name = when (id) {
-                R.id.themeLight -> "light"
-                R.id.themeGlass -> "glass"
-                else -> "dark"
-            }
-            if (id != -1 && name != prefs.getString("theme", "dark")) {
-                prefs.edit().putString("theme", name).apply()
-                recreate()
+        // Theme choice by tap, not by "checked changed": when the screen is recreated Android restores the
+        // old radio state and that used to fire the listener and silently put the theme back to Dark,
+        // which made the color wheel and photo background look like they did nothing.
+        val themeGroup = findViewById<RadioGroup>(R.id.themeGroup)
+        themeGroup.isSaveEnabled = false
+        for ((rid, name) in listOf(R.id.themeLight to "light", R.id.themeDark to "dark", R.id.themeGlass to "glass")) {
+            findViewById<RadioButton>(rid).apply {
+                isSaveEnabled = false
+                setOnClickListener {
+                    if (name != prefs.getString("theme", "dark")) {
+                        prefs.edit().putString("theme", name).apply()
+                        recreate()
+                    }
+                }
             }
         }
         findViewById<RadioGroup>(R.id.langGroup).setOnCheckedChangeListener { _, id ->
@@ -944,6 +970,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun render(s: ProgressBus.State) {
         progressBar.progress = s.percent.toInt()
+        glowBar?.setTarget(if (s.done) 100f else s.percent)
         statusText.text = when {
             s.error != null -> "Failed: ${s.error}"
             s.done -> s.line

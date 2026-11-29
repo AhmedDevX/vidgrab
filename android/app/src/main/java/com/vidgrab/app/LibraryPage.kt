@@ -46,13 +46,13 @@ class LibraryPage(private val context: Context) {
     private var shownNow: List<LibItem> = emptyList()
     private val activeCard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
     private val activeText = TextView(context)
-    private val activeBar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+    private val activeBar = GlowProgress(context)
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Live progress of the download that is running now (the app downloads one at a time; batches show [3/20]). */
     fun showActive(s: ProgressBus.State) {
         activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
-        activeBar.progress = s.percent.toInt()
+        activeBar.setTarget(s.percent)
         activeText.text = "${s.percent.toInt()}%  ${s.line}"
     }
     private var showTrash = false
@@ -206,15 +206,11 @@ class LibraryPage(private val context: Context) {
             })
             activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
             addView(activeText)
-            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
-            addView(Button(context).apply {
-                text = context.getString(android.R.string.cancel)
-                isAllCaps = false
-                setOnClickListener {
-                    context.startService(Intent(context, DownloadService::class.java)
-                        .setAction(DownloadService.ACTION_CANCEL))
-                }
-            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (6 * dp).toInt() })
+            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false) {
+                context.startService(Intent(context, DownloadService::class.java)
+                    .setAction(DownloadService.ACTION_CANCEL))
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
         }
         root.addView(activeCard, LinearLayout.LayoutParams(-1, -2)
             .apply { setMargins((16 * dp).toInt(), (6 * dp).toInt(), (16 * dp).toInt(), (2 * dp).toInt()) })
