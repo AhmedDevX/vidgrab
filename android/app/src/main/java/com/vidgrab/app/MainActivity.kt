@@ -264,6 +264,7 @@ class MainActivity : AppCompatActivity() {
         setupSettingsMenu()
         styleUrlBar()
         buildHomeHero()
+        buildSubtitleRow()
         findViewById<TextView>(R.id.versionPill).text =
             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
         showOwnFingerprint()
@@ -625,6 +626,206 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.pageSettings).scrollTo(0, 0)
     }
 
+    // ------------------------------------------------------------ subtitles
+
+    private var subInfo: SubInfo? = null
+    private var subSel: SubSel? = null
+    private var subRow: View? = null
+    private var subValue: TextView? = null
+
+    private fun subLangPref() = prefs.getString("sub_lang", "ar") ?: "ar"
+
+    /** Called after a link was read: sets the automatic choice from the Settings defaults. */
+    private fun onSubInfo(info: SubInfo?) {
+        subInfo = info
+        subSel = info?.let {
+            Subs.defaultFor(it, prefs.getBoolean("sub_auto", true), subLangPref(), prefs.getBoolean("sub_allow_auto", true))
+        }
+        refreshSubRow()
+    }
+
+    private fun describeSub(sel: SubSel?): String {
+        if (sel == null) return getString(R.string.subs_none)
+        val name = Subs.languageName(sel.lang)
+        val info = subInfo
+        return when {
+            sel.kind == SubKind.REAL -> name
+            info != null && sel.lang in info.autoOrig -> "$name (${getString(R.string.subs_auto_tag)})"
+            else -> "$name (${getString(R.string.subs_translated_tag)})"
+        }
+    }
+
+    private fun refreshSubRow() {
+        val row = subRow ?: return
+        val q = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)]
+        row.visibility = if (subInfo?.any == true && !q.audioOnly && playlistPicked == null) View.VISIBLE else View.GONE
+        subValue?.text = describeSub(subSel)
+    }
+
+    /** A glass row under the quality list: tap to choose subtitles for this video. */
+    private fun buildSubtitleRow() {
+        val qg = findViewById<View>(R.id.qualityGroup) ?: return
+        val parent = qg.parent as? LinearLayout ?: return
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val card = com.google.android.material.card.MaterialCardView(this).apply {
+            radius = 22 * dp
+            isClickable = true; isFocusable = true
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(8), 0, px(4)) }
+            setOnClickListener { showSubtitlePicker() }
+        }
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(px(18), px(14), px(18), px(14))
+        }
+        line.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_file); setColorFilter(0xFFD9BC90.toInt())
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(px(24), px(24)))
+        val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tx.addView(TextView(this).apply {
+            text = getString(R.string.subs_title); textSize = 16f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(this@MainActivity))
+        })
+        val value = TextView(this).apply {
+            textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(2), 0, 0)
+        }
+        tx.addView(value)
+        line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
+        card.addView(line)
+        parent.addView(card, parent.indexOfChild(qg) + 1)
+        subRow = card; subValue = value
+    }
+
+    private fun showSubtitlePicker() {
+        val info = subInfo ?: return
+        val entries = mutableListOf<Pair<String, () -> Unit>>()
+        entries += getString(R.string.subs_none) to { subSel = null; refreshSubRow() }
+        if (info.real.isNotEmpty()) entries += getString(R.string.subs_type_real) to
+            { pickSubLanguage(Subs.sortedByName(info.real), SubKind.REAL, false) }
+        if (info.autoOrig.isNotEmpty()) entries += getString(R.string.subs_type_auto) to
+            { pickSubLanguage(info.autoOrig, SubKind.AUTO, true) }
+        if (info.autoTranslated.isNotEmpty()) entries += getString(R.string.subs_type_translated) to
+            { pickSubLanguage(Subs.sortedByName(info.autoTranslated), SubKind.AUTO, false) }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.subs_title)
+            .setItems(entries.map { it.first }.toTypedArray()) { _, which -> entries[which].second() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickSubLanguage(codes: List<String>, kind: SubKind, original: Boolean) {
+        val labels = codes.map { Subs.languageName(it) + if (original) " (${getString(R.string.subs_auto_tag)})" else "" }
+        AlertDialog.Builder(this)
+            .setTitle(when {
+                kind == SubKind.REAL -> R.string.subs_type_real
+                original -> R.string.subs_type_auto
+                else -> R.string.subs_type_translated
+            })
+            .setItems(labels.toTypedArray()) { _, which ->
+                subSel = SubSel(kind, codes[which]); refreshSubRow()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    // ------------------------------------------------- shared settings card bits
+
+    private fun newOptionsCard(col: LinearLayout): Pair<View, LinearLayout> {
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val card = com.google.android.material.card.MaterialCardView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
+            radius = 26 * dp
+            visibility = View.GONE
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(18), px(10), px(18), px(14))
+        }
+        card.addView(inner); col.addView(card)
+        return card to inner
+    }
+
+    private fun switchLine(inner: LinearLayout, key: String, def: Boolean, title: Int, hint: Int) {
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, px(10), 0, px(10))
+        }
+        val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tx.addView(TextView(this).apply {
+            text = getString(title); textSize = 17f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(this@MainActivity))
+        })
+        tx.addView(TextView(this).apply {
+            text = getString(hint); textSize = 13f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(2), 0, 0)
+        })
+        line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(12) })
+        line.addView(androidx.appcompat.widget.SwitchCompat(this).apply {
+            isChecked = prefs.getBoolean(key, def)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
+        })
+        inner.addView(line)
+    }
+
+    /** An outlined button that shows the current value and opens a single-choice list. */
+    private fun choiceButton(inner: LinearLayout, label: Int, current: () -> String,
+                             choices: () -> List<Pair<String, () -> Unit>>) {
+        val dp = resources.displayMetrics.density
+        val b = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false
+        }
+        fun refresh() { b.text = getString(label) + ": " + current() }
+        refresh()
+        b.setOnClickListener {
+            val list = choices()
+            AlertDialog.Builder(this)
+                .setTitle(label)
+                .setItems(list.map { it.first }.toTypedArray()) { _, w -> list[w].second(); refresh() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        inner.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+    }
+
+    /** Settings > Subtitles: the defaults used when a video is read. */
+    private fun buildSubtitlesCard(col: LinearLayout): View {
+        val (card, inner) = newOptionsCard(col)
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.subs_settings_intro); textSize = 13f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * resources.displayMetrics.density).toInt(), 0, 0)
+        })
+        switchLine(inner, "sub_auto", true, R.string.subs_auto_pick, R.string.subs_auto_pick_hint)
+        choiceButton(inner, R.string.subs_default_lang, { Subs.languageName(subLangPref()) }, {
+            listOf("ar", "en", "fr", "de", "es", "it", "pt", "tr", "ru", "hi", "ur", "id", "zh", "ja", "ko").map { c ->
+                Subs.languageName(c) to { prefs.edit().putString("sub_lang", c).apply() }
+            }
+        })
+        switchLine(inner, "sub_allow_auto", true, R.string.subs_allow_auto, R.string.subs_allow_auto_hint)
+        choiceButton(inner, R.string.subs_save_as, {
+            getString(when (prefs.getInt("sub_save", 2)) { 0 -> R.string.subs_save_embed; 1 -> R.string.subs_save_file; else -> R.string.subs_save_both })
+        }, {
+            listOf(
+                getString(R.string.subs_save_embed) to { prefs.edit().putInt("sub_save", 0).apply() },
+                getString(R.string.subs_save_file) to { prefs.edit().putInt("sub_save", 1).apply() },
+                getString(R.string.subs_save_both) to { prefs.edit().putInt("sub_save", 2).apply() },
+            )
+        })
+        return card
+    }
+
+    /** Settings > Speed: the opt-in fast YouTube mode. */
+    private fun buildSpeedCard(col: LinearLayout): View {
+        val (card, inner) = newOptionsCard(col)
+        switchLine(inner, "fast_yt", false, R.string.fast_title, R.string.fast_hint)
+        return card
+    }
+
     /** Settings > Notifications: one switch each for progress, complete and update prompt. */
     private fun buildNotificationsCard(col: LinearLayout): View {
         val dp = resources.displayMetrics.density
@@ -710,7 +911,8 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
-        val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col)
+        val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col) +
+            buildSubtitlesCard(col) + buildSpeedCard(col)
         cards.forEach { it.visibility = View.GONE }
         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
         class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
@@ -723,7 +925,9 @@ class MainActivity : AppCompatActivity() {
                 Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
             listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
                 Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange),
-                Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue)))
+                Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue),
+                Row(10, R.string.subs_title, R.drawable.ic_file, R.drawable.tile_teal),
+                Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow)))
         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         // back header, shown only inside a sub-page
@@ -1122,6 +1326,7 @@ class MainActivity : AppCompatActivity() {
         playlistUrl = null
         playlistPicked = null
         applySizes(null, 0)
+        subInfo = null; subSel = null; refreshSubRow()
         if (isPlaylistUrl(url)) {
             loadPlaylist(url)
             return
@@ -1132,15 +1337,28 @@ class MainActivity : AppCompatActivity() {
                 Engine.ensureInit(this@MainActivity)
                 if (!Engine.ready) return@withContext "Engine failed to start: ${Engine.error}"
                 try {
-                    val req = YoutubeDLRequest(url)
-                    Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
-                    req.addOption("--no-playlist")
-                    val info = YoutubeDL.getInstance().getInfo(req)
-                    val mins = info.duration.let { if (it > 0) " - ${it / 60} min" else "" }
-                    val fmts = (info.formats ?: arrayListOf()).map { SizeEstimate.fromVideoFormat(it) }
-                    val dur = info.duration.toLong()
-                    runOnUiThread { applySizes(fmts, dur) }
-                    "${info.title}$mins"
+                    // Read the link once and keep yt-dlp's JSON: the sizes, the subtitle list and the download all use it.
+                    fun readInfo(fast: Boolean): String {
+                        val req = YoutubeDLRequest(url)
+                        Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
+                        if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+                        req.addOption("--no-playlist")
+                        req.addOption("--dump-json")
+                        return YoutubeDL.getInstance().execute(req, null, null).out
+                    }
+                    val fast = Engine.fastModeEnabled(this@MainActivity)
+                    val raw = try { readInfo(fast) } catch (e: Exception) { if (fast) readInfo(false) else throw e }
+                    val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+                        ?: throw IllegalStateException("No video information")
+                    val json = org.json.JSONObject(line)
+                    InfoCache.save(this@MainActivity, url, line)
+                    val dur = json.optDouble("duration", 0.0).let { if (it.isNaN()) 0L else it.toLong() }
+                    val mins = if (dur > 0) " - ${dur / 60} min" else ""
+                    val arr = json.optJSONArray("formats")
+                    val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { SizeEstimate.fromJson(it) }
+                    val subs = try { Subs.parse(json) } catch (_: Exception) { null }
+                    runOnUiThread { applySizes(fmts, dur); onSubInfo(subs) }
+                    "${json.optString("title", "")}$mins"
                 } catch (e: Exception) {
                     // yt-dlp has no extractor: maybe a plain direct file link.
                     val direct = DirectFetch.probe(url)
@@ -1175,6 +1393,7 @@ class MainActivity : AppCompatActivity() {
     private fun selectQuality(i: Int) {
         selectedQuality = i
         qualityRows.forEachIndexed { k, r -> r.setSelected(k == i) }
+        refreshSubRow()
     }
 
     // ---------------------------------------------------------- auto-paste
@@ -1208,11 +1427,12 @@ class MainActivity : AppCompatActivity() {
         }
         val urls: Array<String> =
             if (picked != null && playlistUrl == url) picked.toTypedArray() else arrayOf(url)
-        startDownloadFor(urls, quality, directUrl == url)
+        val sub = subSel.takeIf { urls.size == 1 && picked == null && !quality.audioOnly && directUrl != url }
+        startDownloadFor(urls, quality, directUrl == url, sub)
         statusText.text = getString(R.string.download_starting)
     }
 
-    private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean) {
+    private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean, sub: SubSel? = null) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -1226,6 +1446,13 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(DownloadService.EXTRA_AUDIO_ONLY, quality.audioOnly)
                 .putExtra(DownloadService.EXTRA_AUDIO_FORMAT, quality.audioFormat)
                 .putExtra(DownloadService.EXTRA_DIRECT, direct)
+                .apply {
+                    if (sub != null) {
+                        putExtra(DownloadService.EXTRA_SUB_KIND, sub.kind.name)
+                        putExtra(DownloadService.EXTRA_SUB_LANG, sub.lang)
+                        putExtra(DownloadService.EXTRA_SUB_SAVE, prefs.getInt("sub_save", 2))
+                    }
+                }
         )
     }
 

@@ -100,6 +100,9 @@ class LibraryPage(private val context: Context) {
                 "${MediaStore.Downloads.DATE_ADDED} DESC",
             )?.use { c ->
                 while (c.moveToNext()) {
+                    val nm = c.getString(1) ?: "file"
+                    // Subtitle files saved next to a video are not listed on their own.
+                    if (!trash && (nm.endsWith(".srt", true) || nm.endsWith(".vtt", true))) continue
                     out += LibItem(
                         ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
                         c.getString(1) ?: "file", c.getLong(2), c.getString(3), c.getLong(4))

@@ -14,6 +14,13 @@ object Engine {
         return if (qjs.canExecute()) "--js-runtimes" to "quickjs:${qjs.absolutePath}" else null
     }
 
+    /** Opt-in "Fast YouTube mode": use the android_vr player client, which needs no JS challenge solving.
+     *  Off by default because it can offer fewer formats and some videos are not available with it. */
+    fun fastModeEnabled(context: Context): Boolean =
+        context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("fast_yt", false)
+
+    val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=android_vr"
+
     /** Installed yt-dlp version (what the app actually runs), or "unknown". */
     fun version(context: Context): String = try {
         YoutubeDL.getInstance().versionName(context.applicationContext)

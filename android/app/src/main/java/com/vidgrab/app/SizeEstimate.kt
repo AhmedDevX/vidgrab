@@ -29,6 +29,21 @@ object SizeEstimate {
         )
     }
 
+    /** Same reduction, from the raw yt-dlp JSON of one format. */
+    fun fromJson(f: org.json.JSONObject): Fmt {
+        val v = f.optString("vcodec", "none")
+        val a = f.optString("acodec", "none")
+        val height = f.optInt("height", 0)
+        val size = f.optLong("filesize", 0L).takeIf { it > 0 } ?: f.optLong("filesize_approx", 0L)
+        return Fmt(
+            height = height,
+            hasVideo = v != "none" && v != "null" && v.isNotEmpty() && height > 0,
+            hasAudio = a != "none" && a != "null" && a.isNotEmpty(),
+            size = size,
+            tbrKbps = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0 else it.toInt() },
+        )
+    }
+
     private fun sizeOf(f: Fmt, durationSec: Long): Long = when {
         f.size > 0 -> f.size
         f.tbrKbps > 0 && durationSec > 0 -> f.tbrKbps * 1000L / 8 * durationSec

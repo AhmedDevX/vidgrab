@@ -32,6 +32,9 @@ class DownloadService : Service() {
         const val EXTRA_USER_AGENT = "userAgent"
         const val EXTRA_COOKIE = "cookie"
         const val EXTRA_REFERER = "referer"
+        const val EXTRA_SUB_KIND = "subKind"
+        const val EXTRA_SUB_LANG = "subLang"
+        const val EXTRA_SUB_SAVE = "subSave"   // 0 embed in the video, 1 separate .srt file, 2 both
         const val ACTION_CANCEL = "com.vidgrab.app.CANCEL_DOWNLOAD"
         private const val NOTIF_ID = 1
         @Volatile var cancelRequested = false
@@ -57,6 +60,11 @@ class DownloadService : Service() {
         val format = intent?.getStringExtra(EXTRA_FORMAT) ?: "bv*+ba/b"
         val audioOnly = intent?.getBooleanExtra(EXTRA_AUDIO_ONLY, false) ?: false
         val audioFmt = intent?.getStringExtra(EXTRA_AUDIO_FORMAT) ?: "mp3"
+        val subs: SubSel? = intent?.getStringExtra(EXTRA_SUB_LANG)?.let { lang ->
+            val kind = try { SubKind.valueOf(intent.getStringExtra(EXTRA_SUB_KIND) ?: "") } catch (_: Exception) { null }
+            if (kind != null && !audioOnly) SubSel(kind, lang) else null
+        }
+        subSaveMode = intent?.getIntExtra(EXTRA_SUB_SAVE, 2) ?: 2
         if (url == null) {
             stopSelf()
             return START_NOT_STICKY
@@ -77,7 +85,7 @@ class DownloadService : Service() {
                 intent.getStringExtra(EXTRA_USER_AGENT),
                 intent.getStringExtra(EXTRA_COOKIE),
                 intent.getStringExtra(EXTRA_REFERER),
-            ) else doDownload(urls, format, audioOnly, audioFmt)
+            ) else doDownload(urls, format, audioOnly, audioFmt, subs)
         }
         return START_STICKY
     }
@@ -168,9 +176,11 @@ class DownloadService : Service() {
 
     @Volatile private var batchLabel: String = ""
     @Volatile private var nightlyTried = false
+    @Volatile private var subSaveMode = 2
+    @Volatile private var subsNote = ""
 
     /** Downloads each URL in turn (one URL = a normal single download). */
-    private fun doDownload(urls: List<String>, format: String, audioOnly: Boolean, audioFmt: String) {
+    private fun doDownload(urls: List<String>, format: String, audioOnly: Boolean, audioFmt: String, subs: SubSel? = null) {
         try {
             Engine.ensureInit(this)
             if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
@@ -182,7 +192,7 @@ class DownloadService : Service() {
             for ((i, u) in urls.withIndex()) {
                 batchLabel = if (urls.size > 1) "[${i + 1}/${urls.size}] " else ""
                 try {
-                    lastName = downloadOne(u, format, audioOnly, audioFmt)
+                    lastName = downloadOne(u, format, audioOnly, audioFmt, if (urls.size == 1) subs else null)
                     ok++
                 } catch (e: Exception) {
                     if (cancelRequested || urls.size == 1) throw e
@@ -192,7 +202,7 @@ class DownloadService : Service() {
             }
             batchLabel = ""
             if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
-            val summary = if (urls.size == 1) "Saved to Downloads/VidGrab/$lastName"
+            val summary = if (urls.size == 1) "Saved to Downloads/VidGrab/$lastName" + subsNote
             else "Saved $ok of ${urls.size} to Downloads/VidGrab" +
                 (if (failed > 0) " ($failed failed)" else "")
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
@@ -218,7 +228,8 @@ class DownloadService : Service() {
     }
 
     /** One yt-dlp download into the temp folder, then copy to Downloads. Returns the saved name. */
-    private fun downloadOne(url: String, format: String, audioOnly: Boolean, audioFmt: String): String {
+    private fun downloadOne(url: String, format: String, audioOnly: Boolean, audioFmt: String, subs: SubSel? = null): String {
+            subsNote = ""
             val tmpDir = File(cacheDir, "dl").apply { deleteRecursively(); mkdirs() }
             val request = YoutubeDLRequest(url)
             Engine.jsRuntimeOption(this)?.let { request.addOption(it.first, it.second) }
@@ -242,35 +253,64 @@ class DownloadService : Service() {
             }
             // Format fallback chain: chosen selector -> yt-dlp default (no -f)
             // -> "best*" (any single stream). Only for "format not available".
+            // Reuse the info read when the link was checked (no second page read / JS challenge) while it is fresh.
+            var infoFile: File? = InfoCache.fresh(this, url)
+            var fast = infoFile == null && Engine.fastModeEnabled(this)
             fun runWithFormatFallback() {
                 val selectors = listOf(format, null, "best*")
                 var last: Exception? = null
                 for (sel in selectors) {
-                    val req = YoutubeDLRequest(url)
-                    Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
-                    req.addOption("--no-playlist")
-                    // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
-                    req.addOption("--cache-dir", File(cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath)
-                    req.addOption("--concurrent-fragments", "4")
-                    if (sel != null) req.addOption("-f", sel)
-                    req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
-                    if (audioOnly) {
-                        req.addOption("-x")
-                        req.addOption("--audio-format", audioFmt)
-                        // Cover art and uploaded lyrics/subtitles are saved next to the audio; failures are warnings only.
-                        req.addOption("--write-thumbnail")
-                        req.addOption("--convert-thumbnails", "jpg")
-                        req.addOption("--write-subs")
-                        req.addOption("--sub-langs", "en.*,ar.*")
-                        req.addOption("--convert-subs", "lrc")
-                    }
-                    try {
-                        YoutubeDL.getInstance().execute(req, "vidgrab", onProg)
-                        return
-                    } catch (e: Exception) {
-                        last = e
-                        if (e.message?.contains("Requested format is not available") != true) throw e
-                        tmpDir.deleteRecursively(); tmpDir.mkdirs()
+                    var formatMissing = false
+                    while (true) {
+                        val req = YoutubeDLRequest(url)
+                        Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                        req.addOption("--no-playlist")
+                        // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
+                        req.addOption("--cache-dir", File(cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath)
+                        req.addOption("--concurrent-fragments", "4")
+                        infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
+                        if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+                        if (sel != null) req.addOption("-f", sel)
+                        req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
+                        if (audioOnly) {
+                            req.addOption("-x")
+                            req.addOption("--audio-format", audioFmt)
+                            // Cover art and uploaded lyrics/subtitles are saved next to the audio; failures are warnings only.
+                            req.addOption("--write-thumbnail")
+                            req.addOption("--convert-thumbnails", "jpg")
+                            req.addOption("--write-subs")
+                            req.addOption("--sub-langs", "en.*,ar.*")
+                            req.addOption("--convert-subs", "lrc")
+                        } else if (subs != null) {
+                            // Video subtitles: written as .srt (kept), and embedded when the user chose that.
+                            for ((flag, value) in Subs.options(subs, subSaveMode != 1)) {
+                                if (value == null) req.addOption(flag) else req.addOption(flag, value)
+                            }
+                        }
+                        try {
+                            YoutubeDL.getInstance().execute(req, "vidgrab", onProg)
+                            return
+                        } catch (e: Exception) {
+                            if (cancelRequested) throw e
+                            // The saved info or the fast client may not work for this link (expired stream links,
+                            // missing formats): fall back to the normal full read and retry the same selector.
+                            if (infoFile != null) {
+                                infoFile = null; InfoCache.drop(this, url)
+                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
+                                ProgressBus.post(ProgressBus.State(true, 0f, "Reading the link again..."))
+                                continue
+                            }
+                            if (fast) {
+                                fast = false
+                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
+                                continue
+                            }
+                            last = e
+                            formatMissing = e.message?.contains("Requested format is not available") == true
+                            if (!formatMissing) throw e
+                            tmpDir.deleteRecursively(); tmpDir.mkdirs()
+                            break
+                        }
                     }
                 }
                 throw last!!
@@ -295,6 +335,13 @@ class DownloadService : Service() {
             val produced = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("No output file produced")
             val savedName = copyToDownloads(produced)
+            if (!audioOnly && subs != null) {
+                val srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
+                // Separate file wanted, or the container (webm) cannot hold the embedded track: save the .srt too.
+                val keepSeparate = subSaveMode != 0 || produced.extension.equals("webm", true)
+                if (srts.isEmpty()) subsNote = " (no subtitles could be saved)"
+                else if (keepSeparate) srts.forEach { try { copyToDownloads(it) } catch (_: Exception) {} }
+            }
             if (audioOnly) Covers.saveSidecars(this, produced, savedName, tmpDir)
             tmpDir.deleteRecursively()
             return savedName
@@ -325,6 +372,7 @@ class DownloadService : Service() {
         "webm" -> "video/webm"
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"
+        "srt" -> "application/x-subrip"
         else -> "application/octet-stream"
     }
 

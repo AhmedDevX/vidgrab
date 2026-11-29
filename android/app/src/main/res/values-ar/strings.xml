@@ -239,4 +239,24 @@
     <string name="share_app">مشاركة التطبيق</string>
     <string name="share_app_preparing">جاري تجهيز ملف التطبيق...</string>
     <string name="share_app_fail">تعذر تجهيز ملف التطبيق.</string>
+    <string name="subs_title">الترجمة</string>
+    <string name="subs_none">بدون</string>
+    <string name="subs_type_real">ترجمة (من صاحب الفيديو)</string>
+    <string name="subs_type_auto">ترجمة تلقائية (توليد آلي)</string>
+    <string name="subs_type_translated">ترجمة آلية إلى...</string>
+    <string name="subs_auto_tag">توليد آلي</string>
+    <string name="subs_translated_tag">ترجمة آلية</string>
+    <string name="subs_settings_intro">الإعدادات الافتراضية عند فحص رابط فيديو. تقدر تغيّر الاختيار لكل فيديو من صفحة التحميل.</string>
+    <string name="subs_auto_pick">اختيار الترجمة تلقائيا</string>
+    <string name="subs_auto_pick_hint">لو الفيديو مش بلغتك الافتراضية، تُختار ترجمة بهذه اللغة إن وُجدت. ولو الفيديو بهذه اللغة أصلا فلا تُختار ترجمة.</string>
+    <string name="subs_default_lang">اللغة الافتراضية</string>
+    <string name="subs_allow_auto">استخدام الترجمة الآلية</string>
+    <string name="subs_allow_auto_hint">لو مفيش ترجمة حقيقية بلغتك الافتراضية، تُستخدم الترجمة الآلية من يوتيوب.</string>
+    <string name="subs_save_as">حفظ الترجمة</string>
+    <string name="subs_save_embed">داخل الفيديو</string>
+    <string name="subs_save_file">ملف srt منفصل</string>
+    <string name="subs_save_both">الاثنين</string>
+    <string name="speed_title">السرعة</string>
+    <string name="fast_title">وضع يوتيوب السريع (تجريبي)</string>
+    <string name="fast_hint">يتخطى خطوة الجافاسكريبت البطيئة في يوتيوب باستخدام عميل تشغيل مختلف. ممكن تظهر جودات أقل، وبعض الفيديوهات (مثل فيديوهات الأطفال) لن تعمل به. لو فشل يعيد VidGrab المحاولة بالطريقة العادية.</string>
 </resources>

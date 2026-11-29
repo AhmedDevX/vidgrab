@@ -239,4 +239,24 @@
     <string name="share_app">Share the app</string>
     <string name="share_app_preparing">Preparing the app file...</string>
     <string name="share_app_fail">Could not prepare the app file.</string>
+    <string name="subs_title">Subtitles</string>
+    <string name="subs_none">None</string>
+    <string name="subs_type_real">Subtitles (made by the uploader)</string>
+    <string name="subs_type_auto">Auto-generated captions</string>
+    <string name="subs_type_translated">Auto-translated to...</string>
+    <string name="subs_auto_tag">auto-generated</string>
+    <string name="subs_translated_tag">auto-translated</string>
+    <string name="subs_settings_intro">Defaults used when you check a video link. You can still change the choice for each video on the Download page.</string>
+    <string name="subs_auto_pick">Pick subtitles automatically</string>
+    <string name="subs_auto_pick_hint">If the video is not in your default language, select subtitles in that language when they exist. If the video is already in that language, none are selected.</string>
+    <string name="subs_default_lang">Default language</string>
+    <string name="subs_allow_auto">Use auto-translated captions</string>
+    <string name="subs_allow_auto_hint">When there are no real subtitles in your default language, use YouTube\'s automatic translation.</string>
+    <string name="subs_save_as">Save subtitles as</string>
+    <string name="subs_save_embed">Inside the video</string>
+    <string name="subs_save_file">Separate .srt file</string>
+    <string name="subs_save_both">Both</string>
+    <string name="speed_title">Speed</string>
+    <string name="fast_title">Fast YouTube mode (experimental)</string>
+    <string name="fast_hint">Skips YouTube\'s slow JavaScript step by using a different player client. It may offer fewer qualities, and some videos (for example made for kids) will not work with it. If it fails, VidGrab retries the normal way.</string>
 </resources>

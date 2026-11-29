@@ -1,24 +1,44 @@
 # VidGrab
 
-Free, open-source, ad-free video downloader + local file sender, for **Android** and **Windows**.
+Free, open-source, ad-free video downloader and local file sender for **Android** (the main app) and **Windows**.
 
-- **Download videos:** share a video link to the app (or paste it), pick a quality (1080p / 720p / ... / MP3 audio), download with progress. Powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which supports [hundreds of sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
-- **Send files directly between devices:** on Android, two phones find each other over Bluetooth and move the file over Wi-Fi Direct (Google Nearby Connections) - no shared Wi-Fi needed - with the same 4-digit code shown on both screens to confirm the link. On the same Wi-Fi network (Android and Windows) devices find each other automatically and the file moves over an authenticated, encrypted (TLS) connection after a full-fingerprint comparison. No cables, no accounts, no cloud.
-- **Browser fallback:** for devices without the app (iPhone, Mac, Linux, anything with a browser), an optional token-link + QR flow remains - explicitly started, clearly marked unencrypted.
-- **Search and browse (v1.0.0):** YouTube search on Android and Windows. On Android, an in-app browser with a "Download this page" button, file downloads from web pages routed into the app, and a basic ad blocker (per-site shield, pop-up blocking). The ad-block list is derived from [EasyList](https://easylist.to) (see [docs/CREDITS.md](docs/CREDITS.md)).
-- **Your look, your language:** Light, Dark and Glass themes, in English or Arabic (full RTL), on both apps.
+Latest changes are in [CHANGELOG.md](CHANGELOG.md).
+
+## What it does
+
+- **Download videos and audio.** Paste a link or share it to VidGrab, pick a quality (Best, 1080p, 720p, 480p, 360p, MP3 or M4A audio) and download with live progress. Powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which supports [hundreds of sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+- **Subtitles for videos (Android).** After a link is checked, VidGrab lists the subtitle languages the video has: real subtitles, auto-generated captions, and YouTube's auto-translation into other languages. You can choose one per video, or let VidGrab pick: if the video is not in your default language it selects subtitles in that language (Arabic by default); if it already is, none are selected. Subtitles can be saved inside the video, as a separate `.srt` file, or both (Settings > Subtitles). See the limits below.
+- **Downloads tab.** Everything you saved, with filters, search, sort, a trash with restore, covers for audio, and an in-app audio and video player (speed, loop, auto-play next).
+- **YouTube tab.** Opens the normal YouTube site inside the app, with download buttons on videos.
+- **Browse.** A button on the Download page opens an in-app browser with a "Download this page" button and a basic ad blocker.
+- **Share tab.** Send files to nearby devices, receive files, and share the VidGrab app file itself with a friend.
+- **Settings.** Sub-pages for Theme (Light, Dark, Glass, color wheel and photo background), Language (English or Arabic with full RTL), App icon (7 choices), Clipboard auto-paste, Player, Notifications, Subtitles, Speed, Help and FAQ.
+- **In-app updates.** VidGrab checks this repository's latest GitHub release and offers an Update button (Android and Windows). On Android you may be asked once to allow VidGrab to install apps.
+- **Send files between devices.** Android phones find each other over Bluetooth and move the file over Wi-Fi Direct (Google Nearby Connections), with a 4-digit code on both screens. On the same Wi-Fi (Android and Windows) devices find each other automatically and the file moves over an authenticated, encrypted (TLS) connection after a fingerprint comparison. An optional browser link + QR fallback exists for devices without the app, clearly marked unencrypted.
 
 ## Screenshots
 
-> These are **rendered previews**, not photos of a real device. The Windows images are drawn by the app's own UI code (the search results shown are sample data, and the fingerprint is a throwaway test identity). The Android images come from the project's UI render tests (Robolectric). Real screenshots will replace them.
+> **Design previews, not real screenshots.** These images were drawn from the layouts, colors and texts in the code to show the structure of each screen. They are not captures from a phone, spacing and icons are simplified, and the sample items are made up. Real screenshots will replace them.
 
-| Windows: Download and search (Dark, English) | Windows: Receive (Light, Arabic) |
-|---|---|
-| ![Windows download page](docs/screenshots/windows-download-dark-en.png) | ![Windows receive page](docs/screenshots/windows-receive-light-ar.png) |
+| Download (home) | Downloads | YouTube |
+|---|---|---|
+| <img src="docs/screenshots/download-home.png" width="240" alt="Design preview: Download page"> | <img src="docs/screenshots/downloads.png" width="240" alt="Design preview: Downloads page"> | <img src="docs/screenshots/youtube.png" width="240" alt="Design preview: YouTube page"> |
 
-| Android: Download and search (Dark, English) | Android: Send (Glass, Arabic) |
-|---|---|
-| <img src="docs/screenshots/android-download-dark-en.png" width="300" alt="Android download page"> | <img src="docs/screenshots/android-send-glass-ar.png" width="300" alt="Android send page"> |
+| Share | Settings | Audio player |
+|---|---|---|
+| <img src="docs/screenshots/share.png" width="240" alt="Design preview: Share page"> | <img src="docs/screenshots/settings.png" width="240" alt="Design preview: Settings page"> | <img src="docs/screenshots/audio-player.png" width="240" alt="Design preview: Audio player"> |
+
+| Update dialog |
+|---|
+| <img src="docs/screenshots/update-dialog.png" width="240" alt="Design preview: Update dialog"> |
+
+## Install (Android)
+
+1. Open the [Releases page](https://github.com/AhmedDevX/vidgrab/releases) and download the latest `VidGrab-<version>-phone-64bit.apk` (almost every modern phone). Use `phone-32bit` only on old 32-bit phones.
+2. Open the file and allow installing from this source when Android asks. Android 10 or newer is required.
+3. Share any video link to VidGrab, or open the app and paste one.
+
+The APKs are signed with the debug key unless the repository has release keystore secrets (see below). Updates install over the old version only when both were signed with the same key.
 
 ## Honest scope (read this)
 
@@ -29,6 +49,19 @@ Free, open-source, ad-free video downloader + local file sender, for **Android**
 - The Android **ad blocker is basic**: it blocks known ad hosts and pop-ups opened without a tap. It will miss ads served from the same host as the content, and in-page or video ads. Some sites' downloads (blob: or script-made links) do not work in the in-app browser.
 - You are responsible for having the right to download and keep the content you save. VidGrab does not check this for you.
 - Download speed depends on the source site and your connection; no fixed speed is promised.
+
+## Subtitles: how it works and the limits
+
+- Subtitles are requested from yt-dlp, which lists what the video has. What is available depends on the video.
+- "Auto-translated" uses YouTube's own machine translation. It is often rough.
+- Saved inside the video: MP4 and MKV can hold them. WebM cannot, so for WebM the `.srt` file is kept next to the video instead.
+- A separate `.srt` is saved next to the video in Downloads/VidGrab. Most players pick it up when the names match. The `.srt` files are hidden from the VidGrab file list, and deleting the video in VidGrab does not delete its `.srt`.
+- YouTube sometimes refuses subtitle requests. The video still downloads, and VidGrab shows a note that no subtitles could be saved.
+- Subtitles are for single videos, not playlists, and not for audio-only downloads.
+
+## Startup speed
+
+The first step of a YouTube download (a JavaScript challenge solved by yt-dlp) can take tens of seconds on some phones. VidGrab reads a link once and reuses that result for the download that follows (for a few hours). Settings > Speed has an experimental **Fast YouTube mode** that uses a different player client to skip that step. It is off by default, may offer fewer qualities, and does not work for every video. If it fails, VidGrab retries the normal way.
 
 ## Devices can't see each other?
 
@@ -44,113 +77,62 @@ vidgrab/
 └── LICENSE      GPL-3.0
 ```
 
-## Android
+## Build
 
-Requirements: Android Studio (Hedgehog or newer), Android SDK 34, JDK 17. Device must run Android 10+ (API 29).
+### Android
+
+Requirements: Android Studio (Hedgehog or newer), Android SDK 34, JDK 17. Android 10+ (API 29) to run.
 
 ```bash
 cd android
-./gradlew assembleDebug      # APK at app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug      # APKs under app/build/outputs/apk/debug/
 ```
 
-Or open `android/` in Android Studio and press Run. Install the APK on your phone, then share any video link from any app and choose **VidGrab**.
+The download engine is the [JunkFood02 fork of youtubedl-android](https://github.com/JunkFood02/youtubedl-android) `0.18.1` from Maven Central. It bundles Python, ffmpeg and QuickJS. The in-app **Update download engine** button refreshes yt-dlp itself.
 
-The download engine is the actively maintained [JunkFood02 fork of youtubedl-android](https://github.com/JunkFood02/youtubedl-android) `0.18.1` from Maven Central (the original's newer releases fail to build on JitPack). It bundles Python 3.12 and ffmpeg 7.1.1. Use the in-app **Update download engine** button to refresh yt-dlp itself to the latest version; to bump the engine base, edit `android/app/build.gradle.kts`.
+### Windows
 
-## Windows
-
-Requirements: Python 3.10+. **During installation, tick "Add python.exe to PATH"** (or install "Python 3.12" from the Microsoft Store).
-
-Easiest: double-click **`run_windows.bat`** inside the `windows` folder. It installs the dependencies and starts the app.
-
-Manual equivalent (in CMD inside `windows`):
+Requirements: Python 3.10+ (tick "Add python.exe to PATH"). Double-click `windows/run_windows.bat`, or:
 
 ```bash
+cd windows
 py -m pip install -r requirements.txt
 py vidgrab_app.py
 ```
 
-If `py` is not found either, Python is not installed or not on PATH; reinstall it with the PATH box ticked.
+Standalone exe: `cd windows && build_exe.bat` (output `dist/VidGrab.exe`).
 
-Build a standalone `VidGrab.exe` (no Python needed afterwards):
-
-```bash
-cd windows
-build_exe.bat        # -> dist/VidGrab.exe
-```
-
-## Tests
+### Tests
 
 ```bash
 cd windows
-python -m pytest test_core.py test_share.py        # unit + security tests
-python -m pytest test_core.py --integration        # real network download test
+python -m pytest test_core.py test_share.py
 ```
 
-## Publish to your own GitHub
+### Releases (GitHub Actions)
+
+Pushing a version tag builds everything and creates a GitHub Release (`.github/workflows/build.yml`):
 
 ```bash
-cd vidgrab
-git init
-git add -A
-git commit -m "VidGrab 0.1.0: video downloader + local file sender"
-git branch -M main
-git remote add origin https://github.com/YOUR-USERNAME/vidgrab.git
-git push -u origin main
+git tag v1.4.6
+git push origin v1.4.6
 ```
 
-## Getting installable downloads (build in the cloud)
+Assets: `VidGrab-<tag>-phone-64bit.apk`, `VidGrab-<tag>-phone-32bit.apk`, `VidGrab-<tag>-windows.zip`, license notices and the ffmpeg source archives. You can also run **Actions > Build binaries > Run workflow** by hand.
 
-This repo includes a GitHub Actions workflow (`.github/workflows/build.yml`) that builds everything in the cloud - no local builds needed.
-
-**Automatic: push a version tag.**
-
-```bash
-git tag v11
-git push origin v11
-```
-
-The workflow builds the Android APKs and the Windows build, then creates a GitHub Release named after the tag with every file attached (`vidgrab-v11-arm64-v8a-debug.apk`, `vidgrab-v11-windows.zip`, the license notices and the ffmpeg source archives).
-
-### Release signing (one-time setup)
-
-The workflow signs the APK with your own key when four repository secrets exist, and falls back to the debug key when they do not (the build never fails, it is only less upgradeable).
-
-1. Create a keystore once, on your PC, and keep the `.jks` file backed up somewhere safe (never commit it):
-   `keytool -genkeypair -v -keystore vidgrab-release.jks -alias vidgrab -keyalg RSA -keysize 4096 -validity 10000`
-2. Turn it into text: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("vidgrab-release.jks")) | Set-Clipboard`
-3. In GitHub: repo -> Settings -> Secrets and variables -> Actions -> New repository secret, add:
-   - `VIDGRAB_KEYSTORE_BASE64` (the clipboard text)
-   - `VIDGRAB_KEYSTORE_PASSWORD`
-   - `VIDGRAB_KEY_ALIAS` (`vidgrab`)
-   - `VIDGRAB_KEY_PASSWORD`
-
-From then on every release is signed with that key, so a new version installs over the old one. If the key is lost, users have to uninstall once before installing a newer build.
-
-**Manual: run it yourself.**
-
-1. On your repo page open the **Actions** tab → **Build binaries** → **Run workflow**.
-2. When the run finishes, download its artifacts: **VidGrab.exe** (Windows, no Python needed), the **Android APKs**, `VidGrab-NOTICES.zip` (license notices), and the GPL ffmpeg source archives that belong with the binaries.
-3. Attach them to a release yourself (**Releases** → **Draft a new release**) if you want public download links.
-
-Notes:
-- The APKs are **debug-signed pre-release builds**: fine for trying on your own devices (Android will ask to allow installing unknown apps), not signed with your own key yet. Proper release signing is on the roadmap.
-- Phones: install the **arm64-v8a** APK (almost every modern phone). The universal APK works everywhere but is much larger.
-- The Windows exe bundles the pinned GPL ffmpeg build (fetched and SHA-256 verified by `windows/vendor/fetch_ffmpeg.*`); the same build works locally with `build_exe.bat`.
+**Release signing.** With four repository secrets (`VIDGRAB_KEYSTORE_BASE64`, `VIDGRAB_KEYSTORE_PASSWORD`, `VIDGRAB_KEY_ALIAS`, `VIDGRAB_KEY_PASSWORD`) the APKs are signed with your own key, so new versions install over old ones. Without them the build falls back to the debug key and still succeeds. Keep your `.jks` backed up and never commit it. Create one with `keytool -genkeypair -v -keystore vidgrab-release.jks -alias vidgrab -keyalg RSA -keysize 4096 -validity 10000`.
 
 ## Roadmap (not built yet)
 
-- Windows share-menu integration (MSIX packaging)
-- QR-code camera scanning for first trust (today: compare the fingerprint text)
-- Streaming sender (today the sending side buffers the file in memory)
+- Windows share-menu integration
+- QR-code camera scanning for first trust
+- Streaming sender (today the sender buffers the file in memory)
 - Download queue, pause/resume, per-site settings
-- Signed release builds
+- Real screenshots
 
 ## License
 
-GPL-3.0, see [LICENSE](LICENSE). The Android app links against youtubedl-android (GPL-3.0), which requires the whole app to be GPL-compatible.
-
-Credits and dependency licenses: [docs/CREDITS.md](docs/CREDITS.md). This tool is for content you have the right to download. Respect each site's terms and copyright law.
+GPL-3.0, see [LICENSE](LICENSE). The Android app links against youtubedl-android (GPL-3.0), which requires the whole app to be GPL-compatible. Credits and dependency licenses: [docs/CREDITS.md](docs/CREDITS.md). Use VidGrab only for content you have the right to download.
 
 ---
 
@@ -177,17 +159,8 @@ Credits and dependency licenses: [docs/CREDITS.md](docs/CREDITS.md). This tool i
 - لو مش قادر تغيّر إعدادات الراوتر: شغّل هوتسبوت الموبايل ووصّل الجهاز التاني عليه وانقل من خلاله.
 
 **نسخ جاهزة للتحميل (بناء على جيت هاب):**
-1. ارفع المشروع على جيت هاب زي قسم "Publish to your own GitHub" اللي فوق.
+1. ارفع المشروع على حسابك في جيت هاب.
 2. من صفحة المشروع افتح تبويب **Actions** ← **Build binaries** ← **Run workflow**.
 3. لما البناء يخلص، حمّل الـartifacts: **VidGrab.exe** (شغّال من غير بايثون)، و**ملفات APK لأندرويد**، وملف `VidGrab-NOTICES.zip` (إشعارات التراخيص)، ومصدر ffmpeg المرافق للبرامج.
 مفيش نشر تلقائي. لو عايز لينكات تحميل عامة، اعمل Release بنفسك (**Releases** ← **Draft a new release**) وارفع عليه الملفات دي بعد ما تتأكد منها.
 - للموبايل نزّل ملف **arm64-v8a** (أغلب الموبايلات الحديثة). نسخة أندرويد دي نسخة تجريبية (debug) للتجربة الشخصية، وأندرويد هيسألك تسمح بالتثبيت من مصادر غير معروفة.
-
-## New in v8
-- Estimated size (approximate) next to each quality.
-- Files tab: filter by Video / Audio / Images / Other, tap to open, long-press to delete.
-- Android: in-app player, floating navigation bar.
-- Auto-paste of a copied link when the app is focused (Settings switch on Android, "Watch clipboard" on Windows). Android reads the clipboard only while the app is in the foreground.
-
-- v9: warm sand/taupe look (Dark/Light/Glass), My Files redesign with search and menu, quality rows, redesigned audio player.
-- v11: nearby send between Android phones (Bluetooth + Wi-Fi Direct, no shared Wi-Fi), 4-digit code compared on both screens, same-Wi-Fi transfer kept as a fallback, and a tag-triggered GitHub Actions release.
