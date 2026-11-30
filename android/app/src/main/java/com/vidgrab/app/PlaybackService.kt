@@ -5,7 +5,9 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -38,6 +40,7 @@ class PlaybackService : Service() {
     }
 
     private var attached: Player? = null
+    private val main = Handler(Looper.getMainLooper())
     private var session: MediaSessionCompat? = null
     @Volatile private var art: Bitmap? = null
     @Volatile private var artFor: String = ""
@@ -100,7 +103,8 @@ class PlaybackService : Service() {
         if (PlaybackBridge.uri.isEmpty()) return
         Thread {
             val bmp = try { Covers.loadCover(this, Uri.parse(PlaybackBridge.uri), PlaybackBridge.title, 512) } catch (_: Exception) { null }
-            if (artFor == key) { art = bmp; refresh() }
+            // ExoPlayer may only be touched on the main thread, so hand the result back there.
+            main.post { if (artFor == key) { art = bmp; refresh() } }
         }.start()
     }
 
@@ -156,17 +160,24 @@ class PlaybackService : Service() {
 
     private fun refresh() {
         if (PlaybackBridge.player == null) return
-        loadArt()
-        pushSession(PlaybackBridge.player)
-        val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
-        nm.notify(NOTIF_ID, notification(PlaybackBridge.player))
+        // A failure in the notification or media session must never take the player down with it.
+        try {
+            loadArt()
+            pushSession(PlaybackBridge.player)
+            val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+            nm.notify(NOTIF_ID, notification(PlaybackBridge.player))
+        } catch (_: Exception) { }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Notifs.ensureChannel(this)
         val p = PlaybackBridge.player
         // Android requires startForeground soon after the service starts, so call it first.
-        startForeground(NOTIF_ID, notification(p))
+        val first = try { notification(p) } catch (_: Exception) {
+            NotificationCompat.Builder(this, Notifs.CHANNEL_ID).setSmallIcon(R.drawable.ic_note)
+                .setContentTitle(getString(R.string.app_name)).setSilent(true).setOngoing(true).build()
+        }
+        startForeground(NOTIF_ID, first)
         if (p == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         when (intent?.action) {
             ACTION_TOGGLE -> if (p.isPlaying) p.pause() else p.play()

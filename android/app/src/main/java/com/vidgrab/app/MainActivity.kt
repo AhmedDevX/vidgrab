@@ -204,10 +204,120 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    // Three imports, all in the Player tab: videos (Videos page), songs (Songs page), shared playlist files (Playlists page).
+    private val importVideo =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (!uris.isNullOrEmpty()) importAudioFiles(uris)
+        }
     private val importAudio =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (!uris.isNullOrEmpty()) importAudioFiles(uris)
         }
+    private val importPlaylist =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (!uris.isNullOrEmpty()) importAudioFiles(uris)
+        }
+
+    // ---- long imports and exports: one at a time, streamed file by file, with a progress card and a Stop button.
+    private val opCancel = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var opRunning = false
+    private var exportPending: List<LibItem> = emptyList()
+    private val exportTree =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            val chosen = exportPending
+            exportPending = emptyList()
+            if (tree != null && chosen.isNotEmpty()) exportFiles(tree, chosen)
+        }
+
+    private fun startExport(chosen: List<LibItem>) {
+        if (opRunning) { Toast.makeText(this, R.string.op_busy, Toast.LENGTH_SHORT).show(); return }
+        exportPending = chosen
+        exportTree.launch(null)
+    }
+
+    /** Copy [input] to [out] in 256 KB steps, reporting bytes as they go. False when the user pressed Stop. */
+    private fun copyWithProgress(input: java.io.InputStream, out: java.io.OutputStream, onBytes: (Long) -> Unit): Boolean {
+        val buf = ByteArray(256 * 1024)
+        var total = 0L
+        while (true) {
+            if (opCancel.get()) return false
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            total += n
+            onBytes(total)
+        }
+        return true
+    }
+
+    /** Progress to the card, at most about four times a second so a long copy never floods the main thread. */
+    private fun progressPoster(): (String, String, Float) -> Unit {
+        var last = 0L
+        return { title, detail, fraction ->
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - last >= 250 || fraction >= 1f) {
+                last = now
+                runOnUiThread { playerHub?.showProgress(title, detail, fraction) }
+            }
+        }
+    }
+
+    private fun beginOp(): Boolean {
+        if (opRunning) { Toast.makeText(this, R.string.op_busy, Toast.LENGTH_SHORT).show(); return false }
+        opRunning = true; opCancel.set(false)
+        return true
+    }
+
+    private fun endOp(msg: String) {
+        opRunning = false
+        runOnUiThread {
+            playerHub?.hideProgress()
+            refreshLibraries()
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun exportFiles(tree: Uri, files: List<LibItem>) {
+        if (!beginOp()) return
+        val post = progressPoster()
+        Thread {
+            var ok = 0; var failed = 0
+            val sizes = files.map { querySize(it.uri) }
+            val known = sizes.all { it > 0 }
+            val totalBytes = sizes.sumOf { it.coerceAtLeast(0) }
+            var doneBytes = 0L
+            val root = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+            for ((i, f) in files.withIndex()) {
+                if (opCancel.get()) break
+                val title = getString(R.string.op_exporting, i + 1, files.size)
+                post(title, f.name, if (known && totalBytes > 0) doneBytes.toFloat() / totalBytes else i.toFloat() / files.size)
+                var doc: Uri? = null
+                try {
+                    val mime = contentResolver.getType(f.uri) ?: if (f.kind == FileKind.VIDEO) "video/*" else "audio/*"
+                    doc = android.provider.DocumentsContract.createDocument(contentResolver, root, mime, f.name)
+                        ?: throw java.io.IOException("create")
+                    val src = contentResolver.openInputStream(f.uri) ?: throw java.io.IOException("read")
+                    val dst = contentResolver.openOutputStream(doc) ?: throw java.io.IOException("write")
+                    val base = doneBytes
+                    val finished = src.use { input -> dst.use { out ->
+                        copyWithProgress(input, out) { b ->
+                            post(title, f.name, if (known && totalBytes > 0) (base + b).toFloat() / totalBytes else (i + 0.5f) / files.size)
+                        }
+                    } }
+                    if (finished) { ok++; doneBytes += sizes[i].coerceAtLeast(0) }
+                    else try { android.provider.DocumentsContract.deleteDocument(contentResolver, doc) } catch (_: Exception) { }
+                } catch (_: Exception) {
+                    try { doc?.let { android.provider.DocumentsContract.deleteDocument(contentResolver, it) } } catch (_: Exception) { }
+                    if (!opCancel.get()) failed++
+                }
+            }
+            var msg = getString(R.string.export_result, ok)
+            if (failed > 0) msg += " \u00b7 " + getString(R.string.import_failed, failed)
+            if (opCancel.get()) msg += " \u00b7 " + getString(R.string.op_stopped)
+            endOp(msg)
+        }.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -568,10 +678,17 @@ class MainActivity : AppCompatActivity() {
         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
         youtube = yt
         findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
-        val lib = LibraryPage(this).also { it.onImport = { importAudio.launch(arrayOf("audio/*", "video/*", "application/zip", "application/octet-stream")) }; it.build() }
+        val lib = LibraryPage(this).also { it.build() }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
-        val hubPage = LibraryPage(this, hub = true).also { it.build() }
+        val hubPage = LibraryPage(this, hub = true).also {
+            it.onImportVideo = { importVideo.launch(arrayOf("video/*")) }
+            it.onImportAudio = { importAudio.launch(arrayOf("audio/*")) }
+            it.onExportItems = { chosen -> startExport(chosen) }
+            it.onCancelOp = { opCancel.set(true) }
+            it.onImportPlaylist = { importPlaylist.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+            it.build()
+        }
         playerHub = hubPage
         findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage.root)
         // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
@@ -2197,13 +2314,26 @@ class MainActivity : AppCompatActivity() {
     /** Copy picked audio files into the download folder so they appear in the library. Originals stay in place.
      *  A .vgpl/.zip file is treated as a VidGrab playlist bundle: its songs are imported and the playlist is recreated. */
     private fun importAudioFiles(uris: List<Uri>) {
+        if (!beginOp()) return
+        val post = progressPoster()
         Thread {
             var ok = 0; var pls = 0; var failed = 0
-            for (u in uris) {
+            val sizes = uris.map { querySize(it) }
+            val known = sizes.all { it > 0 }
+            val totalBytes = sizes.sumOf { it.coerceAtLeast(0) }
+            var doneBytes = 0L
+            for ((i, u) in uris.withIndex()) {
+                if (opCancel.get()) break
                 val name = displayName(u)
+                val title = getString(R.string.op_importing, i + 1, uris.size)
+                post(title, name, if (known && totalBytes > 0) doneBytes.toFloat() / totalBytes else i.toFloat() / uris.size)
                 if (name.isEmpty()) { failed++; continue }
                 if (name.endsWith(".vgpl", true) || name.endsWith(".zip", true)) {
-                    if (importPlaylistBundle(u)) pls++ else failed++
+                    val made = importPlaylistBundle(u) { n, total, song ->
+                        post(title, name + " \u00b7 " + n + "/" + total + " " + song, if (total > 0) n.toFloat() / total else 0f)
+                    }
+                    if (made) pls++ else failed++
+                    doneBytes += sizes[i].coerceAtLeast(0)
                     continue
                 }
                 var out: SaveTarget.Out? = null
@@ -2212,25 +2342,27 @@ class MainActivity : AppCompatActivity() {
                     val target = SaveTarget.open(this, name, mime); out = target
                     val src = contentResolver.openInputStream(u)
                     if (src == null) { target.abort(); failed++; continue }
-                    src.use { input -> target.stream.use { input.copyTo(it) } }
-                    target.commit(); ok++
-                } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { }; failed++ }
+                    val base = doneBytes
+                    val finished = src.use { input -> target.stream.use { o ->
+                        copyWithProgress(input, o) { b ->
+                            post(title, name, if (known && totalBytes > 0) (base + b).toFloat() / totalBytes else (i + 0.5f) / uris.size)
+                        }
+                    } }
+                    if (finished) { target.commit(); ok++; doneBytes += sizes[i].coerceAtLeast(0) } else target.abort()
+                } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { }; if (!opCancel.get()) failed++ }
             }
-            val audio = ok; val lists = pls; val bad = failed
-            runOnUiThread {
-                refreshLibraries()
-                var msg = getString(R.string.import_result, audio, lists)
-                if (bad > 0) msg += " · " + getString(R.string.import_failed, bad)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            }
+            var msg = getString(R.string.import_result, ok, pls)
+            if (failed > 0) msg += " \u00b7 " + getString(R.string.import_failed, failed)
+            if (opCancel.get()) msg += " \u00b7 " + getString(R.string.op_stopped)
+            endOp(msg)
         }.start()
     }
 
     /** Limits for one imported playlist bundle: entry count, total uncompressed size and per-song size.
      *  They stop zip bombs and runaway archives before storage or memory is touched. */
-    private val bundleMaxFiles = 500
-    private val bundleMaxBytes = 2L * 1024 * 1024 * 1024
-    private val bundleMaxFileBytes = 512L * 1024 * 1024
+    private val bundleMaxFiles = 5000
+    private val bundleMaxBytes = 8L * 1024 * 1024 * 1024
+    private val bundleMaxFileBytes = 1L * 1024 * 1024 * 1024
 
     /** Audio mime for a name, or null when the extension is not one we play. Non-audio bundle entries are skipped. */
     private fun audioMimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
@@ -2258,7 +2390,7 @@ class MainActivity : AppCompatActivity() {
      *  Two passes: the first reads only the manifest and entry metadata and enforces the caps; the second streams
      *  each accepted song straight to disk, aborting any file that grows past the per-song limit. A failed or
      *  oversized bundle leaves nothing behind. */
-    private fun importPlaylistBundle(u: Uri): Boolean {
+    private fun importPlaylistBundle(u: Uri, onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Boolean {
         return try {
             var plName = ""
             var files = 0
@@ -2308,7 +2440,7 @@ class MainActivity : AppCompatActivity() {
                 java.util.zip.ZipInputStream(raw.buffered()).use { zip ->
                     var e = zip.nextEntry
                     while (e != null) {
-                        if (writtenTotal > bundleMaxBytes) break
+                        if (writtenTotal > bundleMaxBytes || opCancel.get()) break
                         if (!e.isDirectory && e.name != "playlist.json") {
                             val base = entryBaseName(e.name)
                             val mime = if (base.isEmpty()) null else audioMimeForName(base)
@@ -2327,7 +2459,7 @@ class MainActivity : AppCompatActivity() {
                                         target.stream.write(buf, 0, rd)
                                     }
                                     if (tooBig) target.abort()
-                                    else { target.commit(); writtenTotal += written; Playlists.add(this, final, target.uri); added++ }
+                                    else { target.commit(); writtenTotal += written; Playlists.add(this, final, target.uri); added++; onProgress(added, files, base) }
                                 } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { } }
                             }
                         }

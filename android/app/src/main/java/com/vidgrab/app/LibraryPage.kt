@@ -8,13 +8,17 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.text.format.DateFormat
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
@@ -91,15 +95,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var miniTitle: TextView? = null
     private var miniArtist: TextView? = null
     private var miniArt: ImageView? = null
+    private var miniRing: Ring? = null
+    /** Cover and thumbnail loading for list rows: a small shared pool, so a library of thousands never starts thousands of threads. */
+    private val artPool = java.util.concurrent.Executors.newFixedThreadPool(3)
     private val miniRunnable = object : Runnable { override fun run() { updateMiniPlayer(); ui.postDelayed(this, 1000) } }
     private lateinit var typeBar: View
     private lateinit var sortBtn: Button
     private lateinit var trashBtn: Button
     private lateinit var emptyTrashBtn: Button
-    private lateinit var importBtn: Button
 
-    /** Set by MainActivity: launches the system picker for importing local audio files. */
-    var onImport: (() -> Unit)? = null
+    /** Set by MainActivity: system pickers for the three imports that live in the Player tab. */
+    var onImportVideo: (() -> Unit)? = null
+    var onImportAudio: (() -> Unit)? = null
+    var onImportPlaylist: (() -> Unit)? = null
+    /** Export: the files the user chose are handed to MainActivity, which asks for a folder and copies them. */
+    var onExportItems: ((List<LibItem>) -> Unit)? = null
+    /** The Stop button on the progress card of a long import or export. */
+    var onCancelOp: (() -> Unit)? = null
+    private var exportMode = false
+    private lateinit var selShare: Button
+    private lateinit var selExport: Button
+    private var opCard: LinearLayout? = null
+    private var opTitle: TextView? = null
+    private var opDetail: TextView? = null
+    private var opBar: android.widget.ProgressBar? = null
 
     enum class Sort { NEWEST, NAME, SIZE, TYPE, ARTIST, ALBUM, TOPIC }
 
@@ -240,7 +259,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 b.text = context.getString(res)
                 hubChips += Triple(b, v, accent)
                 bar.addView(b, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (8 * dp).toInt() })
+                if (v == HubView.VIDEO) bar.addView(View(context).apply {
+                    setBackgroundColor(context.getColor(R.color.card_stroke))
+                }, LinearLayout.LayoutParams((1.5f * dp).toInt().coerceAtLeast(1), (26 * dp).toInt()).apply {
+                    gravity = Gravity.CENTER_VERTICAL; marginEnd = (8 * dp).toInt()
+                })
             }
         }
         typeBar = HorizontalScrollView(context).apply {
@@ -268,15 +292,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             })
         }
         trashBtn = toolBtn { showTrash = !showTrash; render() }
-        importBtn = toolBtn { onImport?.invoke() }
-        importBtn.text = context.getString(R.string.import_title)
         emptyTrashBtn = toolBtn { confirmEmptyTrash() }
         emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
         if (!hub) root.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
             addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
-            addView(importBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
             addView(emptyTrashBtn)
         })
@@ -293,7 +314,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selCount.apply { textSize = 17f; paint.isFakeBoldText = true; setTextColor(0xFFF1E3CC.toInt()) }
         fun selBtn(text: Int, danger: Boolean = false, onClick: () -> Unit): Button = Button(context).apply {
             this.text = context.getString(text); isAllCaps = false; maxLines = 1
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = (46 * dp).toInt()
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = (54 * dp).toInt()
             textSize = 14f; paint.isFakeBoldText = true
             setPadding((6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt())
             stateListAnimator = null
@@ -312,8 +333,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         selRestoreOrTrash = selBtn(R.string.lib_delete, danger = false) { moveSelected() }
         selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
-        val btnShare = selBtn(R.string.menu_share) { shareSelected() }
-        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; selected.clear(); render() }.apply {
+        selShare = selBtn(R.string.menu_share) { shareSelected() }
+        selExport = selBtn(R.string.export_do) { exportSelectedNow() }.apply { visibility = View.GONE }
+        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
             setTextColor(0xFFF1E3CC.toInt())
             background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
@@ -324,7 +346,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selTop.addView(btnCancel, LinearLayout.LayoutParams(-2, -2))
         selBar.addView(selTop, LinearLayout.LayoutParams(-1, -2))
         val selActions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        for (b in listOf(btnAll, btnShare, selRestoreOrTrash, selDeleteForever))
+        for (b in listOf(btnAll, selShare, selRestoreOrTrash, selDeleteForever, selExport))
             selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
         root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
@@ -357,9 +379,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             visibility = View.GONE
         }
         root.addView(empty)
-        root.addView(ScrollView(context).apply {
-            addView(list)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (hub) buildProgressCard(dp)
+        // Player tab: a horizontal finger swipe on the page moves to the neighbouring page.
+        val scroller: ScrollView = if (hub) SwipeScroll(context, dp) { d -> goPage(d) } else ScrollView(context)
+        scroller.addView(list)
+        root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         if (hub) buildMiniPlayer(dp)
         render()
     }
@@ -388,6 +412,219 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             else { setColor(context.getColor(R.color.card_fill)); setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke)) }
         }
         b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+    }
+
+    /** Player tab page chips: one plain pill style, the open page filled. Videos carries a small play icon. */
+    private fun styleHubChip(b: Button, on: Boolean, dp: Float, video: Boolean) {
+        b.alpha = 1f
+        b.textSize = 15f
+        b.background = GradientDrawable().apply {
+            cornerRadius = 26 * dp
+            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+            else setColor(context.getColor(R.color.card_fill))
+        }
+        b.setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
+        val fg = if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context)
+        b.setTextColor(fg)
+        if (video) {
+            b.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+            b.compoundDrawablePadding = (8 * dp).toInt()
+            b.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(fg)
+        }
+    }
+
+    /** Swipe to the neighbouring Player page: [dir] 1 = swiped left (next chip), -1 = swiped right (previous). */
+    private fun goPage(dir: Int) {
+        if (!hub || selecting) return
+        val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val step = if (rtl) -dir else dir
+        val i = hubChips.indexOfFirst { it.second == hubView }
+        if (i < 0) return
+        val n = (i + step).coerceIn(0, hubChips.size - 1)
+        if (n == i) return
+        hubView = hubChips[n].second
+        openKey = null; openPlaylist = null
+        render()
+        val d = context.resources.displayMetrics.density
+        list.translationX = dir * 48 * d
+        list.alpha = 0.3f
+        list.animate().translationX(0f).alpha(1f).setDuration(160).start()
+    }
+
+    /** Large glass button for the Player tab pages. [wide] = icon beside the text across the page; otherwise a
+     *  taller card meant to sit next to a second one (weight 1 each). */
+    private fun glassButton(dp: Float, icon: Int, title: Int, subtitle: Int, wide: Boolean, onClick: (() -> Unit)?): View {
+        fun px(n: Int) = (n * dp).toInt()
+        val row = LinearLayout(context).apply {
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+            isClickable = true; isFocusable = true
+            setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
+            background = GradientDrawable().apply {
+                cornerRadius = 28 * dp
+                colors = intArrayOf(0x33FFFFFF, 0x14FFFFFF); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
+            }
+            elevation = 4 * dp
+            setOnClickListener { onClick?.invoke() }
+        }
+        val circle = FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            }
+        }
+        circle.addView(ImageView(context).apply {
+            setImageResource(icon); setColorFilter(0xFF2A1F14.toInt())
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(px(28), px(28), Gravity.CENTER))
+        row.addView(circle, LinearLayout.LayoutParams(px(56), px(56)))
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (wide) Gravity.START else Gravity.CENTER_HORIZONTAL
+        }
+        col.addView(TextView(context).apply {
+            text = context.getString(title); textSize = 18f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
+        })
+        col.addView(TextView(context).apply {
+            text = context.getString(subtitle); textSize = 12.5f
+            setTextColor(Ui.secondaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
+        })
+        if (wide) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(16) })
+        else row.addView(col, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+        return row
+    }
+
+    /** Import and Export side by side, at the top of the Videos and Songs pages. */
+    private fun importExportRow(dp: Float, kindVideo: Boolean): View {
+        fun px(n: Int) = (n * dp).toInt()
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val imp = glassButton(dp, R.drawable.ic_inbox,
+            if (kindVideo) R.string.import_videos else R.string.import_songs,
+            if (kindVideo) R.string.import_videos_sub else R.string.import_songs_sub, false) {
+            if (kindVideo) onImportVideo?.invoke() else onImportAudio?.invoke()
+        }
+        val exp = glassButton(dp, R.drawable.ic_send,
+            if (kindVideo) R.string.export_videos else R.string.export_songs,
+            if (kindVideo) R.string.export_videos_sub else R.string.export_songs_sub, false) {
+            beginExport(if (kindVideo) FileKind.VIDEO else FileKind.AUDIO)
+        }
+        row.addView(imp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = px(5) })
+        row.addView(exp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = px(5) })
+        row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(10), px(16), px(6)) }
+        return row
+    }
+
+    /** Export button: switch the page into selection mode. Tap files or Select all, then Export. */
+    private fun beginExport(kind: FileKind) {
+        if (items.none { it.kind == kind }) { Toast.makeText(context, R.string.export_none, Toast.LENGTH_SHORT).show(); return }
+        selecting = true; exportMode = true; selected.clear()
+        render()
+        Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_LONG).show()
+    }
+
+    private fun exportSelectedNow() {
+        val byUri = items.associateBy { it.uri.toString() }
+        val chosen = selected.mapNotNull { byUri[it] }
+        if (chosen.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
+        selecting = false; exportMode = false; selected.clear()
+        render()
+        onExportItems?.invoke(chosen)
+    }
+
+    /** Progress card of a long import or export, with a large Stop button. */
+    private fun buildProgressCard(dp: Float) {
+        fun px(n: Int) = (n * dp).toInt()
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(14), px(18), px(14))
+            background = GradientDrawable().apply {
+                cornerRadius = 26 * dp; setColor(context.getColor(R.color.card_fill))
+                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
+            }
+            visibility = View.GONE
+        }
+        val t = TextView(context).apply { textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context)) }
+        val d = TextView(context).apply {
+            textSize = 12.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            setTextColor(Ui.secondaryText(context))
+        }
+        val bar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD8BC92.toInt())
+        }
+        card.addView(t); card.addView(d, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) })
+        card.addView(bar, LinearLayout.LayoutParams(-1, px(10)).apply { topMargin = px(10) })
+        card.addView(GlassDialog.button(context, context.getString(R.string.op_stop), false, R.drawable.ic_close) { onCancelOp?.invoke() },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(12); gravity = Gravity.CENTER_HORIZONTAL })
+        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(6), px(16), px(2)) })
+        opCard = card; opTitle = t; opDetail = d; opBar = bar
+    }
+
+    /** Shown while an import or export runs: [fraction] 0..1. Call on the main thread. */
+    fun showProgress(title: String, detail: String, fraction: Float) {
+        opCard?.visibility = View.VISIBLE
+        opTitle?.text = title; opDetail?.text = detail
+        opBar?.progress = (fraction.coerceIn(0f, 1f) * 1000).toInt()
+    }
+
+    fun hideProgress() { opCard?.visibility = View.GONE }
+
+    /** One card of the Player tab (playlist, folder, artist or album): artwork, name, count and two previews. */
+    private fun mediaCard(dp: Float, sub: Int, title: String, count: Int, files: List<LibItem>, fallbackTile: Int,
+                          onLong: (() -> Unit)?, onClick: () -> Unit): View {
+        fun px(n: Int) = (n * dp).toInt()
+        val card = MaterialCardView(context).apply {
+            isClickable = true; isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(6), px(16), px(6)) }
+            setOnClickListener { onClick() }
+            if (onLong != null) setOnLongClickListener { onLong(); true }
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(12), px(12), px(14), px(12))
+        }
+        val tile = FrameLayout(context).apply { setBackgroundResource(fallbackTile); clipToOutline = true }
+        tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
+            FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+        val first = files.firstOrNull()
+        if (first != null) artPool.execute {
+            val bmp = try {
+                when (first.kind) {
+                    FileKind.AUDIO -> Covers.loadCover(context, first.uri, first.name, 240)
+                    FileKind.VIDEO, FileKind.IMAGE -> context.contentResolver.loadThumbnail(first.uri, android.util.Size(240, 240), null)
+                    else -> null
+                }
+            } catch (_: Exception) { null }
+            if (bmp != null) ui.post {
+                tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+                    FrameLayout.LayoutParams(-1, -1))
+            }
+        }
+        row.addView(tile, LinearLayout.LayoutParams(px(104), px(104)))
+        val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+        val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(context).apply {
+            text = title; textSize = 18f; paint.isFakeBoldText = true; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(TextView(context).apply { text = count.toString(); textSize = 13f; setTextColor(sub) },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+        tx.addView(head)
+        files.take(2).forEach { s ->
+            val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            line.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(sub); alpha = 0.8f },
+                LinearLayout.LayoutParams(px(16), px(16)))
+            line.addView(TextView(context).apply {
+                text = s.name; textSize = 13f; maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(sub)
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8) })
+            tx.addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        }
+        row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
+        card.addView(row)
+        return card
     }
 
     /** Trash, Favorites, Playlists and Topics: a squarer, colour-tinted glass shape so they read apart from the round filter chips. */
@@ -610,19 +847,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val audio = base.filter { it.kind == FileKind.AUDIO }
         val video = base.filter { it.kind == FileKind.VIDEO }
         // Chips: round for plain lists (Videos, Songs), tinted squares for collections.
-        for ((b, v, accent) in hubChips) {
-            val on = v == hubView
-            if (accent == 0) styleChip(b, on, dp) else styleSpecial(b, on, dp, accent)
-            val label = context.getString(when (v) {
-                HubView.VIDEO -> R.string.hub_page_videos; HubView.AUDIO -> R.string.hub_songs
-                HubView.PLAYLISTS -> R.string.lib_playlists; HubView.TOPICS -> R.string.hub_folders
-                HubView.ARTISTS -> R.string.hub_artists; HubView.ALBUMS -> R.string.hub_albums
-                else -> R.string.lib_all })
-            b.text = when (v) {
-                HubView.VIDEO -> "$label ${items.count { it.kind == FileKind.VIDEO }}"
-                HubView.AUDIO -> "$label ${items.count { it.kind == FileKind.AUDIO }}"
-                HubView.PLAYLISTS -> "$label ${Playlists.load(context).size}"
-                else -> label
+        for ((b, v, _) in hubChips) styleHubChip(b, v == hubView, dp, v == HubView.VIDEO)
+        hubChips.firstOrNull { it.second == hubView }?.first?.let { cur ->
+            (typeBar as? HorizontalScrollView)?.post {
+                (typeBar as HorizontalScrollView).smoothScrollTo((cur.left - 24 * dp).toInt().coerceAtLeast(0), 0)
             }
         }
         val existing = (items + trashItems).map { it.uri.toString() }.toSet()
@@ -631,6 +859,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selCount.text = context.getString(R.string.sel_count, selected.size)
         selRestoreOrTrash.text = context.getString(R.string.lib_delete)
         selDeleteForever.visibility = View.GONE
+        val ex = exportMode && selecting
+        selShare.visibility = if (ex) View.GONE else View.VISIBLE
+        selRestoreOrTrash.visibility = if (ex) View.GONE else View.VISIBLE
+        selExport.visibility = if (ex) View.VISIBLE else View.GONE
         typeBar.visibility = View.VISIBLE
         emptyTrashBtn.visibility = View.GONE
         showTrash = false
@@ -660,35 +892,18 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             shownNow = emptyList()
             if (groups.isEmpty()) { empty.text = context.getString(R.string.lib_empty); empty.visibility = View.VISIBLE }
             groups.forEach { g ->
-                val card = MaterialCardView(context).apply {
-                    isClickable = true; isFocusable = true
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(5), px(16), px(5)) }
-                    setOnClickListener { openKey = g.key; render() }
-                }
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(px(14), px(14), px(14), px(14))
-                }
-                val t = FrameLayout(context).apply { setBackgroundResource(tile) }
-                t.addView(ImageView(context).apply { setImageResource(icon); setColorFilter(0xFF2A1F14.toInt()) },
-                    FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
-                row.addView(t, LinearLayout.LayoutParams(px(48), px(48)))
-                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                tx.addView(TextView(context).apply {
-                    text = g.title; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
-                })
-                tx.addView(TextView(context).apply { text = context.getString(R.string.pl_count, g.files.size); textSize = 12.5f; setTextColor(sub) })
-                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(12) })
-                card.addView(row)
-                list.addView(card)
+                list.addView(mediaCard(dp, sub, g.title, g.files.size, g.files, tile, null) { openKey = g.key; render() })
             }
         }
         fun ordered(g: List<Group>) = g.sortedWith(compareBy<Group> { it.key.isEmpty() }.thenByDescending { it.files.size }.thenBy { it.title.lowercase() })
 
         when (hubView) {
-            HubView.AUDIO -> rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
+            HubView.AUDIO -> {
+                list.addView(importExportRow(dp, false))
+                rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
+            }
             HubView.VIDEO -> {
+                list.addView(importExportRow(dp, true))
                 if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
                 rows(videoShuffle ?: video, R.string.lib_empty)
             }
@@ -752,14 +967,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // Big "new playlist" card first, like the reference players, in our glass look.
             val addCard = MaterialCardView(context).apply {
                 isClickable = true; isFocusable = true
-                layoutParams = LinearLayout.LayoutParams(-1, (110 * dp).toInt()).apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
+                layoutParams = LinearLayout.LayoutParams(-1, (128 * dp).toInt()).apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
                 setOnClickListener { newPlaylistDialog() }
             }
             val addCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             }
             addCol.addView(TextView(context).apply {
-                text = "+"; textSize = 34f; gravity = Gravity.CENTER
+                text = "+"; textSize = 44f; gravity = Gravity.CENTER
                 setTextColor(Ui.secondaryText(context))
             })
             addCol.addView(TextView(context).apply {
@@ -768,65 +983,20 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             })
             addCard.addView(addCol, FrameLayout.LayoutParams(-1, -1))
             list.addView(addCard)
+            list.addView(glassButton(dp, R.drawable.ic_inbox, R.string.import_playlist, R.string.import_playlist_sub, true) { onImportPlaylist?.invoke() }.apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (6 * dp).toInt()) }
+            })
             if (all.isEmpty()) {
                 list.addView(TextView(context).apply {
                     text = context.getString(R.string.pl_empty); gravity = Gravity.CENTER; setTextColor(sub)
                     setPadding((24 * dp).toInt(), (30 * dp).toInt(), (24 * dp).toInt(), 0)
                 })
             }
-            val existing = items.map { it.uri.toString() }.toSet()
             val byUriAll = items.associateBy { it.uri.toString() }
             all.forEach { pl ->
-                val n = pl.items.count { it in existing }
-                val card = MaterialCardView(context).apply {
-                    isClickable = true; isFocusable = true
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), (5 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
-                    setOnClickListener { openPlaylist = pl.name; render() }
-                    setOnLongClickListener { confirmDeletePlaylist(pl.name); true }
-                }
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding((14 * dp).toInt(), (14 * dp).toInt(), (14 * dp).toInt(), (14 * dp).toInt())
-                }
-                // Artwork: the first song's cover (or video frame), over the playlist tile.
-                val tile = FrameLayout(context).apply { setBackgroundResource(R.drawable.tile_pink) }
-                tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
-                    FrameLayout.LayoutParams((26 * dp).toInt(), (26 * dp).toInt(), Gravity.CENTER))
-                val first = pl.items.firstOrNull { it in byUriAll }?.let { byUriAll[it] }
-                if (first != null) {
-                    tile.clipToOutline = true
-                    Thread {
-                        val bmp = when (first.kind) {
-                            FileKind.AUDIO -> Covers.loadCover(context, first.uri, first.name, 160)
-                            FileKind.VIDEO, FileKind.IMAGE -> try { context.contentResolver.loadThumbnail(first.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
-                            else -> null
-                        }
-                        if (bmp != null) ui.post {
-                            tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
-                                FrameLayout.LayoutParams(-1, -1))
-                        }
-                    }.start()
-                }
-                row.addView(tile, LinearLayout.LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))
-                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
-                tx.addView(TextView(context).apply {
-                    text = pl.name; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
-                })
-                // Up to two song previews under the name, like the reference cards.
-                pl.items.mapNotNull { byUriAll[it] }.take(2).forEach { s ->
-                    tx.addView(TextView(context).apply {
-                        text = "\u266A " + s.name; textSize = 12.5f; maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(sub)
-                    })
-                }
-                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (12 * dp).toInt() })
-                row.addView(TextView(context).apply {
-                    text = context.getString(R.string.pl_count, n); textSize = 12.5f; setTextColor(sub)
-                    setPadding((8 * dp).toInt(), 0, 0, 0)
-                })
-                card.addView(row)
-                list.addView(card)
+                val songsOf = pl.items.mapNotNull { byUriAll[it] }
+                list.addView(mediaCard(dp, sub, pl.name, songsOf.size, songsOf, R.drawable.tile_pink,
+                    { confirmDeletePlaylist(pl.name) }) { openPlaylist = pl.name; render() })
             }
             return
         }
@@ -860,9 +1030,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         fun px(n: Int) = (n * dp).toInt()
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(10), px(8), px(10), px(8))
+            setPadding(px(12), px(10), px(12), px(10))
             background = GradientDrawable().apply {
-                cornerRadius = 22 * dp; setColor(context.getColor(R.color.card_fill))
+                cornerRadius = 30 * dp; setColor(context.getColor(R.color.card_fill))
                 setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
             }
             visibility = View.GONE
@@ -872,10 +1042,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
         val art = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
         artBox.addView(art, FrameLayout.LayoutParams(-1, -1))
-        bar.addView(artBox, LinearLayout.LayoutParams(px(44), px(44)))
+        bar.addView(artBox, LinearLayout.LayoutParams(px(56), px(56)))
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val t = TextView(context).apply {
-            textSize = 14f; paint.isFakeBoldText = true; maxLines = 1
+            textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
         }
         val a = TextView(context).apply {
@@ -894,9 +1064,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() }
             updateMiniPlayer()
         }
-        val close = ctrl(R.drawable.ic_close) { stopMiniPlayer() }
-        bar.addView(shuffle); bar.addView(play); bar.addView(close)
+        // Circular progress ring around play/pause. A long press on the bar stops playback (the notification also has Stop).
+        val ring = Ring(context, dp).apply { color = Ui.primaryText(context) }
+        val playBox = FrameLayout(context)
+        playBox.addView(ring, FrameLayout.LayoutParams(-1, -1))
+        playBox.addView(play, FrameLayout.LayoutParams(-1, -1))
+        bar.addView(shuffle)
+        bar.addView(playBox, LinearLayout.LayoutParams(px(48), px(48)).apply { marginStart = px(4) })
         bar.setOnClickListener { openFromMiniPlayer() }
+        bar.setOnLongClickListener { stopMiniPlayer(); true }
+        miniRing = ring
         root.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(2), px(16), px(8)) })
         miniBar = bar; miniPlay = play; miniShuffle = shuffle; miniTitle = t; miniArtist = a; miniArt = art
         ui.postDelayed(miniRunnable, 1000)
@@ -921,6 +1098,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 }
             }.start()
         }
+        val dur = try { p.duration } catch (_: Exception) { 0L }
+        miniRing?.fraction = if (dur > 0) (p.currentPosition.toFloat() / dur).coerceIn(0f, 1f) else 0f
         miniPlay?.setImageResource(if (p.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         val shOn = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("play_shuffle", false)
         miniShuffle?.alpha = if (shOn) 1f else 0.45f
@@ -1146,24 +1325,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (item.kind == FileKind.AUDIO) {
             // Cover art (saved thumbnail or embedded picture), loaded off the main thread.
             tile.clipToOutline = true
-            Thread {
+            artPool.execute {
                 val bmp = Covers.loadCover(context, item.uri, item.name, 160)
                 if (bmp != null) ui.post {
                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))
                 }
-            }.start()
+            }
         }
         if (item.kind == FileKind.VIDEO || item.kind == FileKind.IMAGE) {
             // Real preview picture from the system (video frame or image), loaded off the main thread.
             tile.clipToOutline = true
-            Thread {
+            artPool.execute {
                 val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
                 if (bmp != null) ui.post {
                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))
                 }
-            }.start()
+            }
         }
         row.addView(tile, LinearLayout.LayoutParams(px(52), px(52)))
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -1444,5 +1623,53 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             trashItems.forEach { removeForever(context, it) }
             refresh()
         }
+    }
+}
+
+
+/** The Player tab's list: reports a clearly horizontal finger swipe (1 = left, next page; -1 = right, previous page).
+ *  It only watches the touches, so taps, long presses and vertical scrolling work as before. */
+private class SwipeScroll(context: Context, private val dp: Float, private val onSwipe: (Int) -> Unit) : ScrollView(context) {
+    private var x0 = 0f
+    private var y0 = 0f
+    private var t0 = 0L
+    private var tracking = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        var dir = 0
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { x0 = ev.x; y0 = ev.y; t0 = ev.eventTime; tracking = true }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
+            MotionEvent.ACTION_UP -> if (tracking) {
+                tracking = false
+                val dx = ev.x - x0
+                val dy = ev.y - y0
+                if (Math.abs(dx) > 72 * dp && Math.abs(dx) > 2 * Math.abs(dy) && ev.eventTime - t0 < 800) dir = if (dx < 0) 1 else -1
+            }
+        }
+        val handled = super.dispatchTouchEvent(ev)
+        if (dir != 0) post { onSwipe(dir) }
+        return handled
+    }
+}
+
+/** Thin circular progress ring drawn around the mini-player's play button. */
+private class Ring(context: Context, private val dp: Float) : View(context) {
+    var fraction: Float = 0f
+        set(v) { field = v; invalidate() }
+    var color: Int = 0xFFFFFFFF.toInt()
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val box = RectF()
+
+    override fun onDraw(c: Canvas) {
+        val w = 2.5f * dp
+        track.strokeWidth = w; arc.strokeWidth = w
+        track.color = (color and 0x00FFFFFF) or 0x44000000
+        arc.color = color
+        val half = w / 2f + 1f
+        box.set(half, half, width - half, height - half)
+        c.drawOval(box, track)
+        if (fraction > 0f) c.drawArc(box, -90f, 360f * fraction, false, arc)
     }
 }

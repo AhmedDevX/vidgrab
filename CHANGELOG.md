@@ -2,6 +2,14 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.9
+- Import moved from the Downloads page to the Player tab: a large glass Import button on the Videos page (video files), the Songs page (audio files) and the Playlists page (a shared playlist file).
+- Export: a second large glass button on the Videos and Songs pages copies all your videos or songs into a folder you pick (a copy, nothing is moved or deleted).
+- Swipe left or right on a Player page to move to the next or previous page; the page chips still work and follow the swipe.
+- Player pages restyled: plain page chips with the open one filled, larger cover cards for playlists, folders, artists and albums (cover, name, count, two songs), a bigger Add new card, and a mini-player with a progress ring (long-press it to stop).
+- Shared playlist files can now hold up to 5000 songs (was 500, which a 609-song playlist exceeded), 8 GB in total and 1 GB per song. Importing your own files directly has no size or count limit.
+- Playback notification hardened: cover art is applied on the main thread and notification errors are caught, so they cannot close the app.
+
 ## v1.5.7
 - New name: VidGrab is now على ذوقي | Ala Zoqi. Every visible place in the app shows the new name; the package id, the Downloads/VidGrab folder and all saved data stay as they are, so updates, downloads, playlists, favorites, covers and lyrics carry over.
 - Import your existing music and videos: a new Import button on the Downloads page opens the system picker (multi-select) and copies audio and video files from other apps (Snaptube and more) into the Downloads/VidGrab folder, so they appear in the Library and the Player with every feature. Originals stay where they are.
