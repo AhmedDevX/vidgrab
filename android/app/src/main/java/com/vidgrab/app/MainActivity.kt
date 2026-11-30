@@ -311,7 +311,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (!prefs.getBoolean("welcome_shown", false)) {
             prefs.edit().putBoolean("welcome_shown", true).apply()
+            WhatsNew.markSeen(this)
             showWelcome()
+        } else {
+            WhatsNew.showWhenReady(this)
         }
 
         handleIntent(intent)
@@ -2076,7 +2079,7 @@ class MainActivity : AppCompatActivity() {
                     getString(R.string.code_matches), { if (cont.isActive) cont.resume(true) },
                     getString(R.string.code_mismatch), { if (cont.isActive) cont.resume(false) },
                     positiveIcon = R.drawable.ic_check)
-                parts.body.addView(codeView(digits).apply { setTextColor(0xFFFFFFFF.toInt()) })
+                parts.body.addView(codeView(digits))
                 parts.dialog.setOnCancelListener { if (cont.isActive) cont.resume(false) }
                 parts.dialog.show()
                 codeDialog = parts.dialog
@@ -2106,7 +2109,7 @@ class MainActivity : AppCompatActivity() {
                 startService(Intent(this, ReceiveService::class.java)
                     .setAction(ReceiveService.ACTION_CODE_DECLINE))
             }, positiveIcon = R.drawable.ic_check)
-        parts.body.addView(codeView(digits).apply { setTextColor(0xFFFFFFFF.toInt()) })
+        parts.body.addView(codeView(digits))
         parts.dialog.setOnCancelListener {
             startService(Intent(this, ReceiveService::class.java)
                 .setAction(ReceiveService.ACTION_CODE_DECLINE))

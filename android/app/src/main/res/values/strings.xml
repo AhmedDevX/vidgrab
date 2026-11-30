@@ -422,4 +422,20 @@
     <string name="wa_save_all">Save all</string>
     <string name="wa_saving">Saving...</string>
     <string name="wa_saved">Saved %1$d</string>
+    <string name="wn_title">What\'s new in VidGrab %1$s</string>
+    <string name="wn_close">Got it</string>
+    <string name="wn_version">Version %1$s</string>
+    <string name="wn_153_1">This popup: after an update, VidGrab shows what was added once, the first time you open it.</string>
+    <string name="wn_152_1">Settings > Downloads: choose the download folder, how many downloads run at once, a speed limit, and Wi-Fi only.</string>
+    <string name="wn_152_2">Downloads page: rename files, mark favorites, make your own playlists, and filter Shorts.</string>
+    <string name="wn_152_3">Sort by Artist, Album or Topic. Topics group by words, and you can edit the words in Settings > Topics.</string>
+    <string name="wn_152_4">Protected vault: move files out of Downloads into a private vault opened with your app lock.</string>
+    <string name="wn_152_5">WhatsApp statuses: see statuses you viewed in WhatsApp and save them.</string>
+    <string name="wn_152_6">App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.</string>
+    <string name="wn_152_7">Player: Previous and Next buttons, smaller controls, hold the screen to play at 2x, and repeated double-tap skipping.</string>
+    <string name="wn_152_8">Set an audio file as your ringtone from its menu.</string>
+    <string name="wn_152_9">Subtitles are read faster, and a rate limit is reported at once.</string>
+    <string name="wn_152_10">Long titles (Arabic, emojis, hashtags) no longer break the file name.</string>
+    <string name="wn_152_11">Audio downloads now save artist and album tags when the site gives them.</string>
+    <string name="wn_152_12">Confirmations use the glass look, and the selection bar is clearer.</string>
 </resources>

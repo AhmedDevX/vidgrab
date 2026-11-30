@@ -2,6 +2,10 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.3
+- "What's new" popup: after an update, the first time the app opens it lists what was added in that version (English and Arabic, glass look, shown once per version).
+- Fix: the Nearby code dialogs no longer fail to compile (setTextColor on a View).
+
 ## v1.5.2
 - Subtitles: when the video is saved without subtitles, the app first reads the chosen subtitle directly (one short request, converted to .srt), and only then runs the slower second pass. A rate limit is reported at once instead of after a long wait.
 - Downloads: the selection bar is now a solid dark panel with gold buttons, clearly different from the top bar.

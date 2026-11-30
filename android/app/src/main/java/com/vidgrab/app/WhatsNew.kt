@@ -1,0 +1,88 @@
+package com.vidgrab.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+
+/** "What's new" popup: shown once after an update, listing what each new version added. Add an Entry for every release. */
+object WhatsNew {
+    private class Entry(val version: String, val items: List<Int>)
+
+    /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+    private val entries = listOf(
+        Entry("1.5.3", listOf(R.string.wn_153_1)),
+        Entry("1.5.2", listOf(
+            R.string.wn_152_1, R.string.wn_152_2, R.string.wn_152_3, R.string.wn_152_4, R.string.wn_152_5,
+            R.string.wn_152_6, R.string.wn_152_7, R.string.wn_152_8, R.string.wn_152_9, R.string.wn_152_10,
+            R.string.wn_152_11, R.string.wn_152_12)),
+    )
+
+    private const val KEY = "whatsnew_seen"
+    private fun prefs(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+
+    /** The version the user is running now (the app's versionName). Note: versionCode is not used because a dotted tag such as v1.5.2 builds with the same code. */
+    private fun current(c: Context): String = try {
+        c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: ""
+    } catch (_: Exception) { "" }
+
+    /** Entries newer than the last one the user saw, up to the running version. Empty when there is nothing to show. */
+    private fun pending(c: Context): List<Entry> {
+        val order = entries.map { it.version }
+        val ci = order.indexOf(current(c))
+        if (ci < 0) return emptyList()
+        val last = prefs(c).getString(KEY, null)
+        val li = if (last == null) order.size else order.indexOf(last).let { if (it < 0) order.size else it }
+        return if (ci < li) entries.subList(ci, li) else emptyList()
+    }
+
+    /** A fresh install sees the welcome message instead: remember this version so nothing old is listed later. */
+    fun markSeen(c: Context) { prefs(c).edit().putString(KEY, current(c)).apply() }
+
+    /** Shows the popup once for a new version. Waits while the app lock screen is showing. */
+    fun showWhenReady(act: AppCompatActivity) {
+        if (pending(act).isEmpty()) { markSeen(act); return }
+        val h = Handler(Looper.getMainLooper())
+        var tries = 0
+        val r = object : Runnable {
+            override fun run() {
+                if (act.isFinishing || act.isDestroyed) return
+                if (AppLock.locked() && tries++ < 240) { h.postDelayed(this, 500); return }
+                show(act)
+            }
+        }
+        h.postDelayed(r, 800)
+    }
+
+    private fun show(act: AppCompatActivity) {
+        val list = pending(act)
+        if (list.isEmpty()) return
+        markSeen(act)   // once per version, even if the popup is dismissed by tapping outside
+        val dp = act.resources.displayMetrics.density
+        val parts = GlassDialog.build(act, act.getString(R.string.wn_title, current(act)), null,
+            act.getString(R.string.wn_close), null, null, null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check)
+        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        for (e in list) {
+            if (list.size > 1) col.addView(TextView(act).apply {
+                text = act.getString(R.string.wn_version, e.version); textSize = 15f; paint.isFakeBoldText = true
+                setTextColor(0xFFE3C99F.toInt()); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
+            })
+            for (id in e.items) col.addView(TextView(act).apply {
+                text = "\u2022  " + act.getString(id); textSize = 14.5f; setTextColor(0xFFD9CDBF.toInt())
+                setPadding(0, (5 * dp).toInt(), 0, (5 * dp).toInt())
+            })
+        }
+        val sv = object : ScrollView(act) {
+            override fun onMeasure(w: Int, h: Int) {
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec((resources.displayMetrics.heightPixels * 0.5f).toInt(), View.MeasureSpec.AT_MOST))
+            }
+        }
+        sv.addView(col)
+        parts.body.addView(sv, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+}
