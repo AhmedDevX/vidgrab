@@ -737,36 +737,22 @@ class PlayerActivity : AppCompatActivity() {
         }
         coverBox = cover
         rootView = root
+        root.addView(cover, FrameLayout.LayoutParams(-1, px(300), Gravity.TOP).apply { setMargins(px(36), px(84), px(36), 0) })
         val title = TextView(this).apply {
-            text = name; textSize = 18f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE); maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            text = name; textSize = 22f; paint.isFakeBoldText = true; gravity = Gravity.START
+            setTextColor(0xFFE9DDD0.toInt()); maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_LTR
         }
         root.addView(title, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
-            .apply { setMargins(px(28), px(420), px(28), 0) })
+            .apply { setMargins(px(36), px(400), px(36), 0) })
 
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(8), px(8), px(8)) }
         titleTv = title
         val scroll = android.widget.ScrollView(this).apply { visibility = View.GONE; addView(box) }
         lyricScroll = scroll; lyricBox = box
         showTrack(intent.data, name)
-        root.addView(scroll, FrameLayout.LayoutParams(-1, px(340), Gravity.TOP).apply { setMargins(px(24), px(110), px(24), 0) })
-        val pill = TextView(this).apply {
-            this.text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
-            setTextColor(Color.WHITE); background = glass(20)
-            setPadding(px(22), px(8), px(22), px(8))
-            setOnClickListener {
-                val show = scroll.visibility != View.VISIBLE
-                scroll.visibility = if (show) View.VISIBLE else View.GONE
-                cover.visibility = if (show) View.GONE else View.VISIBLE
-                title.visibility = if (show) View.GONE else View.VISIBLE
-                this.text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
-                lyricIdx = -1
-            }
-        }
-        root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP)
-            .apply { topMargin = px(480) })
+        root.addView(scroll, FrameLayout.LayoutParams(-1, px(380), Gravity.TOP).apply { setMargins(px(24), px(84), px(24), 0) })
         val heart = ImageView(this).apply {
             setImageResource(R.drawable.ic_heart); setPadding(px(9), px(9), px(9), px(9))
             contentDescription = getString(R.string.fav_add)
@@ -781,7 +767,7 @@ class PlayerActivity : AppCompatActivity() {
         val iconRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
         iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
-        root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(470); marginEnd = px(18) })
+        root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(468); marginEnd = px(28) })
         refreshHeart()
     }
 
@@ -792,6 +778,7 @@ class PlayerActivity : AppCompatActivity() {
     private var queueSheet: View? = null
     private var queueAdapter: RecyclerView.Adapter<*>? = null
     private var modeRefresh: () -> Unit = {}
+    private var speedAction: () -> String = { "" }
     private val artExec = java.util.concurrent.Executors.newFixedThreadPool(2)
 
     private fun curUri(): String = queueUris.getOrNull(queueIdx) ?: intent.data?.toString() ?: ""
@@ -1057,6 +1044,16 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     /** The three-dot menu of the now-playing screen: everything that can be done to this song. */
+    /** Repeat choices for songs: in order, repeat all, repeat one, play once (shuffle has its own button). */
+    private fun cycleRepeat() {
+        val order = intArrayOf(MODE_ORDER, MODE_ALL, MODE_REPEAT, MODE_ONCE)
+        val i = order.indexOf(playMode())
+        val next = order[(i + 1) % order.size]
+        savePlayMode(next); modeRefresh()
+        val lab = when (next) { MODE_ALL -> R.string.mode_repeat_all; MODE_REPEAT -> R.string.mode_repeat; MODE_ONCE -> R.string.mode_once; else -> R.string.mode_order }
+        Toast.makeText(this, getString(lab), Toast.LENGTH_SHORT).show()
+    }
+
     private fun showSongMenu() {
         val u = curUri(); if (u.isEmpty()) return
         val uri = Uri.parse(u)
@@ -1064,6 +1061,9 @@ class PlayerActivity : AppCompatActivity() {
         val entries = listOf(
             GlassMenu.Entry(R.drawable.ic_heart, getString(if (fav) R.string.fav_remove else R.string.fav_add)) { toggleHeart() },
             GlassMenu.Entry(R.drawable.ic_note, getString(R.string.pl_add_to)) { addCurrentToPlaylist() },
+            GlassMenu.Entry(R.drawable.ic_order, getString(R.string.queue_title)) { showQueue() },
+            GlassMenu.Entry(R.drawable.ic_repeat, getString(R.string.play_mode_menu)) { cycleRepeat() },
+            GlassMenu.Entry(R.drawable.ic_replay, getString(R.string.player_speed)) { Toast.makeText(this, getString(R.string.player_speed) + ": " + speedAction(), Toast.LENGTH_SHORT).show() },
             GlassMenu.Entry(R.drawable.ic_share, getString(R.string.menu_share)) { shareCurrent() },
             GlassMenu.Entry(R.drawable.ic_compass, getString(R.string.topic_set)) { setCurrentTopic() },
             GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.sleep_timer)) { showSleepMenu() },
@@ -1328,7 +1328,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun buildPanel(root: FrameLayout, p: ExoPlayer, video: Boolean, pv: PlayerView?, top: View) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (video) GradientDrawable().apply { cornerRadius = 30 * resources.displayMetrics.density; setColor(0xCC1A1512.toInt()); setStroke(px(1), 0x44FFFFFF) } else glass(30)
+            background = if (video) GradientDrawable().apply { cornerRadius = 30 * resources.displayMetrics.density; setColor(0xCC1A1512.toInt()); setStroke(px(1), 0x44FFFFFF) } else null
             setPadding(px(14), px(8), px(14), px(8))
         }
         // A thin seek bar with a small thumb.
@@ -1388,15 +1388,21 @@ class PlayerActivity : AppCompatActivity() {
             return f
         }
         val play = ImageView(this).apply {
-            setImageResource(R.drawable.ic_pause); setColorFilter(0xFF2A1F14.toInt())
-            setPadding(px(13), px(13), px(13), px(13))
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+            setImageResource(R.drawable.ic_pause)
+            if (video) {
+                setColorFilter(0xFF2A1F14.toInt())
+                setPadding(px(13), px(13), px(13), px(13))
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+            } else {
+                setColorFilter(0xFFD6CBC0.toInt())
+                setPadding(px(6), px(6), px(6), px(6))
+            }
             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
         }
         fun navBtn(res: Int, desc: Int, pick: () -> Int): ImageView = ImageView(this).apply {
-            setImageResource(res); setColorFilter(Color.WHITE)
-            setPadding(px(7), px(7), px(7), px(7))
+            setImageResource(res); setColorFilter(if (video) Color.WHITE else 0xFFD6CBC0.toInt())
+            setPadding(px(if (video) 7 else 10), px(if (video) 7 else 10), px(if (video) 7 else 10), px(if (video) 7 else 10))
             contentDescription = getString(desc)
             setOnClickListener {
                 if (res == R.drawable.ic_prev && p.currentPosition > 3000) { p.seekTo(0); return@setOnClickListener }
@@ -1427,12 +1433,19 @@ class PlayerActivity : AppCompatActivity() {
             val m = playMode()
             icon.setImageResource(icons[m]); label.setText(labels[m])
             box.contentDescription = getString(labels[m])
-            shuffleBtn.setColorFilter(if (m == MODE_SHUFFLE) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
+            val sh = m == MODE_SHUFFLE
+            shuffleBtn.setColorFilter(if (sh) 0xFF2A1F14.toInt() else 0xCCFFFFFF.toInt())
+            shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) } else null
+            shuffleBtn.contentDescription = getString(R.string.mode_shuffle) + (if (sh) ": " + getString(R.string.shuffle_on) else ": " + getString(R.string.shuffle_off))
             p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             navRefresh()
         }
         box.setOnClickListener { savePlayMode(cycle[(cycle.indexOf(playMode()) + 1) % cycle.size]); refreshMode() }
-        shuffleBtn.setOnClickListener { savePlayMode(if (playMode() == MODE_SHUFFLE) MODE_ORDER else MODE_SHUFFLE); refreshMode() }
+        shuffleBtn.setOnClickListener {
+            val on = playMode() != MODE_SHUFFLE
+            savePlayMode(if (on) MODE_SHUFFLE else MODE_ORDER); refreshMode()
+            Toast.makeText(this, getString(R.string.mode_shuffle) + ": " + getString(if (on) R.string.shuffle_on else R.string.shuffle_off), Toast.LENGTH_SHORT).show()
+        }
         navRefresh = {
             // Dimmed when there is nothing before / after in the list the file was opened from.
             prevBtn.alpha = if (queueIdx > 0 || history.isNotEmpty() || p.currentPosition > 3000) 1f else 0.35f
@@ -1445,11 +1458,18 @@ class PlayerActivity : AppCompatActivity() {
             contentDescription = getString(R.string.queue_title)
             setOnClickListener { showQueue() }
         }
-        controls.addView(if (video) shuffleBtn else box, LinearLayout.LayoutParams(0, px(40), 1f))
-        controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
-        controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
-        controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
-        controls.addView(if (video) box else queueBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+        if (video) {
+            controls.addView(shuffleBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+            controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+            controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
+            controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+            controls.addView(box, LinearLayout.LayoutParams(0, px(40), 1f))
+        } else {
+            // Song: previous (left), play/pause (centre), next (right), nothing else.
+            controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(56), 1f))
+            controls.addView(play, LinearLayout.LayoutParams(px(72), px(72)))
+            controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(56), 1f))
+        }
         modeRefresh = { refreshMode() }
         // Row 2: speed, 10 minutes back, 10 seconds back, 10 seconds forward, 10 minutes forward, stop.
         val stop = ImageView(this).apply {
@@ -1458,6 +1478,7 @@ class PlayerActivity : AppCompatActivity() {
             contentDescription = getString(R.string.bg_stop)
             setOnClickListener { p.pause(); p.seekTo(0); finish() }
         }
+        speedAction = { speed.performClick(); speed.text.toString() }
         extra.addView(speed, LinearLayout.LayoutParams(0, px(40), 1f))
         extra.addView(skip(-1, 600_000L, "10m"), LinearLayout.LayoutParams(0, px(40), 1f))
         extra.addView(skip(-1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
@@ -1466,7 +1487,36 @@ class PlayerActivity : AppCompatActivity() {
         extra.addView(stop, LinearLayout.LayoutParams(0, px(40), 1f))
         refreshMode()
         panel.addView(controls, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
-        panel.addView(extra, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
+        if (video) panel.addView(extra, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
+        else {
+            // Same bottom row as the reference: sound (left), Lyrics pill (centre), shuffle switch (right).
+            val eqBtn = ImageView(this).apply {
+                setImageResource(R.drawable.ic_gear); setColorFilter(0xFFD6CBC0.toInt()); setPadding(px(8), px(8), px(8), px(8))
+                contentDescription = getString(R.string.eq_title)
+                setOnClickListener { showSoundDialog() }
+            }
+            val pill = TextView(this).apply {
+                text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
+                setTextColor(0xFFE9DDD0.toInt()); background = glass(20)
+                setPadding(px(22), px(8), px(22), px(8)); gravity = Gravity.CENTER
+                setOnClickListener {
+                    val sc = lyricScroll ?: return@setOnClickListener
+                    val show = sc.visibility != View.VISIBLE
+                    sc.visibility = if (show) View.VISIBLE else View.GONE
+                    coverBox?.visibility = if (show) View.GONE else View.VISIBLE
+                    titleTv?.visibility = if (show) View.GONE else View.VISIBLE
+                    text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
+                    lyricIdx = -1
+                }
+            }
+            val bottom = row()
+            bottom.addView(eqBtn, LinearLayout.LayoutParams(px(40), px(40)))
+            bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            bottom.addView(pill, LinearLayout.LayoutParams(-2, -2))
+            bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            bottom.addView(shuffleBtn, LinearLayout.LayoutParams(px(40), px(40)))
+            panel.addView(bottom, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(10) })
+        }
         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
             .apply { setMargins(px(14), 0, px(14), px(28)) })
         panelRef = panel

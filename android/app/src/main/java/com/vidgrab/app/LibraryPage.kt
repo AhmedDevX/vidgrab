@@ -676,7 +676,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private fun render() {
-        rowRefs.clear(); pendFiles = emptyList(); pendIdx = 0
+        rowRefs.clear(); pendFiles = emptyList(); pendIdx = 0; pendGrid = false
         val dp = context.resources.displayMetrics.density
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
         val sub = MaterialColors.getColor(context,
@@ -957,10 +957,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         list.removeAllViews()
         empty.visibility = View.GONE
 
-        fun rows(files: List<LibItem>, emptyMsg: Int) {
+        fun rows(files: List<LibItem>, emptyMsg: Int, grid: Boolean = false) {
             shownNow = files
             if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
-            addRowsChunked(files, dp, sub)
+            else if (grid) list.addView(TextView(context).apply {
+                text = context.getString(R.string.vid_count_n, files.size); textSize = 14f; setTextColor(sub)
+                setPadding(px(18), px(6), px(18), px(10))
+            })
+            addRowsChunked(files, dp, sub, grid)
         }
         fun groupsScreen(groups: List<Group>, tile: Int, icon: Int) {
             val open = openKey?.let { k -> groups.firstOrNull { it.key == k } }
@@ -991,7 +995,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             HubView.VIDEO -> {
                 list.addView(importExportRow(dp, true))
                 if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
-                rows(videoShuffle ?: video, R.string.lib_empty)
+                rows(videoShuffle ?: video, R.string.lib_empty, true)
             }
             HubView.FAVS -> rows(sorted(base.filter { it.kind == FileKind.AUDIO && it.uri.toString() in favs }, Sort.NEWEST), R.string.lib_fav_empty)
             HubView.SHORTS -> {
@@ -1089,46 +1093,100 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             return
         }
-        // One playlist: play all, then its files.
+        // One playlist: name and cover, Play / Shuffle / Sort / three-dot menu, then its files.
         val byUri = items.associateBy { it.uri.toString() }
-        val songs = cur.items.mapNotNull { byUri[it] }
+        val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+        val sortKey = "plsort_" + cur.name
+        val sortMode = sp.getString(sortKey, "custom") ?: "custom"
+        val inOrder = cur.items.mapNotNull { byUri[it] }
+        val songs = when (sortMode) {
+            "az" -> inOrder.sortedBy { it.name.lowercase() }
+            "size" -> inOrder.sortedByDescending { it.size }
+            else -> inOrder
+        }
         shownNow = songs
-        list.addView(TextView(context).apply {
-            text = "\u2039  " + cur.name; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
-            setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (6 * dp).toInt())
-            isClickable = true
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+        }
+        head.addView(TextView(context).apply {
+            text = "\u2039"; textSize = 34f; setTextColor(Ui.primaryText(context)); gravity = Gravity.CENTER
+            isClickable = true; contentDescription = context.getString(android.R.string.cancel)
             setOnClickListener { openPlaylist = null; render() }
+        }, LinearLayout.LayoutParams((34 * dp).toInt(), (60 * dp).toInt()))
+        val coverBox = FrameLayout(context).apply { setBackgroundResource(R.drawable.tile_pink); clipToOutline = true }
+        coverBox.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
+            FrameLayout.LayoutParams((40 * dp).toInt(), (40 * dp).toInt(), Gravity.CENTER))
+        val coverImg = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        coverBox.addView(coverImg, FrameLayout.LayoutParams(-1, -1))
+        head.addView(coverBox, LinearLayout.LayoutParams((104 * dp).toInt(), (104 * dp).toInt()).apply { marginStart = (6 * dp).toInt() })
+        val titleCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(TextView(context).apply {
+            text = cur.name; textSize = 22f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context)); maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
-        // One tidy row of fixed-height buttons: Play all, Share, and a small round delete button.
-        fun plBtn(text: String?, icon: Int, primary: Boolean, danger: Boolean, desc: String, onClick: () -> Unit): View {
-            val fg = if (primary) 0xFF2A1F14.toInt() else if (danger) 0xFFE58A7F.toInt() else Color.WHITE
+        titleCol.addView(TextView(context).apply {
+            text = context.getString(R.string.pl_count_n, songs.size); textSize = 13f; setTextColor(sub)
+        })
+        head.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (14 * dp).toInt() })
+        list.addView(head)
+        val coverSrc = songs.take(5)
+        if (coverSrc.isNotEmpty()) Thread {
+            var art: android.graphics.Bitmap? = null
+            for (s0 in coverSrc) { art = try { Covers.loadCover(context, s0.uri, s0.name, 400) } catch (_: Exception) { null }; if (art != null) break }
+            if (art != null) coverImg.post { coverImg.setImageBitmap(art) }
+        }.start()
+        fun plBtn(text: String?, icon: Int, primary: Boolean, desc: String, onClick: () -> Unit): View {
+            val fg = if (primary) 0xFF2A1F14.toInt() else Color.WHITE
             return LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                 isClickable = true; isFocusable = true; contentDescription = desc
-                setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+                setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
                 background = GradientDrawable().apply {
                     cornerRadius = 22 * dp
                     if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
-                    else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), if (danger) 0x99E58A7F.toInt() else 0x55FFFFFF) }
+                    else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
                 }
                 addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
                     LinearLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt()))
                 if (text != null) addView(TextView(context).apply {
                     this.text = text; textSize = 13.5f; paint.isFakeBoldText = true; maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
-                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (7 * dp).toInt() })
                 setOnClickListener { onClick() }
             }
+        }
+        fun setPlayMode(shuffle: Boolean) {
+            sp.edit().putBoolean("loop_video", false).putBoolean("autoplay_next", true)
+                .putBoolean("play_shuffle", shuffle).putBoolean("loop_all", false).apply()
         }
         val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val h = (44 * dp).toInt()
         val gap = (8 * dp).toInt()
-        if (songs.isNotEmpty()) bar.addView(plBtn(context.getString(R.string.pl_play), R.drawable.ic_play, true, false, context.getString(R.string.pl_play)) { open(songs[0]) },
-            LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
-        bar.addView(plBtn(context.getString(R.string.pl_share), R.drawable.ic_share, false, false, context.getString(R.string.pl_share)) { exportPlaylist(cur.name, songs) },
-            LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
-        bar.addView(plBtn(null, R.drawable.ic_close, false, true, context.getString(R.string.pl_delete)) { confirmDeletePlaylist(cur.name) },
-            LinearLayout.LayoutParams(h, h))
+        if (songs.isNotEmpty()) {
+            bar.addView(plBtn(context.getString(R.string.pl_play_short), R.drawable.ic_play, true, context.getString(R.string.pl_play_short)) {
+                setPlayMode(false); open(songs[0])
+            }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
+            bar.addView(plBtn(context.getString(R.string.mode_shuffle), R.drawable.ic_shuffle, false, context.getString(R.string.mode_shuffle)) {
+                setPlayMode(true); open(songs.random())
+            }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
+        }
+        bar.addView(plBtn(context.getString(R.string.pl_sort), R.drawable.ic_order, false, context.getString(R.string.pl_sort)) {
+            fun pick(k: String) { sp.edit().putString(sortKey, k).apply(); render() }
+            GlassMenu.show(context, context.getString(R.string.pl_sort), listOf(
+                GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_az), false, sortMode == "az") { pick("az") },
+                GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_size), false, sortMode == "size") { pick("size") },
+                GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_custom), false, sortMode == "custom") { pick("custom") },
+            ))
+        }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
+        bar.addView(plBtn(null, R.drawable.ic_more, false, context.getString(R.string.song_options)) {
+            GlassMenu.show(context, cur.name, listOf(
+                GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_song)) { addSongsDialog(cur.name, cur.items) },
+                GlassMenu.Entry(R.drawable.ic_gear, context.getString(R.string.pl_manage)) { manageSongsDialog(cur.name, cur.items, byUri) },
+                GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.pl_share)) { exportPlaylist(cur.name, songs) },
+                GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.pl_delete), true) { confirmDeletePlaylist(cur.name) },
+            ))
+        }, LinearLayout.LayoutParams(h, h))
         list.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt()) })
         if (songs.isEmpty()) list.addView(TextView(context).apply {
             text = context.getString(R.string.pl_empty_one); gravity = Gravity.CENTER; setTextColor(sub)
@@ -1137,6 +1195,112 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         addRowsChunked(songs, dp, sub)
     }
 
+    /** Three-dot menu > Add songs: pick any audio or video file that is not in the playlist yet. */
+    private fun addSongsDialog(name: String, have: List<String>) {
+        val haveSet = have.toHashSet()
+        val cands = items.filter { (it.kind == FileKind.AUDIO || it.kind == FileKind.VIDEO) && it.uri.toString() !in haveSet }
+            .sortedBy { it.name.lowercase() }
+        if (cands.isEmpty()) { Toast.makeText(context, R.string.pl_nothing_to_add, Toast.LENGTH_SHORT).show(); return }
+        val dp = context.resources.displayMetrics.density
+        val lv = android.widget.ListView(context).apply {
+            choiceMode = android.widget.ListView.CHOICE_MODE_MULTIPLE; divider = null
+            adapter = object : android.widget.ArrayAdapter<String>(context, android.R.layout.simple_list_item_multiple_choice, cands.map { it.name }) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val v = super.getView(position, convertView, parent) as android.widget.CheckedTextView
+                    v.setTextColor(Color.WHITE); v.maxLines = 2; v.textSize = 14f
+                    v.checkMarkTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
+                    return v
+                }
+            }
+        }
+        val parts = GlassDialog.build(context, context.getString(R.string.pl_add_song), null,
+            context.getString(android.R.string.ok), {
+                val picked = (0 until cands.size).filter { lv.isItemChecked(it) }.map { cands[it].uri }
+                val n = Playlists.addMany(context, name, picked)
+                if (n > 0) Toast.makeText(context, context.getString(R.string.pl_added, name) + " (" + n + ")", Toast.LENGTH_SHORT).show()
+                render()
+            }, context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(lv, LinearLayout.LayoutParams(-1, (340 * dp).toInt()))
+        parts.dialog.show()
+    }
+
+    /** Three-dot menu > Manage songs: drag the handle to reorder, tap the cross to remove a song. */
+    private fun manageSongsDialog(name: String, start: List<String>, byUri: Map<String, LibItem>) {
+        val dp = context.resources.displayMetrics.density
+        val cur = start.toMutableList()
+        var changed = false
+        val rv = androidx.recyclerview.widget.RecyclerView(context).apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context); overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        lateinit var touch: androidx.recyclerview.widget.ItemTouchHelper
+        class VH(v: View, val t: TextView, val handle: ImageView, val del: ImageView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
+        val ad = object : androidx.recyclerview.widget.RecyclerView.Adapter<VH>() {
+            override fun getItemCount() = cur.size
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+                val t = TextView(context).apply {
+                    textSize = 14.5f; maxLines = 1; setTextColor(Color.WHITE)
+                    ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }
+                val handle = ImageView(context).apply {
+                    setImageResource(R.drawable.ic_order); setColorFilter(0xAAFFFFFF.toInt()); setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                }
+                val del = ImageView(context).apply {
+                    setImageResource(R.drawable.ic_close); setColorFilter(0xFFE58A7F.toInt()); setPadding((11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt())
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                row.addView(handle, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
+                row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (4 * dp).toInt() })
+                row.addView(del, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
+                return VH(row, t, handle, del)
+            }
+            override fun onBindViewHolder(h: VH, pos: Int) {
+                val u = cur[pos]
+                h.t.text = byUri[u]?.name ?: Uri.parse(u).lastPathSegment ?: u
+                h.handle.setOnTouchListener { _, e ->
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) touch.startDrag(h)
+                    false
+                }
+                h.del.setOnClickListener {
+                    val i = h.bindingAdapterPosition
+                    if (i != androidx.recyclerview.widget.RecyclerView.NO_POSITION) {
+                        cur.removeAt(i); changed = true; notifyItemRemoved(i)
+                        Playlists.setOrder(context, name, cur.toList())
+                    }
+                }
+            }
+        }
+        touch = androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+            androidx.recyclerview.widget.ItemTouchHelper.UP or androidx.recyclerview.widget.ItemTouchHelper.DOWN, 0) {
+            override fun isLongPressDragEnabled() = false
+            override fun onMove(r: androidx.recyclerview.widget.RecyclerView, vh: androidx.recyclerview.widget.RecyclerView.ViewHolder, t: androidx.recyclerview.widget.RecyclerView.ViewHolder): Boolean {
+                val a = vh.bindingAdapterPosition; val b = t.bindingAdapterPosition
+                if (a < 0 || b < 0) return false
+                cur.add(b, cur.removeAt(a)); changed = true; ad.notifyItemMoved(a, b)
+                return true
+            }
+            override fun onSwiped(vh: androidx.recyclerview.widget.RecyclerView.ViewHolder, direction: Int) {}
+            override fun clearView(r: androidx.recyclerview.widget.RecyclerView, vh: androidx.recyclerview.widget.RecyclerView.ViewHolder) {
+                super.clearView(r, vh); Playlists.setOrder(context, name, cur.toList())
+            }
+        })
+        rv.adapter = ad
+        touch.attachToRecyclerView(rv)
+        val parts = GlassDialog.build(context, context.getString(R.string.pl_manage), context.getString(R.string.pl_manage_hint),
+            context.getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(rv, LinearLayout.LayoutParams(-1, (340 * dp).toInt()))
+        parts.dialog.setOnDismissListener {
+            Playlists.setOrder(context, name, cur.toList())
+            if (changed) context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit().putString("plsort_" + name, "custom").apply()
+            render()
+        }
+        parts.dialog.show()
+    }
+
+    private var pendGrid = false
     private var pendFiles: List<LibItem> = emptyList()
     private var pendIdx = 0
     private var pendDp = 1f
@@ -1144,13 +1308,26 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     /** Builds the first rows now and the rest as the list is scrolled near its end, so a library of
      *  hundreds or thousands of files opens at once instead of building every row first. */
-    private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int) {
-        pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub
-        addMoreRows(16)
+    private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int, grid: Boolean = false) {
+        pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub; pendGrid = grid
+        addMoreRows(if (grid) 12 else 16)
     }
 
     private fun addMoreRows(n: Int = 40) {
         val end = minOf(pendFiles.size, pendIdx + n)
+        if (pendGrid) {
+            // Two thumbnails per line, like the reference player's Videos page.
+            while (pendIdx < end) {
+                val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                val m = (16 * pendDp).toInt(); val g = (12 * pendDp).toInt()
+                val cw = (context.resources.displayMetrics.widthPixels - 2 * m - g) / 2
+                line.addView(gridCell(pendFiles[pendIdx], pendDp, pendSub, cw), LinearLayout.LayoutParams(cw, -2).apply { marginStart = m })
+                if (pendIdx + 1 < pendFiles.size) line.addView(gridCell(pendFiles[pendIdx + 1], pendDp, pendSub, cw), LinearLayout.LayoutParams(cw, -2).apply { marginStart = g })
+                list.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (12 * pendDp).toInt() })
+                pendIdx += 2
+            }
+            return
+        }
         while (pendIdx < end) { list.addView(rowFor(pendFiles[pendIdx], pendDp, pendSub)); pendIdx++ }
     }
 
@@ -1416,6 +1593,112 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
     }
 
+    private val thumbCache = object : android.util.LruCache<String, android.graphics.Bitmap>(80) {}
+    private val metaCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** "720P | 31:21" for a video: read from the file off the main thread, remembered for the session. */
+    private fun videoInfo(item: LibItem): String {
+        val k = item.uri.toString() + "|" + item.size
+        metaCache[k]?.let { return it }
+        val r = android.media.MediaMetadataRetriever()
+        var out = ""
+        try {
+            r.setDataSource(context, item.uri)
+            val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val dur = (r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000
+            val q = minOf(w, h)
+            val t = if (dur >= 3600) "%d:%02d:%02d".format(dur / 3600, dur / 60 % 60, dur % 60) else "%d:%02d".format(dur / 60, dur % 60)
+            out = (if (q > 0) q.toString() + "P | " else "") + t
+        } catch (_: Exception) {
+        } finally { try { r.release() } catch (_: Exception) {} }
+        metaCache[k] = out
+        return out
+    }
+
+    /** One video in the grid: thumbnail first, then the title and "quality | length". Thumbnails load only for the cells drawn. */
+    private fun gridCell(item: LibItem, dp: Float, sub: Int, cw: Int): View {
+        fun px(n: Int) = (n * dp).toInt()
+        val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val thumb = FrameLayout(context).apply {
+            background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x33808080) }
+            clipToOutline = true
+            isClickable = true; isFocusable = true
+            setOnClickListener {
+                if (selecting) toggleSelected(item) else open(item)
+            }
+            setOnLongClickListener {
+                if (selecting) toggleSelected(item) else { selecting = true; selected.clear(); selected.add(item.uri.toString()); render() }
+                true
+            }
+        }
+        val img = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        thumb.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val key = item.uri.toString() + "|" + item.size
+        val cached = thumbCache.get(key)
+        if (cached != null) img.setImageBitmap(cached) else artPool.execute {
+            val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(360, 202), null) } catch (_: Exception) { null }
+            if (bmp != null) { thumbCache.put(key, bmp); ui.post { img.setImageBitmap(bmp) } }
+        }
+        val tick = ImageView(context).apply {
+            setImageResource(R.drawable.ic_check); setColorFilter(0xFF2A1F14.toInt()); setPadding(px(4), px(4), px(4), px(4))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) }
+            visibility = View.GONE
+        }
+        thumb.addView(tick, FrameLayout.LayoutParams(px(26), px(26), Gravity.TOP or Gravity.START).apply { setMargins(px(8), px(8), 0, 0) })
+        if (!selecting) thumb.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE); setPadding(px(6), px(6), px(6), px(6))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000) }
+            contentDescription = context.getString(R.string.song_options)
+            setOnClickListener { itemMenu(item) }
+        }, FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(0, px(6), px(6), 0) })
+        col.addView(thumb, LinearLayout.LayoutParams(cw, (cw * 9 / 16f).toInt()))
+        col.addView(TextView(context).apply {
+            text = item.name; maxLines = 1; textSize = 14.5f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(context)); ellipsize = android.text.TextUtils.TruncateAt.END
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
+        val metaTv = TextView(context).apply { textSize = 12f; setTextColor(sub); maxLines = 1; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
+        metaCache[key]?.let { metaTv.text = it } ?: artPool.execute { val t = videoInfo(item); ui.post { metaTv.text = t } }
+        col.addView(metaTv, LinearLayout.LayoutParams(-1, -2))
+        val paint: (Boolean) -> Unit = { on ->
+            tick.visibility = if (on) View.VISIBLE else View.GONE
+            thumb.alpha = if (on) 0.6f else 1f
+        }
+        paint(item.uri.toString() in selected)
+        rowRefs[item.uri.toString()] = paint
+        return col
+    }
+
+    /** The menu of one file (list row three-dot button or the grid's corner button). */
+    private fun itemMenu(item: LibItem) {
+                val entries = if (showTrash) listOf(
+                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.lib_restore)) { moveTo(item, LIVE_PATH, R.string.lib_restored) },
+                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
+                ) else listOf(
+                    GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
+                    GlassMenu.Entry(R.drawable.ic_heart, context.getString(if (Favs.has(context, item.uri)) R.string.fav_remove else R.string.fav_add)) {
+                        Favs.toggle(context, item.uri); render()
+                    },
+                    GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_to)) { addToPlaylist(item) },
+                    GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.rename_title)) { rename(item) },
+                    GlassMenu.Entry(R.drawable.ic_compass, context.getString(R.string.topic_set)) { setTopic(item) },
+                    GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
+                ) + (if (item.kind == FileKind.AUDIO) listOf(
+                    GlassMenu.Entry(R.drawable.ic_bell, context.getString(R.string.ringtone_set)) { setRingtone(item) },
+                    GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.lyrics_edit)) { editLyrics(item) },
+                ) else emptyList()) + listOf(
+                    GlassMenu.Entry(R.drawable.ic_lock, context.getString(R.string.vault_move)) { moveToVault(item) },
+                ) + (if (openPlaylist != null && inPlaylists) listOf(
+                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.pl_remove)) {
+                        Playlists.remove(context, openPlaylist!!, item.uri); render()
+                    },
+                ) else emptyList()) + listOf(
+                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
+                )
+                GlassMenu.show(context, item.name, entries)
+    }
+
     private fun rowFor(item: LibItem, dp: Float, sub: Int): View {
         fun px(n: Int) = (n * dp).toInt()
         val card = MaterialCardView(context).apply {
@@ -1502,33 +1785,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setImageResource(R.drawable.ic_more); setColorFilter(sub)
             contentDescription = context.getString(R.string.lib_delete)
             setPadding(px(8), px(8), px(8), px(8))
-            setOnClickListener { v ->
-                val entries = if (showTrash) listOf(
-                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.lib_restore)) { moveTo(item, LIVE_PATH, R.string.lib_restored) },
-                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
-                ) else listOf(
-                    GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
-                    GlassMenu.Entry(R.drawable.ic_heart, context.getString(if (Favs.has(context, item.uri)) R.string.fav_remove else R.string.fav_add)) {
-                        Favs.toggle(context, item.uri); render()
-                    },
-                    GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_to)) { addToPlaylist(item) },
-                    GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.rename_title)) { rename(item) },
-                    GlassMenu.Entry(R.drawable.ic_compass, context.getString(R.string.topic_set)) { setTopic(item) },
-                    GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
-                ) + (if (item.kind == FileKind.AUDIO) listOf(
-                    GlassMenu.Entry(R.drawable.ic_bell, context.getString(R.string.ringtone_set)) { setRingtone(item) },
-                    GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.lyrics_edit)) { editLyrics(item) },
-                ) else emptyList()) + listOf(
-                    GlassMenu.Entry(R.drawable.ic_lock, context.getString(R.string.vault_move)) { moveToVault(item) },
-                ) + (if (openPlaylist != null && inPlaylists) listOf(
-                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.pl_remove)) {
-                        Playlists.remove(context, openPlaylist!!, item.uri); render()
-                    },
-                ) else emptyList()) + listOf(
-                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
-                )
-                GlassMenu.show(context, item.name, entries)
-            }
+            setOnClickListener { itemMenu(item) }
         }
         if (selecting) {
             // Selection mode: a round check mark instead of the menu button.

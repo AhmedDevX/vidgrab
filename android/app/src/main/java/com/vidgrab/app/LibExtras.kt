@@ -85,6 +85,11 @@ object Playlists {
         return fresh.size
     }
 
+    /** Replaces the song list of one playlist (used by Manage songs: reorder and remove). */
+    fun setOrder(c: Context, name: String, items: List<String>) {
+        save(c, load(c).map { if (it.name == name) Pl(it.name, items) else it })
+    }
+
     fun remove(c: Context, name: String, uri: Uri) {
         save(c, load(c).map { if (it.name == name) Pl(it.name, it.items.filter { x -> x != uri.toString() }) else it })
     }

@@ -2,6 +2,12 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.13
+- Song screen simplified to match the reference: cover (shown again), title, heart and menu, Previous / Play / Next only, a Lyrics button and a shuffle switch that toggles clearly between normal and shuffle. The 10 second and 10 minute buttons are gone from songs (videos keep their controls). Queue, repeat mode, speed, sleep timer, equalizer, visualizer and fade are in the three-dot menu.
+- Playlist page: cover and name, Play, Shuffle, Sort (name A to Z, size, my order) and a three-dot menu with Add songs, Manage songs (reorder, remove), Share and Delete playlist.
+- Videos page: two-column thumbnail grid with title, quality and length; thumbnails and details load only for the cells drawn.
+- Fix: the song cover was missing from the song screen in v1.5.12.
+
 ## v1.5.12
 - Song screen: heart and three-dot menu (favorite, add to playlist, share, topic, sleep timer, equalizer, visualizer, fade), repeat modes (in order, repeat all, repeat one, shuffle, once), previous and next, stop, and back or forward 10 seconds and 10 minutes.
 - Queue sheet: tap to play, drag the handle to reorder, swipe left to remove, hold a row for play next, move to end or remove.
