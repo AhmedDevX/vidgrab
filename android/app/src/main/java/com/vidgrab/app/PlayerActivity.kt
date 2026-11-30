@@ -39,6 +39,7 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_QUEUE_URIS = "queue_uris"
         const val EXTRA_QUEUE_NAMES = "queue_names"
         const val EXTRA_QUEUE_INDEX = "queue_index"
+        const val EXTRA_SEEK_MS = "seek_ms"
         val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
         fun clock(ms: Long): String {
             val s = (ms.coerceAtLeast(0) / 1000).toInt()
@@ -75,6 +76,8 @@ class PlayerActivity : AppCompatActivity() {
         val label = queueNames.getOrNull(idx) ?: ""
         nameView?.text = label
         PlaybackBridge.title = label
+        PlaybackBridge.uri = queueUris[idx]
+        PlaybackBridge.queueIdx = idx
         autoCaps = false
         p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
             else MediaItem.fromUri(Uri.parse(queueUris[idx])))
@@ -205,6 +208,10 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A track left playing in the mini-player is replaced by whatever this screen opens.
+        PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
+        PlaybackBridge.player = null
+        stopService(Intent(this, PlaybackService::class.java))
         val uri: Uri = intent.data ?: run { finish(); return }
         val kind = FileKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "VIDEO")
         val name = intent.getStringExtra(EXTRA_NAME) ?: ""
@@ -238,6 +245,8 @@ class PlayerActivity : AppCompatActivity() {
         kindNow = kind
         PlaybackBridge.player = p
         PlaybackBridge.title = name
+        PlaybackBridge.uri = uri.toString()
+        PlaybackBridge.kind = kind.name
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { syncService() }
         })
@@ -275,6 +284,9 @@ class PlayerActivity : AppCompatActivity() {
             queueUris = intent.getStringArrayListExtra(EXTRA_QUEUE_URIS) ?: emptyList()
             queueNames = intent.getStringArrayListExtra(EXTRA_QUEUE_NAMES) ?: emptyList()
             queueIdx = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1)
+            PlaybackBridge.queueUris = queueUris
+            PlaybackBridge.queueNames = queueNames
+            PlaybackBridge.queueIdx = queueIdx
             // Repeat mode comes from the play mode (Settings > Player switches and the player's mode button).
             p.repeatMode = if (playMode() == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             navRefresh()
@@ -285,6 +297,16 @@ class PlayerActivity : AppCompatActivity() {
                 val next = if (state == Player.STATE_ENDED && (kind == FileKind.VIDEO || kind == FileKind.AUDIO)) nextIndex() else -1
                 if (next >= 0) playAt(next, true)
             }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // A skip from the playback notification moves the shared queue state; follow it here.
+                if (PlaybackBridge.queueIdx != queueIdx && PlaybackBridge.queueUris.isNotEmpty()) {
+                    queueUris = PlaybackBridge.queueUris
+                    queueNames = PlaybackBridge.queueNames
+                    queueIdx = PlaybackBridge.queueIdx
+                    nameView?.text = PlaybackBridge.title
+                    navRefresh()
+                }
+            }
             override fun onPlayerError(error: PlaybackException) {
                 msg.text = getString(R.string.player_error, error.errorCodeName)
                 err.visibility = View.VISIBLE
@@ -292,6 +314,8 @@ class PlayerActivity : AppCompatActivity() {
         })
         p.setMediaItem(if (kind == FileKind.VIDEO) SubFiles.mediaItem(this, uri, name) else MediaItem.fromUri(uri))
         p.prepare()
+        val seekMs = intent.getLongExtra(EXTRA_SEEK_MS, 0)
+        if (seekMs > 0) p.seekTo(seekMs)
         p.playWhenReady = true
     }
 
@@ -1033,9 +1057,14 @@ class PlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         ticker?.let { handler.removeCallbacks(it) }
         playerView?.player = null
-        stopService(Intent(this, PlaybackService::class.java))
-        PlaybackBridge.player = null
-        player?.release()
+        // Music (and audio-only video) keeps playing when the screen closes: the mini-player in the Player tab
+        // and the background notification take over. Video stops with the screen as before.
+        val keepPlaying = backgroundAudio() && player?.isPlaying == true
+        if (!keepPlaying) {
+            stopService(Intent(this, PlaybackService::class.java))
+            PlaybackBridge.player = null
+            player?.release()
+        }
         player = null
         super.onDestroy()
     }

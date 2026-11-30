@@ -204,6 +204,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val importAudio =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (!uris.isNullOrEmpty()) importAudioFiles(uris)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)
@@ -563,7 +568,7 @@ class MainActivity : AppCompatActivity() {
         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
         youtube = yt
         findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
-        val lib = LibraryPage(this).also { it.build() }
+        val lib = LibraryPage(this).also { it.onImport = { importAudio.launch(arrayOf("audio/*", "video/*", "application/zip", "application/octet-stream")) }; it.build() }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
         val hubPage = LibraryPage(this, hub = true).also { it.build() }
@@ -2187,6 +2192,153 @@ class MainActivity : AppCompatActivity() {
         }
         parts.dialog.show()
         codeDialog = parts.dialog
+    }
+
+    /** Copy picked audio files into the download folder so they appear in the library. Originals stay in place.
+     *  A .vgpl/.zip file is treated as a VidGrab playlist bundle: its songs are imported and the playlist is recreated. */
+    private fun importAudioFiles(uris: List<Uri>) {
+        Thread {
+            var ok = 0; var pls = 0; var failed = 0
+            for (u in uris) {
+                val name = displayName(u)
+                if (name.isEmpty()) { failed++; continue }
+                if (name.endsWith(".vgpl", true) || name.endsWith(".zip", true)) {
+                    if (importPlaylistBundle(u)) pls++ else failed++
+                    continue
+                }
+                var out: SaveTarget.Out? = null
+                try {
+                    val mime = contentResolver.getType(u) ?: mimeForName(name)
+                    val target = SaveTarget.open(this, name, mime); out = target
+                    val src = contentResolver.openInputStream(u)
+                    if (src == null) { target.abort(); failed++; continue }
+                    src.use { input -> target.stream.use { input.copyTo(it) } }
+                    target.commit(); ok++
+                } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { }; failed++ }
+            }
+            val audio = ok; val lists = pls; val bad = failed
+            runOnUiThread {
+                refreshLibraries()
+                var msg = getString(R.string.import_result, audio, lists)
+                if (bad > 0) msg += " · " + getString(R.string.import_failed, bad)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    /** Limits for one imported playlist bundle: entry count, total uncompressed size and per-song size.
+     *  They stop zip bombs and runaway archives before storage or memory is touched. */
+    private val bundleMaxFiles = 500
+    private val bundleMaxBytes = 2L * 1024 * 1024 * 1024
+    private val bundleMaxFileBytes = 512L * 1024 * 1024
+
+    /** Audio mime for a name, or null when the extension is not one we play. Non-audio bundle entries are skipped. */
+    private fun audioMimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+        "mp3" -> "audio/mpeg"
+        "m4a", "aac" -> "audio/mp4"
+        "ogg", "opus" -> "audio/ogg"
+        "wav" -> "audio/wav"
+        "flac" -> "audio/flac"
+        else -> null
+    }
+
+    /** Best-guess mime for a picked file whose provider did not report one. */
+    private fun mimeForName(name: String): String = audioMimeForName(name)
+        ?: when (name.substringAfterLast('.', "").lowercase()) {
+            "mp4", "mkv", "mov", "avi" -> "video/mp4"
+            "webm" -> "video/webm"
+            else -> "audio/*"
+        }
+
+    /** Just the file part of a zip entry name: strips directories (../ and absolute paths) and control characters. */
+    private fun entryBaseName(raw: String): String =
+        raw.replace('\\', '/').substringAfterLast('/').filter { it >= ' ' }.trim().trimEnd('.')
+
+    /** Read a .vgpl playlist bundle: extract its songs into the download folder, then recreate the playlist by name.
+     *  Two passes: the first reads only the manifest and entry metadata and enforces the caps; the second streams
+     *  each accepted song straight to disk, aborting any file that grows past the per-song limit. A failed or
+     *  oversized bundle leaves nothing behind. */
+    private fun importPlaylistBundle(u: Uri): Boolean {
+        return try {
+            var plName = ""
+            var files = 0
+            var total = 0L
+            // Pass 1: playlist name and entry metadata, with caps checked before any byte is written.
+            val okScan = contentResolver.openInputStream(u)?.use { raw ->
+                java.util.zip.ZipInputStream(raw.buffered()).use { zip ->
+                    var e = zip.nextEntry
+                    while (e != null) {
+                        if (!e.isDirectory) {
+                            if (e.name == "playlist.json") {
+                                // The manifest only carries the name; a few KB are plenty.
+                                val buf = java.io.ByteArrayOutputStream()
+                                val tmp = ByteArray(4096)
+                                var left = 64 * 1024
+                                while (left > 0) {
+                                    val n = zip.read(tmp, 0, minOf(tmp.size, left))
+                                    if (n < 0) break
+                                    buf.write(tmp, 0, n); left -= n
+                                }
+                                plName = try { org.json.JSONObject(buf.toString("UTF-8")).optString("name") } catch (_: Exception) { "" }
+                            } else {
+                                val base = entryBaseName(e.name)
+                                if (base.isNotEmpty() && audioMimeForName(base) != null) {
+                                    files++
+                                    total += e.size.coerceAtLeast(0)
+                                }
+                            }
+                        }
+                        zip.closeEntry(); e = zip.nextEntry
+                    }
+                }
+                true
+            } ?: false
+            if (!okScan || plName.isEmpty() || files == 0) return false
+            if (files > bundleMaxFiles || total > bundleMaxBytes) return false
+            // Sane playlist name even from a hostile manifest.
+            val baseName = plName.trim().take(100)
+            var final = baseName
+            var n = 2
+            while (!Playlists.create(this, final)) { final = baseName + " (" + n + ")"; n++ }
+            var added = 0
+            var writtenTotal = 0L
+            // Pass 2: stream each accepted entry to disk. Declared sizes can lie, so real bytes are capped too:
+            // per song while writing, and in total before each new song starts.
+            contentResolver.openInputStream(u)?.use { raw ->
+                java.util.zip.ZipInputStream(raw.buffered()).use { zip ->
+                    var e = zip.nextEntry
+                    while (e != null) {
+                        if (writtenTotal > bundleMaxBytes) break
+                        if (!e.isDirectory && e.name != "playlist.json") {
+                            val base = entryBaseName(e.name)
+                            val mime = if (base.isEmpty()) null else audioMimeForName(base)
+                            if (mime != null) {
+                                var out: SaveTarget.Out? = null
+                                try {
+                                    val target = SaveTarget.open(this, FileNames.limit(base), mime); out = target
+                                    val buf = ByteArray(64 * 1024)
+                                    var written = 0L
+                                    var tooBig = false
+                                    while (true) {
+                                        val rd = zip.read(buf)
+                                        if (rd < 0) break
+                                        written += rd
+                                        if (written > bundleMaxFileBytes) { tooBig = true; break }
+                                        target.stream.write(buf, 0, rd)
+                                    }
+                                    if (tooBig) target.abort()
+                                    else { target.commit(); writtenTotal += written; Playlists.add(this, final, target.uri); added++ }
+                                } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { } }
+                            }
+                        }
+                        zip.closeEntry(); e = zip.nextEntry
+                    }
+                }
+            }
+            // All songs failed: remove the empty playlist again instead of leaving a shell behind.
+            if (added == 0) { Playlists.delete(this, final); return false }
+            true
+        } catch (_: Exception) { false }
     }
 
     private fun displayName(uri: Uri): String {

@@ -2,6 +2,15 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.7
+- New name: VidGrab is now على ذوقي | Ala Zoqi. Every visible place in the app shows the new name; the package id, the Downloads/VidGrab folder and all saved data stay as they are, so updates, downloads, playlists, favorites, covers and lyrics carry over.
+- Import your existing music and videos: a new Import button on the Downloads page opens the system picker (multi-select) and copies audio and video files from other apps (Snaptube and more) into the Downloads/VidGrab folder, so they appear in the Library and the Player with every feature. Originals stay where they are.
+- Paste or edit lyrics for any song from its file menu: a glass dialog with a multiline box saves the words as the sidecar the player already reads. Plain text shows as scrolling words; lines starting with [mm:ss] show in sync. Clearing the box removes the lyrics.
+- Share a whole playlist: inside a playlist tap Share and Ala Zoqi packs the playlist (name + the actual song files) into one .vgpl file you can send any way you like. The recipient taps Import on the Downloads page, picks the file, and gets the playlist recreated with its songs imported.
+- Player tab, reorganised into six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Folders is the topic classification: the app sorts videos and songs into topic folders itself (keywords in Settings > Topic words). Artists and Albums group each artist's and album's songs from saved tags. Playlists show as cards with cover art and a preview of two songs, and a big Add new card makes a playlist.
+- Richer playback notification: media-style notification with cover art, live progress (a seek bar on newer Android, a running elapsed clock on older), and previous, play/pause, next and stop controls, colorized with the app accent as far as Android allows. Uses the AndroidX media library for the media session.
+- Mini-player: when a song (or audio-only video) keeps playing after you close the player, a glass bar at the bottom of the Player tab shows cover, title and artist, with shuffle, play/pause and stop; tapping it reopens the full player at the same position. Playback controls (previous/next, shuffle, repeat) are unchanged.
+
 ## v1.5.6
 - Fix: two unescaped apostrophes in the English Help text broke the resource compile of v1.5.5.
 

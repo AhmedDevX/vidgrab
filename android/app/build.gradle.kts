@@ -140,6 +140,7 @@ dependencies {
     // In-app player (Apache-2.0).
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
+    implementation("androidx.media:media:1.7.0")
 
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 
