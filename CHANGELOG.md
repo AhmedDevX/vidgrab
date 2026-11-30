@@ -2,6 +2,12 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.10
+- Player tab opens much faster: the file list is read in the background, a tab that is not on screen is not redrawn, and long lists draw their first rows at once and the rest while you scroll.
+- Selecting files no longer redraws the whole list on every tap, so every row responds the same way, and Select all is instant.
+- Add new card: the plus and its text are centred like the reference player.
+- Export copies the files you select (Select all or tap them), as described in the Export button.
+
 ## v1.5.9
 - Import moved from the Downloads page to the Player tab: a large glass Import button on the Videos page (video files), the Songs page (audio files) and the Playlists page (a shared playlist file).
 - Export: a second large glass button on the Videos and Songs pages copies all your videos or songs into a folder you pick (a copy, nothing is moved or deleted).
