@@ -2,6 +2,12 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.5
+- Captions for every downloaded video: VidGrab now remembers each download's link (and site), and the CC button in the player can fetch missing captions later from that link (internet needed once per video). Arabic videos get Arabic captions at once, English videos ask English or Arabic, other languages get a chooser. Translation happens on the phone.
+- New downloads save the video's own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default), riding on the same download run so downloads are not slowed.
+- Offline translation languages: a glass popup on the first launch after the update asks which languages to keep on the phone (about 30 MB each, downloaded once, cannot be shipped inside the app), and Settings > Subtitles shows what is downloaded and offers the same picker. Translation then works without the internet.
+- New offline dictionary (Arabic including Egyptian, and English): Settings > Dictionary or CC > Dictionary in the player. Word data: Wiktionary via Kaikki.org and WikDict (CC BY-SA); it looks up words, it does not translate sentences.
+
 ## v1.5.4
 - New Player tab (six tabs now): Audio, Video, Shorts, Artists, Albums, Topics, Playlists and Favorites. Artists, albums, topics and playlists open to show their files. The Downloads tab is a plain list again: type chips, search, sort, Trash and selection. The topic keyword editor is at the end of Settings as "Topic words".
 - Help page restyled in the glass look and now covers every feature, including the Player tab.

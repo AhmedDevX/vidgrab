@@ -313,6 +313,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             WhatsNew.showWhenReady(this)
         }
+        // Once per install/update: ask which offline translation languages to download (skippable).
+        TransPacks.maybeAsk(this)
 
         handleIntent(intent)
         lifecycleScope.launch {
@@ -680,7 +682,8 @@ class MainActivity : AppCompatActivity() {
     private fun onSubInfo(info: SubInfo?) {
         subInfo = info
         subSel = info?.let {
-            Subs.defaultFor(it, prefs.getBoolean("sub_auto", true), subLangPref(), prefs.getBoolean("sub_allow_auto", true))
+            Subs.autoChoice(it, prefs.getBoolean("sub_auto", true), subLangPref(),
+                prefs.getBoolean("sub_allow_auto", true), prefs.getBoolean("sub_save_always", true))
         }
         refreshSubRow()
     }
@@ -821,6 +824,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
         switchLine(inner, "sub_allow_auto", true, R.string.subs_allow_auto, R.string.subs_allow_auto_hint)
+        switchLine(inner, "sub_save_always", true, R.string.subs_save_always, R.string.subs_save_always_hint)
+        buildPacksRow(inner)
         choiceButton(inner, R.string.subs_save_as, {
             getString(when (prefs.getInt("sub_save", 2)) { 0 -> R.string.subs_save_embed; 1 -> R.string.subs_save_file; else -> R.string.subs_save_both })
         }, {
@@ -831,6 +836,32 @@ class MainActivity : AppCompatActivity() {
             )
         })
         return card
+    }
+
+    /** Settings > Subtitles: which offline translation packs are on the phone, and a button to manage them. */
+    private fun buildPacksRow(inner: LinearLayout) {
+        val dp = resources.displayMetrics.density
+        val status = TextView(this).apply {
+            textSize = 13f; setTextColor(Ui.secondaryText(this@MainActivity))
+            setPadding(0, (8 * dp).toInt(), 0, 0)
+            text = getString(R.string.packs_status_checking)
+        }
+        TransPacks.downloadedAsync { have ->
+            if (isFinishing || isDestroyed) return@downloadedAsync
+            status.text = if (have.isEmpty()) getString(R.string.packs_status_none)
+            else getString(R.string.packs_status_have, have.sorted().joinToString(", ") { Subs.languageName(it) })
+        }
+        inner.addView(status)
+        inner.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false
+            text = getString(R.string.packs_manage)
+            setOnClickListener {
+                TransPacks.downloadedAsync { have ->
+                    if (!isFinishing && !isDestroyed) TransPacks.showPicker(this@MainActivity, have)
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
     }
 
     /** Settings > App lock: optional, phone fingerprint / screen lock or an own PIN. */
@@ -1159,6 +1190,7 @@ class MainActivity : AppCompatActivity() {
         val groups = listOf(
             listOf(Row(-1, R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
                 Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+                Row(-1, R.string.dict_title, R.drawable.ic_search, R.drawable.tile_teal) { DictUi.show(this) },
                 Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
                 Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
             listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),

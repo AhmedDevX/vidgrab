@@ -94,13 +94,23 @@ object OrganizeStore {
     fun isMarkedShort(c: Context, name: String) = p(c).getBoolean("s:$name", false)
     fun metaText(c: Context, name: String): String = p(c).getString("t:$name", "") ?: ""
 
-    /** Called when a download is saved: remembers the link kind (Shorts) and yt-dlp's categories and tags, when it gave any. */
+    /** The page link a download came from, remembered so captions can be fetched on demand later. */
+    fun sourceUrl(c: Context, name: String): String? = p(c).getString("u:$name", null)
+
+    /** yt-dlp's extractor id (site key) for a download, remembered with the link. */
+    fun sourceExtractor(c: Context, name: String): String? = p(c).getString("x:$name", null)
+
+    /** Called when a download is saved: remembers the link kind (Shorts), the source link and extractor,
+     *  and yt-dlp's categories and tags, when it gave any. */
     fun remember(c: Context, savedName: String, url: String, info: File?) {
         val e = p(c).edit()
         if (Topics.urlIsShort(url)) e.putBoolean("s:$savedName", true)
+        if (url.isNotBlank()) e.putString("u:$savedName", url)
         try {
             if (info != null) {
                 val j = JSONObject(info.readText())
+                val ex = j.optString("extractor_key", "").ifBlank { j.optString("extractor", "") }
+                if (ex.isNotBlank()) e.putString("x:$savedName", ex)
                 val parts = mutableListOf<String>()
                 for (key in listOf("categories", "tags")) {
                     val a = j.optJSONArray(key) ?: continue

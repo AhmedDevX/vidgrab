@@ -91,4 +91,30 @@ object CaptionMaker {
     fun readText(ctx: Context, uri: Uri): String? = try {
         ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
     } catch (_: Exception) { null }
+
+    /** Direct read of one caption track from a yt-dlp info JSON: finds the track URL, downloads it and
+     *  converts WebVTT to SRT. Null when the track is missing or unreadable. Runs on a background thread. */
+    fun fromInfoJson(json: org.json.JSONObject, lang: String): String? {
+        return try {
+            val arr = json.optJSONObject("subtitles")?.optJSONArray(lang)
+                ?: json.optJSONObject("automatic_captions")?.optJSONArray(lang) ?: return null
+            var link: String? = null
+            for (want in listOf("vtt", "srt")) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optString("ext") == want && o.optString("url").isNotBlank()) { link = o.optString("url"); break }
+                }
+                if (link != null) break
+            }
+            if (link == null) return null
+            val conn = java.net.URL(link).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 10_000; conn.readTimeout = 20_000
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
+            val code = conn.responseCode
+            if (code != 200) { conn.disconnect(); return null }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            if (body.trimStart('\uFEFF', ' ', '\n').startsWith("WEBVTT")) SubConvert.vttToSrt(body).ifBlank { null } else body
+        } catch (_: Exception) { null }
+    }
 }

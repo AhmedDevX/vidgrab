@@ -22,6 +22,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 
 /** In-app player (Media3 ExoPlayer) for downloaded video and audio, and an
  *  image viewer. Nothing is handed to another app unless the user taps the
@@ -294,11 +297,16 @@ class PlayerActivity : AppCompatActivity() {
 
     private var autoCaps = false
 
-    /** Glass list of the caption tracks (the .srt files saved next to the video and any embedded ones), plus Off. */
+    /** Glass list of the caption tracks (the .srt files saved next to the video and any embedded ones), plus Off,
+     *  fetch-on-demand (from the link remembered at download time), translation, and word lookup. */
     private fun showCaptionChooser(p: ExoPlayer) {
         val groups = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
-        val parts = GlassDialog.build(this, getString(R.string.player_captions),
-            if (groups.isEmpty()) getString(R.string.cap_none_yet) else null, null, null, null, null)
+        val videoName = queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME)
+        val noSaved = videoName != null && SubFiles.find(this, videoName).isEmpty()
+        val canFetch = noSaved && videoName != null && !OrganizeStore.sourceUrl(this, videoName).isNullOrBlank()
+        val msg = if (groups.isEmpty())
+            getString(if (noSaved && !canFetch) R.string.cap_no_link else R.string.cap_none_yet) else null
+        val parts = GlassDialog.build(this, getString(R.string.player_captions), msg, null, null, null, null)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun row(label: String, selected: Boolean, action: () -> Unit) {
             val r = QualityPicker.glassRow(this, R.drawable.ic_file, label, null)
@@ -324,8 +332,194 @@ class PlayerActivity : AppCompatActivity() {
         QualityPicker.setRowStyle(this, tr, true)
         tr.setOnClickListener { parts.dialog.dismiss(); startTranslate(p) }
         col.addView(tr)
+        // No captions saved: fetch them once from the video's remembered link (internet needed this one time).
+        if (canFetch) {
+            val fr = QualityPicker.glassRow(this, R.drawable.ic_download, getString(R.string.cap_fetch), getString(R.string.cap_fetch_sub))
+            QualityPicker.setRowStyle(this, fr, true)
+            fr.setOnClickListener { parts.dialog.dismiss(); startFetch(p) }
+            col.addView(fr)
+        }
+        // Offline word dictionary (Arabic, Egyptian and English).
+        val dr = QualityPicker.glassRow(this, R.drawable.ic_search, getString(R.string.dict_title), getString(R.string.dict_hint_short))
+        dr.setOnClickListener { parts.dialog.dismiss(); DictUi.show(this) }
+        col.addView(dr)
         parts.body.addView(col)
         parts.dialog.show()
+    }
+
+    private var capFetchCancelled = false
+    @Volatile private var capProcId: String? = null
+
+    private fun cancelCapFetch() {
+        capFetchCancelled = true
+        capProcId?.let { try { YoutubeDL.getInstance().destroyProcessById(it) } catch (_: Exception) {} }
+    }
+
+    /** Captions on demand for a video with no saved .srt: read its remembered link, pick a language, fetch and save. */
+    private fun startFetch(p: ExoPlayer) {
+        val videoName = (queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME)) ?: return
+        val uri = if (queueIdx >= 0 && queueIdx < queueUris.size) Uri.parse(queueUris[queueIdx]) else (intent.data ?: return)
+        val url = OrganizeStore.sourceUrl(this, videoName)
+        if (url.isNullOrBlank()) {
+            GlassDialog.build(this, getString(R.string.cap_fetch), getString(R.string.cap_no_link),
+                getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check).dialog.show()
+            return
+        }
+        capFetchCancelled = false
+        val parts = GlassDialog.build(this, getString(R.string.cap_working_title), getString(R.string.cap_fetch_reading),
+            null, null, getString(android.R.string.cancel), { cancelCapFetch() }, cancelable = false)
+        parts.dialog.show()
+        Thread {
+            val jsonLine = dumpJson(url)
+            val info = jsonLine?.let { try { Subs.parse(JSONObject(it)) } catch (_: Exception) { null } }
+            handler.post {
+                try { parts.dialog.dismiss() } catch (_: Exception) {}
+                if (isFinishing || isDestroyed || capFetchCancelled) return@post
+                when {
+                    info == null || jsonLine == null ->
+                        android.widget.Toast.makeText(this, R.string.cap_fetch_fail, android.widget.Toast.LENGTH_LONG).show()
+                    !info.any ->
+                        GlassDialog.build(this, getString(R.string.cap_fetch), getString(R.string.cap_none_platform),
+                            getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check).dialog.show()
+                    else -> pickFetchLanguage(p, videoName, uri, url, jsonLine, info)
+                }
+            }
+        }.start()
+    }
+
+    /** What to fetch, by the video's language: Arabic videos get their Arabic captions at once, English videos
+     *  ask English or Arabic, and everything else gets the full chooser. */
+    private fun pickFetchLanguage(p: ExoPlayer, videoName: String, uri: Uri, url: String, jsonLine: String, info: SubInfo) {
+        val base = info.videoLang?.let { Subs.base(it) }
+        val orig = Subs.originalFor(info)
+        fun start(sel: SubSel, translateTo: String?) = fetchAndSave(p, videoName, uri, url, jsonLine, sel, translateTo)
+        when {
+            base == "ar" && orig != null -> start(orig, null)
+            base == "en" && orig != null -> GlassMenu.show(this, getString(R.string.cap_fetch_title), listOf(
+                GlassMenu.Entry(R.drawable.ic_file, Subs.languageName("en")) { start(orig, null) },
+                GlassMenu.Entry(R.drawable.ic_globe, Subs.languageName("ar")) { start(orig, "ar") }))
+            else -> {
+                val entries = mutableListOf<GlassMenu.Entry>()
+                if (orig != null) entries += GlassMenu.Entry(R.drawable.ic_file,
+                    getString(R.string.cap_fetch_original, Subs.languageName(Subs.base(orig.lang)))) { start(orig, null) }
+                entries += GlassMenu.Entry(R.drawable.ic_globe, Subs.languageName("ar")) {
+                    val sel = resolveSel(info, "ar")
+                    if (sel != null) start(sel, null) else if (orig != null) start(orig, "ar")
+                }
+                entries += GlassMenu.Entry(R.drawable.ic_globe, getString(R.string.cap_fetch_other)) {
+                    GlassMenu.show(this, getString(R.string.cap_pick_lang), CaptionMaker.LANGS.map { code ->
+                        GlassMenu.Entry(R.drawable.ic_globe, Subs.languageName(code)) {
+                            val sel = resolveSel(info, code)
+                            if (sel != null) start(sel, null) else if (orig != null) start(orig, code)
+                        }
+                    })
+                }
+                GlassMenu.show(this, getString(R.string.cap_fetch_title), entries)
+            }
+        }
+    }
+
+    /** A track the site really has for [target] (real first, then auto), or null. */
+    private fun resolveSel(info: SubInfo, target: String): SubSel? {
+        val t = Subs.base(target)
+        info.real.firstOrNull { it.equals(target, true) || Subs.base(it) == t }?.let { return SubSel(SubKind.REAL, it) }
+        info.autoOrig.firstOrNull { Subs.base(it) == t }?.let { return SubSel(SubKind.AUTO, it) }
+        info.autoTranslated.firstOrNull { it.equals(target, true) || Subs.base(it) == t }?.let { return SubSel(SubKind.AUTO, it) }
+        return null
+    }
+
+    /** Reads the video page with yt-dlp (no download) and returns the info JSON line. */
+    private fun dumpJson(url: String): String? {
+        fun read(fast: Boolean): String {
+            val req = YoutubeDLRequest(url)
+            Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+            if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+            req.addOption("--no-playlist")
+            req.addOption("--socket-timeout", "20")
+            req.addOption("--retries", "2")
+            req.addOption("--extractor-retries", "1")
+            req.addOption("--dump-json")
+            val id = "caps-info-" + System.currentTimeMillis()
+            capProcId = id
+            return YoutubeDL.getInstance().execute(req, id) { _, _, _ -> }.out
+        }
+        return try {
+            Engine.ensureInit(this)
+            if (!Engine.ready) return null
+            val fast = Engine.fastModeEnabled(this)
+            val raw = try { read(fast) } catch (e: Exception) { if (fast) read(false) else throw e }
+            raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+                ?.also { try { InfoCache.save(this, url, it) } catch (_: Exception) {} }
+        } catch (_: Exception) { null } finally { capProcId = null }
+    }
+
+    /** Fetches one caption track: direct from the info JSON (one small request), else a yt-dlp subs-only run. */
+    private fun fetchTrackText(url: String, jsonLine: String, sel: SubSel): String? {
+        try {
+            CaptionMaker.fromInfoJson(JSONObject(jsonLine), sel.lang)?.let { return it }
+        } catch (_: Exception) {}
+        if (capFetchCancelled) return null
+        val dir = java.io.File(cacheDir, "caps").apply { deleteRecursively(); mkdirs() }
+        return try {
+            val req = YoutubeDLRequest(url)
+            Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+            req.addOption("--no-playlist")
+            req.addOption("--skip-download")
+            req.addOption("--socket-timeout", "20")
+            req.addOption("--retries", "2")
+            req.addOption("--extractor-retries", "1")
+            for ((flag, value) in Subs.options(sel, false)) {
+                if (value == null) req.addOption(flag) else req.addOption(flag, value)
+            }
+            req.addOption("-o", "${dir.absolutePath}/%(title).64B.%(ext)s")
+            val id = "caps-" + System.currentTimeMillis()
+            capProcId = id
+            YoutubeDL.getInstance().execute(req, id) { _, _, _ -> }
+            dir.listFiles()?.firstOrNull { it.extension.equals("srt", true) }?.readText()
+        } catch (_: Exception) { null } finally {
+            capProcId = null
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Fetches [sel], translates it on the phone when [translateTo] is set, saves next to the video and shows it. */
+    private fun fetchAndSave(p: ExoPlayer, videoName: String, uri: Uri, url: String, jsonLine: String, sel: SubSel, translateTo: String?) {
+        capFetchCancelled = false
+        val parts = GlassDialog.build(this, getString(R.string.cap_working_title), getString(R.string.cap_fetch_msg),
+            null, null, getString(android.R.string.cancel), { cancelCapFetch() }, cancelable = false)
+        parts.dialog.show()
+        Thread {
+            var srt = fetchTrackText(url, jsonLine, sel)
+            var outLang = sel.lang
+            var keptOriginal = false
+            if (srt != null && translateTo != null && Subs.base(sel.lang) != translateTo) {
+                val cues = CaptionMaker.parseSrt(srt)
+                if (cues.isNotEmpty()) {
+                    when (val res = CaptionMaker.translate(cues, Subs.base(sel.lang), translateTo) { capFetchCancelled }) {
+                        is CaptionMaker.Result.Ok -> { srt = res.srt; outLang = translateTo }
+                        else -> keptOriginal = true // translation failed: keep the original captions rather than nothing
+                    }
+                }
+            }
+            val safeLang = outLang.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val saved = srt?.let { CaptionMaker.save(this, videoName, safeLang, it) } ?: false
+            val finalLang = outLang
+            handler.post {
+                try { parts.dialog.dismiss() } catch (_: Exception) {}
+                if (isFinishing || isDestroyed || capFetchCancelled) return@post
+                when {
+                    saved && keptOriginal -> {
+                        android.widget.Toast.makeText(this, R.string.cap_fetch_kept_original, android.widget.Toast.LENGTH_LONG).show()
+                        reloadCaptions(p, videoName, uri, Subs.base(finalLang))
+                    }
+                    saved -> {
+                        android.widget.Toast.makeText(this, getString(R.string.cap_done, Subs.languageName(finalLang)), android.widget.Toast.LENGTH_LONG).show()
+                        reloadCaptions(p, videoName, uri, Subs.base(finalLang))
+                    }
+                    else -> android.widget.Toast.makeText(this, R.string.cap_fetch_fail, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private var translateCancelled = false

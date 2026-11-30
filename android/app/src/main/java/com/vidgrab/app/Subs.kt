@@ -75,6 +75,20 @@ object Subs {
         return null
     }
 
+    /** The video's own captions: real subs in the video's language, else the original auto captions, else any real track. */
+    fun originalFor(info: SubInfo): SubSel? {
+        val v = info.videoLang?.let { base(it) }
+        if (v != null) info.real.firstOrNull { base(it) == v }?.let { return SubSel(SubKind.REAL, it) }
+        info.autoOrig.firstOrNull()?.let { return SubSel(SubKind.AUTO, it) }
+        info.real.firstOrNull()?.let { return SubSel(SubKind.REAL, it) }
+        return null
+    }
+
+    /** What a new download gets without the user picking anything: target-language subtitles when useful
+     *  (defaultFor), else, when "captions with every download" is on, the video's own captions. */
+    fun autoChoice(info: SubInfo, enabled: Boolean, target: String, allowAuto: Boolean, saveAlways: Boolean): SubSel? =
+        defaultFor(info, enabled, target, allowAuto) ?: if (saveAlways) originalFor(info) else null
+
     /** yt-dlp options (flag, value or null) for a choice. Real subs are kept as .srt next to the download
      *  (yt-dlp keeps files written with --write-subs even when embedding). */
     fun options(sel: SubSel, embed: Boolean): List<Pair<String, String?>> {

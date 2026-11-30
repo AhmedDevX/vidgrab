@@ -166,8 +166,8 @@ object QualityPicker {
                 done = true
                 info = result
                 sel = result?.let {
-                    Subs.defaultFor(it, prefs.getBoolean("sub_auto", true), prefs.getString("sub_lang", "ar") ?: "ar",
-                        prefs.getBoolean("sub_allow_auto", true))
+                    Subs.autoChoice(it, prefs.getBoolean("sub_auto", true), prefs.getString("sub_lang", "ar") ?: "ar",
+                        prefs.getBoolean("sub_allow_auto", true), prefs.getBoolean("sub_save_always", true))
                 }
                 if (alive && !act.isFinishing) refresh()
                 pending?.invoke(); pending = null

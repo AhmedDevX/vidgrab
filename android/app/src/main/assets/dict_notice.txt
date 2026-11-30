@@ -1,0 +1,8 @@
+VidGrab offline word dictionary
+
+Data sources (both are machine-readable Wiktionary extracts):
+- Kaikki.org "Egyptian Arabic" and "Arabic" dictionaries (Wiktextract), CC BY-SA 4.0, https://kaikki.org/dictionary/
+- Arabic-English and English-Arabic SQLite dictionaries by hudaiapa88 on Hugging Face, built from WikDict (CC BY-SA 3.0) and Kaikki.org (CC BY-SA 4.0)
+
+Underlying content: Wiktionary, CC BY-SA 3.0 (https://en.wiktionary.org/).
+If you reuse these files, keep this notice and the same licenses (share alike).
