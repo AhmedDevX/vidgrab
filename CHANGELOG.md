@@ -2,6 +2,11 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.17
+- Selection bar: smaller buttons that all fit and stay visible (Select all, Share, Delete; Add to playlist, Favorites). Inside a playlist it also has Remove from this playlist (the files stay on the phone).
+- The Lyrics entry is gone from the three-dot menu on song rows. Lyrics are only in the song screen. The rest of that menu stays, except Set topic, which is removed everywhere (folders still sort by themselves).
+- The protected vault is removed from Settings and from the three-dot menu. Files already moved into it stay in the app's private storage.
+
 ## v1.5.16
 - The app is now called WAGHA (Latin letters in English and Arabic): launcher name, screens, help, notifications and What's new. Package id, the Download/VidGrab folder, saved data, signing and the repo URL are unchanged, so it installs over the current app.
 - The three-dot menu of a song has only Favorite, Add to playlist and Share. Repeat mode is in the Queue sheet. Sleep timer, topic, speed, queue, visualizer and fade are not in the song screen any more.

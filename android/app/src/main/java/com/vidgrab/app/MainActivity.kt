@@ -1305,7 +1305,7 @@ class MainActivity : AppCompatActivity() {
         settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
         val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col) +
             buildSubtitlesCard(col) + buildSpeedCard(col) + buildAppLockCard(col) +
-            buildDownloadsCard(col) + buildTopicsCard(col) + buildVaultCard(col)
+            buildDownloadsCard(col) + buildTopicsCard(col)
         cards.forEach { it.visibility = View.GONE }
         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
         class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
@@ -1324,7 +1324,6 @@ class MainActivity : AppCompatActivity() {
                 Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow),
                 Row(12, R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green)),
             listOf(Row(13, R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
-                Row(15, R.string.vault_title, R.drawable.ic_shield, R.drawable.tile_orange),
                 Row(-1, R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
                     startActivity(Intent(this, StatusActivity::class.java))
                 },
