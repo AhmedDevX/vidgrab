@@ -1046,7 +1046,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             },
             context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
         val scroll = android.widget.ScrollView(context)
-        scroll.addView(field, android.widget.ScrollView.LayoutParams(-1, -2))
+        scroll.addView(field, FrameLayout.LayoutParams(-1, -2))
         parts.body.addView(scroll, LinearLayout.LayoutParams(-1, (320 * dp).toInt()))
         parts.dialog.show()
     }
