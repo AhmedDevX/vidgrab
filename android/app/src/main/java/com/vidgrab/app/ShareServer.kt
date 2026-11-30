@@ -85,7 +85,7 @@ class ShareServer(
         }
         val page = "<!doctype html><meta charset=\"utf-8\">" +
             "<meta name=\"viewport\" content=\"width=device-width\">" +
-            "<title>VidGrab Share</title><h2>VidGrab shared files</h2><ul>$rows</ul>" +
+            "<title>WAGHA Share</title><h2>WAGHA shared files</h2><ul>$rows</ul>" +
             "<p>This page expires when sharing stops.</p>"
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page)
     }

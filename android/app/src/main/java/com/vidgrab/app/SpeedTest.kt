@@ -11,7 +11,7 @@ object SpeedTest {
     fun run(ctx: Context, url: String): String {
         val sb = StringBuilder()
         val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "?" }
-        sb.append("VidGrab ").append(version).append(" | Android ").append(Build.VERSION.RELEASE)
+        sb.append("WAGHA ").append(version).append(" | Android ").append(Build.VERSION.RELEASE)
             .append(" | ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
         sb.append("URL: ").append(url).append('\n')
         Engine.ensureInit(ctx)

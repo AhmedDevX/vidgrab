@@ -22,12 +22,12 @@ object Notifs {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "VidGrab", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "WAGHA", NotificationManager.IMPORTANCE_LOW)
             )
         }
         if (manager.getNotificationChannel(QUIET_CHANNEL_ID) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(QUIET_CHANNEL_ID, "VidGrab (quiet progress)", NotificationManager.IMPORTANCE_MIN)
+                NotificationChannel(QUIET_CHANNEL_ID, "WAGHA (quiet progress)", NotificationManager.IMPORTANCE_MIN)
             )
         }
     }

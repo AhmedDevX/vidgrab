@@ -116,7 +116,7 @@ class DownloadService : Service() {
         synchronized(lock) { pending.add(job) }
         if (!fgStarted) {
             Notifs.ensureChannel(this)
-            startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("VidGrab downloading").build())
+            startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("WAGHA downloading").build())
             fgStarted = true
         }
         if (wakeLock?.isHeld != true) acquireWakeLock()

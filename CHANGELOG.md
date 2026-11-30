@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.16
+- The app is now called WAGHA (Latin letters in English and Arabic): launcher name, screens, help, notifications and What's new. Package id, the Download/VidGrab folder, saved data, signing and the repo URL are unchanged, so it installs over the current app.
+- The three-dot menu of a song has only Favorite, Add to playlist and Share. Repeat mode is in the Queue sheet. Sleep timer, topic, speed, queue, visualizer and fade are not in the song screen any more.
+- Song screen: the bottom-right button opens the Queue sheet, whose bottom buttons are Repeat one, Repeat all and Shuffle (each lights up and shows a message; tap again to return to normal order). The plain shuffle button and the equalizer button are gone.
+- Equalizer, bass boost and the volume booster slider are removed. Volume boost now works from the phone volume button: at maximum volume, press volume up again (3 steps, about +9.5 dB at most).
+- Lyrics: when a song has none, Lyrics offers Add lyrics (type or paste) and Search lyrics on the web; after copying text in the browser the app offers to paste it.
+- Buttons are rounder with a press animation and ripple.
+- Playlist page: the Sort button is at the top, next to the name.
+- Songs page restyled like the reference player: flat song rows with a larger cover, artist under the title, the playing song in gold, a Shuffle all row at the top, and a gold mini-player bar. The song title on the song screen is gold.
+
 ## v1.5.13
 - Song screen simplified to match the reference: cover (shown again), title, heart and menu, Previous / Play / Next only, a Lyrics button and a shuffle switch that toggles clearly between normal and shuffle. The 10 second and 10 minute buttons are gone from songs (videos keep their controls). Queue, repeat mode, speed, sleep timer, equalizer, visualizer and fade are in the three-dot menu.
 - Playlist page: cover and name, Play, Shuffle, Sort (name A to Z, size, my order) and a three-dot menu with Add songs, Manage songs (reorder, remove), Share and Delete playlist.

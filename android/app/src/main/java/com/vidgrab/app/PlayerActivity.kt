@@ -220,6 +220,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PlaybackBridge.screenOpen = true
+        getSharedPreferences("vidgrab_settings", MODE_PRIVATE).edit().putInt("boost_step", 0).putInt("fade_ms", 0).apply()
         // A track left playing in the mini-player is replaced by whatever this screen opens.
         PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
         PlaybackBridge.player = null
@@ -740,7 +741,7 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(cover, FrameLayout.LayoutParams(-1, px(300), Gravity.TOP).apply { setMargins(px(36), px(84), px(36), 0) })
         val title = TextView(this).apply {
             text = name; textSize = 22f; paint.isFakeBoldText = true; gravity = Gravity.START
-            setTextColor(0xFFE9DDD0.toInt()); maxLines = 2
+            setTextColor(0xFFD9BC90.toInt()); maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_LTR
         }
@@ -759,11 +760,13 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { toggleHeart() }
         }
         heartView = heart
+        Press.apply(heart, true)
         val more = ImageView(this).apply {
             setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE); setPadding(px(9), px(9), px(9), px(9))
             contentDescription = getString(R.string.song_options)
             setOnClickListener { showSongMenu() }
         }
+        Press.apply(more, true)
         val iconRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
         iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
@@ -778,6 +781,8 @@ class PlayerActivity : AppCompatActivity() {
     private var queueSheet: View? = null
     private var queueAdapter: RecyclerView.Adapter<*>? = null
     private var modeRefresh: () -> Unit = {}
+    private var queueIconRef: ImageView? = null
+    private var awaitLyrics = false
     private var speedAction: () -> String = { "" }
     private val artExec = java.util.concurrent.Executors.newFixedThreadPool(2)
 
@@ -819,7 +824,23 @@ class PlayerActivity : AppCompatActivity() {
         }
         box.removeAllViews()
         lyricViews = if (text == null) {
-            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
+            box.addView(lyricText(getString(R.string.lyrics_none), false))
+            fun lyBtn(label: Int, icon: Int, primary: Boolean, go: () -> Unit) = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+                background = GradientDrawable().apply {
+                    cornerRadius = px(26).toFloat()
+                    if (primary) setColor(0xFFEDE3D6.toInt()) else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+                }
+                val fg = if (primary) 0xFF2A1F14.toInt() else Color.WHITE
+                addView(ImageView(this@PlayerActivity).apply { setImageResource(icon); setColorFilter(fg) }, LinearLayout.LayoutParams(px(20), px(20)))
+                addView(TextView(this@PlayerActivity).apply { this.text = getString(label); textSize = 14f; paint.isFakeBoldText = true; setTextColor(fg) },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+                setOnClickListener { go() }
+                Press.apply(this)
+            }
+            box.addView(lyBtn(R.string.lyrics_add_btn, R.drawable.ic_note, true) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(18); setMargins(px(20), px(18), px(20), 0) })
+            box.addView(lyBtn(R.string.lyrics_search_btn, R.drawable.ic_search, false) { searchLyricsWeb() }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(12), px(20), 0) })
+            emptyList()
         } else if (lyricLines.isNotEmpty()) {
             lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
         } else {
@@ -830,84 +851,36 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---- sound: equalizer presets, bass boost, volume booster (Android audio effects on the player's session)
 
-    private val eqPresets = listOf(
-        "Normal" to floatArrayOf(0f, 0f, 0f, 0f, 0f), "Classical" to floatArrayOf(0.4f, 0.3f, -0.2f, 0.3f, 0.4f),
-        "Dance" to floatArrayOf(0.6f, 0.4f, 0f, 0.3f, 0.4f), "Flat" to floatArrayOf(0f, 0f, 0f, 0f, 0f),
-        "Folk" to floatArrayOf(0.3f, 0f, 0.2f, 0.3f, 0.1f), "Heavy Metal" to floatArrayOf(0.5f, 0.3f, -0.2f, 0.4f, 0.5f),
-        "Hip-hop" to floatArrayOf(0.5f, 0.4f, 0f, 0.2f, 0.3f), "Jazz" to floatArrayOf(0.3f, 0.2f, -0.2f, 0.2f, 0.4f),
-        "Pop" to floatArrayOf(-0.2f, 0.2f, 0.4f, 0.2f, -0.2f), "Rock" to floatArrayOf(0.5f, 0.3f, -0.2f, 0.3f, 0.5f))
+    /** Volume boost: with the phone volume already at maximum, one more press of the volume button raises a gain (up to 3 steps, about +9.5 dB). */
+    private val boostMb = intArrayOf(0, 300, 600, 950)
 
     private fun applyEffects(p: ExoPlayer) {
         val sid = p.audioSessionId
         if (sid == 0) return
         PlaybackBridge.releaseEffects()
-        val preset = prefs.getInt("eq_preset", 0).coerceIn(0, eqPresets.size - 1)
-        val bassStrength = prefs.getInt("eq_bass", 0)
-        val boost = prefs.getInt("eq_vol", 0)
-        // Nothing to apply with the default settings: leave the sound untouched.
-        if (preset == 0 && bassStrength == 0 && boost == 0) return
+        val step = prefs.getInt("boost_step", 0).coerceIn(0, 3)
+        if (step == 0) return   // default: the sound is left untouched
         try {
-            val eq = android.media.audiofx.Equalizer(0, sid)
-            val n = eq.numberOfBands.toInt()
-            val lo = eq.bandLevelRange[0].toInt(); val hi = eq.bandLevelRange[1].toInt()
-            val g = eqPresets[preset].second
-            for (b in 0 until n) {
-                val gi = if (n <= 1) 0 else Math.round(b * 4f / (n - 1))
-                val lvl = if (g[gi] >= 0) g[gi] * hi else g[gi] * -lo
-                eq.setBandLevel(b.toShort(), lvl.toInt().coerceIn(lo, hi).toShort())
-            }
-            eq.enabled = true
-            PlaybackBridge.eq = eq
-        } catch (_: Exception) {}
-        try {
-            if (bassStrength > 0) {
-                val bb = android.media.audiofx.BassBoost(0, sid)
-                if (bb.strengthSupported) { bb.setStrength(bassStrength.coerceIn(0, 1000).toShort()); bb.enabled = true; PlaybackBridge.bass = bb }
-                else bb.release()
-            }
-        } catch (_: Exception) {}
-        try {
-            if (boost > 0) {
-                val le = android.media.audiofx.LoudnessEnhancer(sid)
-                le.setTargetGain(boost.coerceIn(0, 100) * 950 / 100)   // 100% of the slider is about +9.5 dB, i.e. 3x (300%)
-                le.enabled = true; PlaybackBridge.loud = le
-            }
+            val le = android.media.audiofx.LoudnessEnhancer(sid)
+            le.setTargetGain(boostMb[step]); le.enabled = true; PlaybackBridge.loud = le
         } catch (_: Exception) {}
     }
 
-    private fun showSoundDialog() {
-        val p = player ?: return
-        val parts = GlassDialog.build(this, getString(R.string.eq_title), null, getString(android.R.string.ok), {}, null, null, positiveIcon = R.drawable.ic_check)
-        val box = parts.body
-        val presetBtn = TextView(this).apply {
-            textSize = 15f; paint.isFakeBoldText = true; setTextColor(Color.WHITE); background = glass(20)
-            setPadding(px(16), px(12), px(16), px(12))
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val p = player
+        if (p != null && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            val step = prefs.getInt("boost_step", 0).coerceIn(0, 3)
+            val atMax = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) >= am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val next = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) (if (atMax) step + 1 else step) else step - 1
+            if (next != step && next in 0..3) {
+                prefs.edit().putInt("boost_step", next).apply(); applyEffects(p)
+                Toast.makeText(this, if (next == 0) getString(R.string.boost_off) else getString(R.string.boost_n, next), Toast.LENGTH_SHORT).show()
+                return true
+            }
+            if (next != step) return true   // already at the top of the boost
         }
-        fun presetText() { presetBtn.text = getString(R.string.eq_preset, eqPresets[prefs.getInt("eq_preset", 0).coerceIn(0, eqPresets.size - 1)].first) }
-        presetText()
-        presetBtn.setOnClickListener {
-            val cur = prefs.getInt("eq_preset", 0)
-            GlassMenu.show(this, getString(R.string.eq_title), eqPresets.mapIndexed { i, pr ->
-                GlassMenu.Entry(R.drawable.ic_note, pr.first, false, i == cur) { prefs.edit().putInt("eq_preset", i).apply(); presetText(); applyEffects(p) }
-            })
-        }
-        box.addView(presetBtn, LinearLayout.LayoutParams(-1, -2))
-        fun slider(label: TextView, key: String, max: Int, text: (Int) -> String) = SeekBar(this).apply {
-            this.max = max; progress = prefs.getInt(key, 0).coerceIn(0, max)
-            label.text = text(progress)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) { label.text = text(v) }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) { prefs.edit().putInt(key, progress).apply(); applyEffects(p) }
-            })
-        }
-        val bassLabel = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE) }
-        val volLabel = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE) }
-        box.addView(bassLabel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14) })
-        box.addView(slider(bassLabel, "eq_bass", 1000) { getString(R.string.eq_bass) + ": " + it / 10 + "%" }, LinearLayout.LayoutParams(-1, -2))
-        box.addView(volLabel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(10) })
-        box.addView(slider(volLabel, "eq_vol", 100) { getString(R.string.eq_vol, 100 + it * 2) }, LinearLayout.LayoutParams(-1, -2))
-        parts.dialog.show()
+        return super.onKeyDown(keyCode, event)
     }
 
     // ---- fade out / fade in around the change of song (not an overlap: the old song fades out, the next fades in)
@@ -1054,6 +1027,59 @@ class PlayerActivity : AppCompatActivity() {
         Toast.makeText(this, getString(lab), Toast.LENGTH_SHORT).show()
     }
 
+    private fun lyricsKeyName(): String = curName()
+
+    /** Add or edit this song's lyrics by typing or pasting; [prefill] is used for text taken from the clipboard. */
+    private fun editLyricsHere(prefill: String?) {
+        val uri = curUri(); val name = lyricsKeyName()
+        val field = android.widget.EditText(this).apply {
+            setText(prefill ?: (if (uri.isNotEmpty()) Covers.lyricsText(this@PlayerActivity, Uri.parse(uri), name) else null) ?: "")
+            hint = getString(R.string.lyrics_hint); minLines = 8; maxLines = 14
+            gravity = Gravity.TOP or Gravity.START; textSize = 15f
+            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(0x22FFFFFF); setStroke(px(1), 0x44FFFFFF) }
+            setPadding(px(14), px(12), px(14), px(12))
+        }
+        val parts = GlassDialog.build(this, getString(R.string.lyrics_add_btn), getString(R.string.lyrics_msg),
+            getString(android.R.string.ok), {
+                val t = field.text.toString().trim()
+                val f = Covers.lyricsFile(this, name)
+                try {
+                    if (t.isEmpty()) { if (f.exists()) f.delete() } else { f.writeText(t); Toast.makeText(this, R.string.lyrics_saved, Toast.LENGTH_SHORT).show() }
+                } catch (_: Exception) {}
+                showTrack(if (uri.isNotEmpty()) Uri.parse(uri) else null, curName())
+            }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        val sc = android.widget.ScrollView(this); sc.addView(field, FrameLayout.LayoutParams(-1, -2))
+        parts.body.addView(sc, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
+    /** Opens a web search for this song's lyrics; when the user comes back with copied text the app offers to paste it. */
+    private fun searchLyricsWeb() {
+        val q = curName().substringBeforeLast('.') + " lyrics"
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))))
+            awaitLyrics = true
+            try { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).let { cm -> lastClip = clipText(cm) } } catch (_: Exception) {}
+        } catch (_: Exception) { Toast.makeText(this, R.string.lib_cannot_open, Toast.LENGTH_SHORT).show() }
+    }
+
+    private var lastClip: String? = null
+    private fun clipText(cm: android.content.ClipboardManager): String? =
+        try { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString() } catch (_: Exception) { null }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !awaitLyrics) return
+        awaitLyrics = false
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val t = clipText(cm)?.trim()
+        if (t == null || t.length < 30 || t == lastClip?.trim()) return
+        val parts = GlassDialog.build(this, getString(R.string.lyrics_paste_title), getString(R.string.lyrics_paste_msg),
+            getString(R.string.lyrics_paste_yes), { editLyricsHere(t) }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.dialog.show()
+    }
+
     private fun showSongMenu() {
         val u = curUri(); if (u.isEmpty()) return
         val uri = Uri.parse(u)
@@ -1061,15 +1087,7 @@ class PlayerActivity : AppCompatActivity() {
         val entries = listOf(
             GlassMenu.Entry(R.drawable.ic_heart, getString(if (fav) R.string.fav_remove else R.string.fav_add)) { toggleHeart() },
             GlassMenu.Entry(R.drawable.ic_note, getString(R.string.pl_add_to)) { addCurrentToPlaylist() },
-            GlassMenu.Entry(R.drawable.ic_order, getString(R.string.queue_title)) { showQueue() },
-            GlassMenu.Entry(R.drawable.ic_repeat, getString(R.string.play_mode_menu)) { cycleRepeat() },
-            GlassMenu.Entry(R.drawable.ic_replay, getString(R.string.player_speed)) { Toast.makeText(this, getString(R.string.player_speed) + ": " + speedAction(), Toast.LENGTH_SHORT).show() },
             GlassMenu.Entry(R.drawable.ic_share, getString(R.string.menu_share)) { shareCurrent() },
-            GlassMenu.Entry(R.drawable.ic_compass, getString(R.string.topic_set)) { setCurrentTopic() },
-            GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.sleep_timer)) { showSleepMenu() },
-            GlassMenu.Entry(R.drawable.ic_gear, getString(R.string.eq_title)) { showSoundDialog() },
-            GlassMenu.Entry(R.drawable.ic_bolt, getString(if (viz != null) R.string.viz_off else R.string.viz_title)) { toggleViz() },
-            GlassMenu.Entry(R.drawable.ic_replay, getString(R.string.fade_title)) { showFadeMenu() },
         )
         GlassMenu.show(this, curName(), entries)
     }
@@ -1292,12 +1310,16 @@ class PlayerActivity : AppCompatActivity() {
             val v = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
                 setOnClickListener {
-                    savePlayMode(if (playMode() == mode) MODE_ORDER else mode); paintBtns(); modeRefresh()
+                    val on = playMode() != mode
+                    savePlayMode(if (on) mode else MODE_ORDER); paintBtns(); modeRefresh()
+                    val nm = getString(if (on) lab else R.string.mode_order)
+                    Toast.makeText(this@PlayerActivity, if (on) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
                 }
             }
             v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(20), px(20)))
             v.addView(TextView(this).apply { text = getString(lab); textSize = 12.5f; maxLines = 1; paint.isFakeBoldText = true },
                 LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+            Press.apply(v)
             views.add(mode to v)
             btns.addView(v, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
         }
@@ -1395,8 +1417,9 @@ class PlayerActivity : AppCompatActivity() {
                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                     intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
             } else {
-                setColorFilter(0xFFD6CBC0.toInt())
-                setPadding(px(6), px(6), px(6), px(6))
+                setColorFilter(0xFF2A1F14.toInt())
+                setPadding(px(20), px(20), px(20), px(20))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFEDE3D6.toInt()) }
             }
             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
         }
@@ -1434,6 +1457,7 @@ class PlayerActivity : AppCompatActivity() {
             icon.setImageResource(icons[m]); label.setText(labels[m])
             box.contentDescription = getString(labels[m])
             val sh = m == MODE_SHUFFLE
+            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) 0xFFD9BC90.toInt() else 0xFFD6CBC0.toInt())
             shuffleBtn.setColorFilter(if (sh) 0xFF2A1F14.toInt() else 0xCCFFFFFF.toInt())
             shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) } else null
             shuffleBtn.contentDescription = getString(R.string.mode_shuffle) + (if (sh) ": " + getString(R.string.shuffle_on) else ": " + getString(R.string.shuffle_off))
@@ -1490,11 +1514,6 @@ class PlayerActivity : AppCompatActivity() {
         if (video) panel.addView(extra, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
         else {
             // Same bottom row as the reference: sound (left), Lyrics pill (centre), shuffle switch (right).
-            val eqBtn = ImageView(this).apply {
-                setImageResource(R.drawable.ic_gear); setColorFilter(0xFFD6CBC0.toInt()); setPadding(px(8), px(8), px(8), px(8))
-                contentDescription = getString(R.string.eq_title)
-                setOnClickListener { showSoundDialog() }
-            }
             val pill = TextView(this).apply {
                 text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
                 setTextColor(0xFFE9DDD0.toInt()); background = glass(20)
@@ -1510,11 +1529,15 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
             val bottom = row()
-            bottom.addView(eqBtn, LinearLayout.LayoutParams(px(40), px(40)))
+            bottom.addView(View(this), LinearLayout.LayoutParams(px(44), px(44)))
             bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             bottom.addView(pill, LinearLayout.LayoutParams(-2, -2))
             bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            bottom.addView(shuffleBtn, LinearLayout.LayoutParams(px(40), px(40)))
+            queueBtn.setPadding(px(10), px(10), px(10), px(10))
+            bottom.addView(queueBtn, LinearLayout.LayoutParams(px(44), px(44)))
+            queueIconRef = queueBtn
+            Press.apply(pill); Press.apply(queueBtn, true); Press.apply(play, true); Press.apply(prevBtn, true); Press.apply(nextBtn, true)
+            refreshMode()
             panel.addView(bottom, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(10) })
         }
         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)

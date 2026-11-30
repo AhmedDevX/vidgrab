@@ -676,7 +676,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private fun render() {
-        rowRefs.clear(); pendFiles = emptyList(); pendIdx = 0; pendGrid = false
+        rowRefs.clear(); pendFiles = emptyList(); pendIdx = 0; pendGrid = false; pendFlat = false
         val dp = context.resources.displayMetrics.density
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
         val sub = MaterialColors.getColor(context,
@@ -957,14 +957,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         list.removeAllViews()
         empty.visibility = View.GONE
 
-        fun rows(files: List<LibItem>, emptyMsg: Int, grid: Boolean = false) {
+        fun rows(files: List<LibItem>, emptyMsg: Int, grid: Boolean = false, flat: Boolean = false) {
             shownNow = files
             if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
             else if (grid) list.addView(TextView(context).apply {
                 text = context.getString(R.string.vid_count_n, files.size); textSize = 14f; setTextColor(sub)
                 setPadding(px(18), px(6), px(18), px(10))
             })
-            addRowsChunked(files, dp, sub, grid)
+            addRowsChunked(files, dp, sub, grid, flat)
         }
         fun groupsScreen(groups: List<Group>, tile: Int, icon: Int) {
             val open = openKey?.let { k -> groups.firstOrNull { it.key == k } }
@@ -990,7 +990,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         when (hubView) {
             HubView.AUDIO -> {
                 list.addView(importExportRow(dp, false))
-                rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
+                val songsNow = sorted(audio, Sort.NEWEST)
+                if (songsNow.isNotEmpty()) list.addView(shuffleAllRow(dp, songsNow))
+                rows(songsNow, R.string.lib_empty, false, true)
             }
             HubView.VIDEO -> {
                 list.addView(importExportRow(dp, true))
@@ -1129,6 +1131,22 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             text = context.getString(R.string.pl_count_n, songs.size); textSize = 13f; setTextColor(sub)
         })
         head.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (14 * dp).toInt() })
+        val sortIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_order); setColorFilter(Color.WHITE)
+            setPadding((11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt())
+            contentDescription = context.getString(R.string.pl_sort)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
+            setOnClickListener {
+                fun pick(k: String) { sp.edit().putString(sortKey, k).apply(); render() }
+                GlassMenu.show(context, context.getString(R.string.pl_sort), listOf(
+                    GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_az), false, sortMode == "az") { pick("az") },
+                    GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_size), false, sortMode == "size") { pick("size") },
+                    GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_custom), false, sortMode == "custom") { pick("custom") },
+                ))
+            }
+            Press.apply(this, true)
+        }
+        head.addView(sortIcon, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply { marginStart = (8 * dp).toInt() })
         list.addView(head)
         val coverSrc = songs.take(5)
         if (coverSrc.isNotEmpty()) Thread {
@@ -1154,6 +1172,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
                 }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (7 * dp).toInt() })
                 setOnClickListener { onClick() }
+                Press.apply(this)
             }
         }
         fun setPlayMode(shuffle: Boolean) {
@@ -1171,14 +1190,6 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 setPlayMode(true); open(songs.random())
             }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
         }
-        bar.addView(plBtn(context.getString(R.string.pl_sort), R.drawable.ic_order, false, context.getString(R.string.pl_sort)) {
-            fun pick(k: String) { sp.edit().putString(sortKey, k).apply(); render() }
-            GlassMenu.show(context, context.getString(R.string.pl_sort), listOf(
-                GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_az), false, sortMode == "az") { pick("az") },
-                GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_size), false, sortMode == "size") { pick("size") },
-                GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_custom), false, sortMode == "custom") { pick("custom") },
-            ))
-        }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
         bar.addView(plBtn(null, R.drawable.ic_more, false, context.getString(R.string.song_options)) {
             GlassMenu.show(context, cur.name, listOf(
                 GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_song)) { addSongsDialog(cur.name, cur.items) },
@@ -1301,6 +1312,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private var pendGrid = false
+    private var pendFlat = false
     private var pendFiles: List<LibItem> = emptyList()
     private var pendIdx = 0
     private var pendDp = 1f
@@ -1308,8 +1320,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     /** Builds the first rows now and the rest as the list is scrolled near its end, so a library of
      *  hundreds or thousands of files opens at once instead of building every row first. */
-    private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int, grid: Boolean = false) {
-        pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub; pendGrid = grid
+    private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int, grid: Boolean = false, flat: Boolean = false) {
+        pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub; pendGrid = grid; pendFlat = flat
         addMoreRows(if (grid) 12 else 16)
     }
 
@@ -1339,8 +1351,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(px(12), px(10), px(12), px(10))
             background = GradientDrawable().apply {
-                cornerRadius = 30 * dp; setColor(context.getColor(R.color.card_fill))
-                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+                cornerRadius = 30 * dp; colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFC9A57A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
             }
             visibility = View.GONE
         }
@@ -1353,16 +1364,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val t = TextView(context).apply {
             textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
+            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFF2A1F14.toInt())
         }
         val a = TextView(context).apply {
             textSize = 12f; maxLines = 1; visibility = View.GONE
-            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.secondaryText(context))
+            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xAA2A1F14.toInt())
         }
         col.addView(t); col.addView(a)
         bar.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
         fun ctrl(res: Int, onClick: () -> Unit) = ImageView(context).apply {
-            setImageResource(res); setColorFilter(Ui.primaryText(context))
+            setImageResource(res); setColorFilter(0xFF2A1F14.toInt())
             setPadding(px(8), px(8), px(8), px(8))
             setOnClickListener { onClick() }
         }
@@ -1372,7 +1383,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             updateMiniPlayer()
         }
         // Circular progress ring around play/pause. A long press on the bar stops playback (the notification also has Stop).
-        val ring = Ring(context, dp).apply { color = Ui.primaryText(context) }
+        val ring = Ring(context, dp).apply { color = 0xFF2A1F14.toInt() }
         val playBox = FrameLayout(context)
         playBox.addView(ring, FrameLayout.LayoutParams(-1, -1))
         playBox.addView(play, FrameLayout.LayoutParams(-1, -1))
@@ -1699,8 +1710,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 GlassMenu.show(context, item.name, entries)
     }
 
+    /** "Shuffle all" at the top of the Songs page: starts every song in random order. */
+    private fun shuffleAllRow(dp: Float, songs: List<LibItem>): View {
+        fun px(n: Int) = (n * dp).toInt()
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(28), px(10), px(16), px(10)); isClickable = true; isFocusable = true
+            setOnClickListener {
+                context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit().putBoolean("loop_video", false)
+                    .putBoolean("autoplay_next", true).putBoolean("play_shuffle", true).putBoolean("loop_all", false).apply()
+                open(songs.random())
+            }
+            Press.apply(this)
+        }
+        row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(0xFFD9BC90.toInt()) }, LinearLayout.LayoutParams(px(26), px(26)))
+        row.addView(TextView(context).apply {
+            text = context.getString(R.string.shuffle_all); textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(18) })
+        return row
+    }
+
     private fun rowFor(item: LibItem, dp: Float, sub: Int): View {
         fun px(n: Int) = (n * dp).toInt()
+        val flat = pendFlat && item.kind == FileKind.AUDIO
+        val playingNow = flat && (PlaybackBridge.queueUris.getOrNull(PlaybackBridge.queueIdx) == item.uri.toString())
         val card = MaterialCardView(context).apply {
             isClickable = true; isFocusable = true
             setOnClickListener {
@@ -1715,6 +1748,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(px(16), px(5), px(16), px(5)) }
         }
+        if (flat) { card.strokeWidth = 0; card.setCardBackgroundColor(Color.TRANSPARENT); card.cardElevation = 0f; card.maxCardElevation = 0f }
         val baseBg = card.cardBackgroundColor
         val baseStroke = card.strokeColor
         val baseStrokeW = card.strokeWidth
@@ -1758,24 +1792,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 }
             }
         }
-        row.addView(tile, LinearLayout.LayoutParams(px(52), px(52)))
+        row.addView(tile, LinearLayout.LayoutParams(px(if (flat) 56 else 52), px(if (flat) 56 else 52)))
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(context).apply {
             text = item.name; maxLines = 1; textSize = 15.5f; paint.isFakeBoldText = true
-            setTextColor(Ui.primaryText(context))
+            setTextColor(if (playingNow) 0xFFD9BC90.toInt() else Ui.primaryText(context))
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             textDirection = View.TEXT_DIRECTION_LTR
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         val date = DateFormat.getMediumDateFormat(context).format(java.util.Date(item.addedSec * 1000))
         val meta = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        meta.addView(Ui.badge(context, kindLabel(item.kind), badgeColor))
+        if (!flat) meta.addView(Ui.badge(context, kindLabel(item.kind), badgeColor))
         if (Favs.has(context, item.uri)) meta.addView(TextView(context).apply {
             text = "\u2605"; textSize = 14f; setTextColor(0xFFD9A441.toInt()); setPaddingRelative(px(8), 0, 0, 0)
         })
         meta.addView(TextView(context).apply {
-            text = "${humanSize(item.size)}  \u00b7  $date"; textSize = 12.5f; setTextColor(sub)
-            setPaddingRelative(px(8), 0, 0, 0)
+            text = if (flat) (AudioMeta.peek(item).artist ?: humanSize(item.size)) else "${humanSize(item.size)}  \u00b7  $date"; textSize = 12.5f; setTextColor(sub)
+            setPaddingRelative(if (flat) 0 else px(8), 0, 0, 0)
         })
         col.addView(meta, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(5) })

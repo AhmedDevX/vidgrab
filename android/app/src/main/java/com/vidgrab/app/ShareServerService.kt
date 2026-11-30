@@ -94,7 +94,7 @@ class ShareServerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return Notifs.builder(this)
-            .setContentTitle("VidGrab sharing $fileCount file(s)")
+            .setContentTitle("WAGHA sharing $fileCount file(s)")
             .setContentText("On for 10 minutes. Tap Stop to end now.")
             .setOngoing(true)
             .addAction(0, "Stop", stopIntent)
