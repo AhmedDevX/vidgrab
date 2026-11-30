@@ -2,6 +2,9 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.6
+- Fix: two unescaped apostrophes in the English Help text broke the resource compile of v1.5.5.
+
 ## v1.5.5
 - Captions for every downloaded video: VidGrab now remembers each download's link (and site), and the CC button in the player can fetch missing captions later from that link (internet needed once per video). Arabic videos get Arabic captions at once, English videos ask English or Arabic, other languages get a chooser. Translation happens on the phone.
 - New downloads save the video's own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default), riding on the same download run so downloads are not slowed.
