@@ -1099,13 +1099,37 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             isClickable = true
             setOnClickListener { openPlaylist = null; render() }
         })
-        val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        if (songs.isNotEmpty()) bar.addView(GlassDialog.button(context, context.getString(R.string.pl_play), true, R.drawable.ic_play) { open(songs[0]) },
-            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
-        bar.addView(GlassDialog.button(context, context.getString(R.string.pl_share), true, R.drawable.ic_share) { exportPlaylist(cur.name, songs) },
-            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
-        bar.addView(GlassDialog.button(context, context.getString(R.string.pl_delete), true, R.drawable.ic_close) { confirmDeletePlaylist(cur.name) })
-        list.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt()) })
+        // One tidy row of fixed-height buttons: Play all, Share, and a small round delete button.
+        fun plBtn(text: String?, icon: Int, primary: Boolean, danger: Boolean, desc: String, onClick: () -> Unit): View {
+            val fg = if (primary) 0xFF2A1F14.toInt() else if (danger) 0xFFE58A7F.toInt() else Color.WHITE
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true; contentDescription = desc
+                setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+                background = GradientDrawable().apply {
+                    cornerRadius = 22 * dp
+                    if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                    else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), if (danger) 0x99E58A7F.toInt() else 0x55FFFFFF) }
+                }
+                addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
+                    LinearLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt()))
+                if (text != null) addView(TextView(context).apply {
+                    this.text = text; textSize = 13.5f; paint.isFakeBoldText = true; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
+                setOnClickListener { onClick() }
+            }
+        }
+        val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val h = (44 * dp).toInt()
+        val gap = (8 * dp).toInt()
+        if (songs.isNotEmpty()) bar.addView(plBtn(context.getString(R.string.pl_play), R.drawable.ic_play, true, false, context.getString(R.string.pl_play)) { open(songs[0]) },
+            LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
+        bar.addView(plBtn(context.getString(R.string.pl_share), R.drawable.ic_share, false, false, context.getString(R.string.pl_share)) { exportPlaylist(cur.name, songs) },
+            LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
+        bar.addView(plBtn(null, R.drawable.ic_close, false, true, context.getString(R.string.pl_delete)) { confirmDeletePlaylist(cur.name) },
+            LinearLayout.LayoutParams(h, h))
+        list.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt()) })
         if (songs.isEmpty()) list.addView(TextView(context).apply {
             text = context.getString(R.string.pl_empty_one); gravity = Gravity.CENTER; setTextColor(sub)
             setPadding((24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt(), 0)

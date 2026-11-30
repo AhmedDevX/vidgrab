@@ -2,6 +2,13 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.12
+- Song screen: heart and three-dot menu (favorite, add to playlist, share, topic, sleep timer, equalizer, visualizer, fade), repeat modes (in order, repeat all, repeat one, shuffle, once), previous and next, stop, and back or forward 10 seconds and 10 minutes.
+- Queue sheet: tap to play, drag the handle to reorder, swipe left to remove, hold a row for play next, move to end or remove.
+- Sound: equalizer with 10 presets and bass boost, volume booster up to 300%, sleep timer, music visualizer (asks for the microphone permission, does not record) and fade out/in between songs (not gapless).
+- Video: swipe gestures (left half brightness, right half volume, sideways to seek) and Picture-in-Picture.
+- Fixes: playlists kept playing only one song once the player screen was closed; the song screen kept the first song's cover, title and lyrics after skipping; the cover is no longer read on the UI thread.
+
 ## v1.5.11
 - The app name is VidGrab again (فيدجراب in Arabic): launcher label, screens, help, notifications and What's new. Nothing else changed: package id, Download/VidGrab folder, saved data and the repo URL were never renamed, so updates install over the current app.
 - Selection bar: new buttons Add to playlist (existing or new), Add to favorites and Set topic (classification folder) act on all selected files at once, next to Share, Delete and Select all.

@@ -16,6 +16,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -79,6 +83,9 @@ class PlayerActivity : AppCompatActivity() {
         PlaybackBridge.uri = queueUris[idx]
         PlaybackBridge.queueIdx = idx
         autoCaps = false
+        if (kindNow == FileKind.AUDIO) showTrack(Uri.parse(queueUris[idx]), label)
+        refreshHeart()
+        queueAdapter?.notifyDataSetChanged()
         p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
             else MediaItem.fromUri(Uri.parse(queueUris[idx])))
         p.prepare()
@@ -89,7 +96,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun manualNext(): Int {
         if (queueIdx < 0) return -1
         if (playMode() == MODE_SHUFFLE) return nextIndex()
-        return if (queueIdx + 1 < queueUris.size) queueIdx + 1 else -1
+        return if (queueIdx + 1 < queueUris.size) queueIdx + 1 else if (playMode() == MODE_ALL && queueUris.isNotEmpty()) 0 else -1
     }
 
     private fun manualPrev(): Int {
@@ -168,20 +175,23 @@ class PlayerActivity : AppCompatActivity() {
     private val MODE_ORDER = 1
     private val MODE_SHUFFLE = 2
     private val MODE_ONCE = 3
+    private val MODE_ALL = 4
     private val shuffleLeft = mutableListOf<Int>()
 
     private fun playMode(): Int = when {
         prefs.getBoolean("loop_video", false) -> MODE_REPEAT
         !prefs.getBoolean("autoplay_next", true) -> MODE_ONCE
         prefs.getBoolean("play_shuffle", false) -> MODE_SHUFFLE
+        prefs.getBoolean("loop_all", false) -> MODE_ALL
         else -> MODE_ORDER
     }
 
     private fun savePlayMode(m: Int) {
         prefs.edit()
             .putBoolean("loop_video", m == MODE_REPEAT)
-            .putBoolean("autoplay_next", m == MODE_ORDER || m == MODE_SHUFFLE)
+            .putBoolean("autoplay_next", m == MODE_ORDER || m == MODE_SHUFFLE || m == MODE_ALL)
             .putBoolean("play_shuffle", m == MODE_SHUFFLE)
+            .putBoolean("loop_all", m == MODE_ALL)
             .apply()
         shuffleLeft.clear()
     }
@@ -191,6 +201,7 @@ class PlayerActivity : AppCompatActivity() {
         if (queueIdx < 0) return -1
         return when (playMode()) {
             MODE_ORDER -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else -1
+            MODE_ALL -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else 0
             MODE_SHUFFLE -> {
                 if (queueUris.size < 2) return -1
                 if (shuffleLeft.isEmpty()) shuffleLeft.addAll((queueUris.indices).filter { it != queueIdx }.shuffled())
@@ -208,6 +219,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PlaybackBridge.screenOpen = true
         // A track left playing in the mini-player is replaced by whatever this screen opens.
         PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
         PlaybackBridge.player = null
@@ -249,7 +261,10 @@ class PlayerActivity : AppCompatActivity() {
         PlaybackBridge.kind = kind.name
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { syncService() }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { applyEffects(p); if (viz != null) { stopViz(); startViz() } }
         })
+        applyEffects(p)
+        startFade()
         val err = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -304,6 +319,9 @@ class PlayerActivity : AppCompatActivity() {
                     queueNames = PlaybackBridge.queueNames
                     queueIdx = PlaybackBridge.queueIdx
                     nameView?.text = PlaybackBridge.title
+                    if (kindNow == FileKind.AUDIO) showTrack(Uri.parse(queueUris[queueIdx]), PlaybackBridge.title)
+                    refreshHeart()
+                    queueAdapter?.notifyDataSetChanged()
                     navRefresh()
                 }
             }
@@ -686,6 +704,12 @@ class PlayerActivity : AppCompatActivity() {
             }
             top.addView(cc, LinearLayout.LayoutParams(px(44), px(44)))
             pv.subtitleView?.setFractionalTextSize(0.055f)
+            topRef = top
+            top.addView(TextView(this).apply {
+                text = getString(R.string.pip_label); textSize = 12f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); contentDescription = getString(R.string.pip_label)
+                setOnClickListener { enterPip() }
+            }, LinearLayout.LayoutParams(px(44), px(44)))
             p.addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                     val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
@@ -711,19 +735,8 @@ class PlayerActivity : AppCompatActivity() {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
         }
-        val uri = intent.data
-        val art = if (uri != null) Covers.loadCover(this, uri, name, 900) else null
-        if (art != null) {
-            cover.clipToOutline = true
-            cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) },
-                FrameLayout.LayoutParams(-1, -1))
-        } else {
-            cover.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt())
-            }, FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
-        }
-        root.addView(cover, FrameLayout.LayoutParams(px(240), px(240), Gravity.CENTER_HORIZONTAL or Gravity.TOP)
-            .apply { topMargin = px(150) })
+        coverBox = cover
+        rootView = root
         val title = TextView(this).apply {
             text = name; textSize = 18f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); maxLines = 2
@@ -733,23 +746,11 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(title, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
             .apply { setMargins(px(28), px(420), px(28), 0) })
 
-        // Lyrics: synced if the text has [mm:ss] stamps, otherwise plain scrolling text.
-        val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
-        lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(8), px(8), px(8)) }
-        fun lyricText(s: String, big: Boolean) = TextView(this).apply {
-            this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
-            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
-        }
-        lyricViews = if (text == null) {
-            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
-        } else if (lyricLines.isNotEmpty()) {
-            lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
-        } else {
-            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
-        }
+        titleTv = title
         val scroll = android.widget.ScrollView(this).apply { visibility = View.GONE; addView(box) }
         lyricScroll = scroll; lyricBox = box
+        showTrack(intent.data, name)
         root.addView(scroll, FrameLayout.LayoutParams(-1, px(340), Gravity.TOP).apply { setMargins(px(24), px(110), px(24), 0) })
         val pill = TextView(this).apply {
             this.text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
@@ -766,6 +767,545 @@ class PlayerActivity : AppCompatActivity() {
         }
         root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP)
             .apply { topMargin = px(480) })
+        val heart = ImageView(this).apply {
+            setImageResource(R.drawable.ic_heart); setPadding(px(9), px(9), px(9), px(9))
+            contentDescription = getString(R.string.fav_add)
+            setOnClickListener { toggleHeart() }
+        }
+        heartView = heart
+        val more = ImageView(this).apply {
+            setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE); setPadding(px(9), px(9), px(9), px(9))
+            contentDescription = getString(R.string.song_options)
+            setOnClickListener { showSongMenu() }
+        }
+        val iconRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
+        iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
+        root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(470); marginEnd = px(18) })
+        refreshHeart()
+    }
+
+    private var coverBox: FrameLayout? = null
+    private var titleTv: TextView? = null
+    private var rootView: FrameLayout? = null
+    private var heartView: ImageView? = null
+    private var queueSheet: View? = null
+    private var queueAdapter: RecyclerView.Adapter<*>? = null
+    private var modeRefresh: () -> Unit = {}
+    private val artExec = java.util.concurrent.Executors.newFixedThreadPool(2)
+
+    private fun curUri(): String = queueUris.getOrNull(queueIdx) ?: intent.data?.toString() ?: ""
+    private fun curName(): String = queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME) ?: ""
+
+    /** Shows the cover, title and lyrics of one track (also used when the song changes). */
+    private fun showTrack(uri: Uri?, name: String) {
+        val cover = coverBox ?: return
+        titleTv?.text = name
+        rootView?.background = Ui.background(this)
+        cover.removeAllViews()
+        cover.clipToOutline = false
+        cover.addView(ImageView(this).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
+            FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
+        if (uri != null) artExec.execute {
+            val art = try { Covers.loadCover(this, uri, name, 900) } catch (_: Exception) { null }
+            if (art != null) runOnUiThread {
+                if (curUri() != uri.toString() && intent.data != uri) return@runOnUiThread
+                // Cover-matched colours: the screen takes a dark tint of the artwork's average colour.
+                try {
+                    val c = android.graphics.Bitmap.createScaledBitmap(art, 1, 1, true).getPixel(0, 0)
+                    fun mix(a: Int, b: Int) = (a * 0.4f + b * 0.6f).toInt()
+                    val base = 0xFF1A1512.toInt()
+                    val tint = Color.rgb(mix(Color.red(c), Color.red(base)), mix(Color.green(c), Color.green(base)), mix(Color.blue(c), Color.blue(base)))
+                    rootView?.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(tint, base))
+                } catch (_: Exception) {}
+                cover.removeAllViews()
+                cover.clipToOutline = true
+                cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) }, FrameLayout.LayoutParams(-1, -1))
+            }
+        }
+        val box = lyricBox ?: return
+        val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
+        lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
+        fun lyricText(s: String, big: Boolean) = TextView(this).apply {
+            this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
+            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
+        }
+        box.removeAllViews()
+        lyricViews = if (text == null) {
+            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
+        } else if (lyricLines.isNotEmpty()) {
+            lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
+        } else {
+            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
+        }
+        lyricIdx = -1
+    }
+
+    // ---- sound: equalizer presets, bass boost, volume booster (Android audio effects on the player's session)
+
+    private val eqPresets = listOf(
+        "Normal" to floatArrayOf(0f, 0f, 0f, 0f, 0f), "Classical" to floatArrayOf(0.4f, 0.3f, -0.2f, 0.3f, 0.4f),
+        "Dance" to floatArrayOf(0.6f, 0.4f, 0f, 0.3f, 0.4f), "Flat" to floatArrayOf(0f, 0f, 0f, 0f, 0f),
+        "Folk" to floatArrayOf(0.3f, 0f, 0.2f, 0.3f, 0.1f), "Heavy Metal" to floatArrayOf(0.5f, 0.3f, -0.2f, 0.4f, 0.5f),
+        "Hip-hop" to floatArrayOf(0.5f, 0.4f, 0f, 0.2f, 0.3f), "Jazz" to floatArrayOf(0.3f, 0.2f, -0.2f, 0.2f, 0.4f),
+        "Pop" to floatArrayOf(-0.2f, 0.2f, 0.4f, 0.2f, -0.2f), "Rock" to floatArrayOf(0.5f, 0.3f, -0.2f, 0.3f, 0.5f))
+
+    private fun applyEffects(p: ExoPlayer) {
+        val sid = p.audioSessionId
+        if (sid == 0) return
+        PlaybackBridge.releaseEffects()
+        val preset = prefs.getInt("eq_preset", 0).coerceIn(0, eqPresets.size - 1)
+        val bassStrength = prefs.getInt("eq_bass", 0)
+        val boost = prefs.getInt("eq_vol", 0)
+        // Nothing to apply with the default settings: leave the sound untouched.
+        if (preset == 0 && bassStrength == 0 && boost == 0) return
+        try {
+            val eq = android.media.audiofx.Equalizer(0, sid)
+            val n = eq.numberOfBands.toInt()
+            val lo = eq.bandLevelRange[0].toInt(); val hi = eq.bandLevelRange[1].toInt()
+            val g = eqPresets[preset].second
+            for (b in 0 until n) {
+                val gi = if (n <= 1) 0 else Math.round(b * 4f / (n - 1))
+                val lvl = if (g[gi] >= 0) g[gi] * hi else g[gi] * -lo
+                eq.setBandLevel(b.toShort(), lvl.toInt().coerceIn(lo, hi).toShort())
+            }
+            eq.enabled = true
+            PlaybackBridge.eq = eq
+        } catch (_: Exception) {}
+        try {
+            if (bassStrength > 0) {
+                val bb = android.media.audiofx.BassBoost(0, sid)
+                if (bb.strengthSupported) { bb.setStrength(bassStrength.coerceIn(0, 1000).toShort()); bb.enabled = true; PlaybackBridge.bass = bb }
+                else bb.release()
+            }
+        } catch (_: Exception) {}
+        try {
+            if (boost > 0) {
+                val le = android.media.audiofx.LoudnessEnhancer(sid)
+                le.setTargetGain(boost.coerceIn(0, 100) * 950 / 100)   // 100% of the slider is about +9.5 dB, i.e. 3x (300%)
+                le.enabled = true; PlaybackBridge.loud = le
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun showSoundDialog() {
+        val p = player ?: return
+        val parts = GlassDialog.build(this, getString(R.string.eq_title), null, getString(android.R.string.ok), {}, null, null, positiveIcon = R.drawable.ic_check)
+        val box = parts.body
+        val presetBtn = TextView(this).apply {
+            textSize = 15f; paint.isFakeBoldText = true; setTextColor(Color.WHITE); background = glass(20)
+            setPadding(px(16), px(12), px(16), px(12))
+        }
+        fun presetText() { presetBtn.text = getString(R.string.eq_preset, eqPresets[prefs.getInt("eq_preset", 0).coerceIn(0, eqPresets.size - 1)].first) }
+        presetText()
+        presetBtn.setOnClickListener {
+            val cur = prefs.getInt("eq_preset", 0)
+            GlassMenu.show(this, getString(R.string.eq_title), eqPresets.mapIndexed { i, pr ->
+                GlassMenu.Entry(R.drawable.ic_note, pr.first, false, i == cur) { prefs.edit().putInt("eq_preset", i).apply(); presetText(); applyEffects(p) }
+            })
+        }
+        box.addView(presetBtn, LinearLayout.LayoutParams(-1, -2))
+        fun slider(label: TextView, key: String, max: Int, text: (Int) -> String) = SeekBar(this).apply {
+            this.max = max; progress = prefs.getInt(key, 0).coerceIn(0, max)
+            label.text = text(progress)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) { label.text = text(v) }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) { prefs.edit().putInt(key, progress).apply(); applyEffects(p) }
+            })
+        }
+        val bassLabel = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE) }
+        val volLabel = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE) }
+        box.addView(bassLabel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14) })
+        box.addView(slider(bassLabel, "eq_bass", 1000) { getString(R.string.eq_bass) + ": " + it / 10 + "%" }, LinearLayout.LayoutParams(-1, -2))
+        box.addView(volLabel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(10) })
+        box.addView(slider(volLabel, "eq_vol", 100) { getString(R.string.eq_vol, 100 + it * 2) }, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
+    // ---- fade out / fade in around the change of song (not an overlap: the old song fades out, the next fades in)
+
+    private fun canAdvanceAfterEnd(): Boolean {
+        if (queueIdx < 0) return false
+        val m = playMode()
+        return when (m) {
+            MODE_ORDER -> queueIdx + 1 < queueUris.size
+            MODE_ALL, MODE_SHUFFLE -> queueUris.size > 1
+            else -> false
+        }
+    }
+
+    private val fadeRun = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            val f = prefs.getInt("fade_ms", 0)
+            if (f <= 0 || kindNow != FileKind.AUDIO) { p.volume = 1f; return }
+            val d = p.duration
+            var v = 1f
+            if (d > 3L * f) {
+                v = minOf(1f, p.currentPosition.toFloat() / f)
+                if (canAdvanceAfterEnd()) v = minOf(v, (d - p.currentPosition).toFloat() / f)
+            }
+            p.volume = v.coerceIn(0f, 1f)
+            handler.postDelayed(this, 100)
+        }
+    }
+
+    private fun startFade() { handler.removeCallbacks(fadeRun); handler.post(fadeRun) }
+
+    private fun showFadeMenu() {
+        val cur = prefs.getInt("fade_ms", 0)
+        val list = mutableListOf(GlassMenu.Entry(R.drawable.ic_close, getString(R.string.fade_off), false, cur == 0) {
+            prefs.edit().putInt("fade_ms", 0).apply(); startFade() })
+        for (sec in intArrayOf(2, 4, 6)) list.add(GlassMenu.Entry(R.drawable.ic_note, getString(R.string.fade_s, sec), false, cur == sec * 1000) {
+            prefs.edit().putInt("fade_ms", sec * 1000).apply(); startFade() })
+        GlassMenu.show(this, getString(R.string.fade_title), list)
+    }
+
+    // ---- music visualizer (Android's Visualizer on the player's audio session; Android requires the microphone permission for it)
+
+    private var viz: android.media.audiofx.Visualizer? = null
+    private var vizView: VizView? = null
+
+    private class VizView(ctx: android.content.Context, private val dp: Float) : View(ctx) {
+        val mags = FloatArray(24)
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6D9BC90.toInt() }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val n = mags.size
+            val w = width.toFloat() / n
+            for (i in 0 until n) {
+                val h = (mags[i].coerceIn(0f, 1f) * height).coerceAtLeast(3 * dp)
+                c.drawRoundRect(i * w + w * 0.2f, height - h, (i + 1) * w - w * 0.2f, height.toFloat(), w * 0.3f, w * 0.3f, paint)
+            }
+        }
+    }
+
+    private fun toggleViz() {
+        if (viz != null) { stopViz(); prefs.edit().putBoolean("viz_on", false).apply(); return }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, R.string.viz_perm, Toast.LENGTH_LONG).show()
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 77)
+            return
+        }
+        prefs.edit().putBoolean("viz_on", true).apply()
+        startViz()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 77 && grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("viz_on", true).apply(); startViz()
+        }
+    }
+
+    private fun startViz() {
+        val p = player ?: return
+        val root = rootView ?: return
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val sid = p.audioSessionId
+        if (sid == 0) return
+        try {
+            val v = android.media.audiofx.Visualizer(sid)
+            v.captureSize = android.media.audiofx.Visualizer.getCaptureSizeRange()[0].coerceAtLeast(256)
+            val view = vizView ?: VizView(this, resources.displayMetrics.density).also {
+                vizView = it
+                root.addView(it, FrameLayout.LayoutParams(px(240), px(80), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(150 + 160) })
+            }
+            view.visibility = View.VISIBLE
+            v.setDataCaptureListener(object : android.media.audiofx.Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(vis: android.media.audiofx.Visualizer?, waveform: ByteArray?, samplingRate: Int) {}
+                override fun onFftDataCapture(vis: android.media.audiofx.Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                    if (fft == null) return
+                    val n = view.mags.size
+                    for (i in 0 until n) {
+                        val k = 1 + i * 2
+                        if (2 * k + 1 >= fft.size) break
+                        val re = fft[2 * k].toFloat(); val im = fft[2 * k + 1].toFloat()
+                        val m = Math.sqrt((re * re + im * im).toDouble()).toFloat() / 90f
+                        view.mags[i] = maxOf(m, view.mags[i] * 0.8f)
+                    }
+                    view.postInvalidate()
+                }
+            }, android.media.audiofx.Visualizer.getMaxCaptureRate() / 2, false, true)
+            v.enabled = true
+            viz = v
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.viz_fail, Toast.LENGTH_LONG).show()
+            viz = null
+        }
+    }
+
+    private fun stopViz() {
+        try { viz?.enabled = false; viz?.release() } catch (_: Exception) {}
+        viz = null
+        vizView?.visibility = View.GONE
+    }
+
+    private fun refreshHeart() {
+        val h = heartView ?: return
+        val on = curUri().isNotEmpty() && Favs.has(this, Uri.parse(curUri()))
+        h.setColorFilter(if (on) 0xFFD9BC90.toInt() else Color.WHITE)
+        h.alpha = if (on) 1f else 0.85f
+        h.contentDescription = getString(if (on) R.string.fav_remove else R.string.fav_add)
+    }
+
+    private fun toggleHeart() {
+        val u = curUri(); if (u.isEmpty()) return
+        val now = Favs.toggle(this, Uri.parse(u))
+        Toast.makeText(this, if (now) R.string.fav_add else R.string.fav_remove, Toast.LENGTH_SHORT).show()
+        refreshHeart()
+    }
+
+    /** The three-dot menu of the now-playing screen: everything that can be done to this song. */
+    private fun showSongMenu() {
+        val u = curUri(); if (u.isEmpty()) return
+        val uri = Uri.parse(u)
+        val fav = Favs.has(this, uri)
+        val entries = listOf(
+            GlassMenu.Entry(R.drawable.ic_heart, getString(if (fav) R.string.fav_remove else R.string.fav_add)) { toggleHeart() },
+            GlassMenu.Entry(R.drawable.ic_note, getString(R.string.pl_add_to)) { addCurrentToPlaylist() },
+            GlassMenu.Entry(R.drawable.ic_share, getString(R.string.menu_share)) { shareCurrent() },
+            GlassMenu.Entry(R.drawable.ic_compass, getString(R.string.topic_set)) { setCurrentTopic() },
+            GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.sleep_timer)) { showSleepMenu() },
+            GlassMenu.Entry(R.drawable.ic_gear, getString(R.string.eq_title)) { showSoundDialog() },
+            GlassMenu.Entry(R.drawable.ic_bolt, getString(if (viz != null) R.string.viz_off else R.string.viz_title)) { toggleViz() },
+            GlassMenu.Entry(R.drawable.ic_replay, getString(R.string.fade_title)) { showFadeMenu() },
+        )
+        GlassMenu.show(this, curName(), entries)
+    }
+
+    private fun addCurrentToPlaylist() {
+        val uri = Uri.parse(curUri())
+        fun done(name: String) {
+            val added = Playlists.add(this, name, uri)
+            Toast.makeText(this, if (added) getString(R.string.pl_added, name) else getString(R.string.pl_already), Toast.LENGTH_SHORT).show()
+        }
+        val entries = Playlists.load(this).map { pl -> GlassMenu.Entry(R.drawable.ic_note, pl.name) { done(pl.name) } } +
+            GlassMenu.Entry(R.drawable.ic_check, getString(R.string.pl_new)) {
+                val field = android.widget.EditText(this).apply {
+                    hint = getString(R.string.pl_name_hint); setSingleLine()
+                    setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+                }
+                val parts = GlassDialog.build(this, getString(R.string.pl_new), null, getString(android.R.string.ok), {
+                    val n = field.text.toString().trim()
+                    if (n.isEmpty() || !Playlists.create(this, n)) Toast.makeText(this, R.string.pl_name_taken, Toast.LENGTH_SHORT).show()
+                    else done(n)
+                }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+                parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+                parts.dialog.show()
+            }
+        GlassMenu.show(this, getString(R.string.pl_add_to), entries)
+    }
+
+    private fun shareCurrent() {
+        try {
+            val send = Intent(Intent.ACTION_SEND).setType("audio/*")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse(curUri()))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, getString(R.string.menu_share)))
+        } catch (_: Exception) {}
+    }
+
+    private fun setCurrentTopic() {
+        val name = curName()
+        val field = android.widget.EditText(this).apply {
+            hint = getString(R.string.topic_hint); setSingleLine()
+            setText(OrganizeStore.manualTopic(this@PlayerActivity, name) ?: "")
+            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+        }
+        val parts = GlassDialog.build(this, getString(R.string.topic_set), getString(R.string.topic_set_msg),
+            getString(android.R.string.ok), { OrganizeStore.setManualTopic(this, name, field.text.toString()) },
+            getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
+    private fun showSleepMenu() {
+        val list = mutableListOf<GlassMenu.Entry>()
+        for (m in intArrayOf(10, 15, 30, 45, 60, 90)) list.add(GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.sleep_min, m)) {
+            PlaybackBridge.setSleep(m)
+            Toast.makeText(this, getString(R.string.sleep_set, m), Toast.LENGTH_SHORT).show()
+        })
+        if (PlaybackBridge.sleepEndsAt > 0) list.add(GlassMenu.Entry(R.drawable.ic_close, getString(R.string.sleep_off), true) { PlaybackBridge.setSleep(0) })
+        GlassMenu.show(this, getString(R.string.sleep_timer), list)
+    }
+
+    // ---- queue (up next): tap to play, drag the handle to reorder, swipe left to remove
+
+    private fun syncQueue() {
+        PlaybackBridge.queueUris = queueUris; PlaybackBridge.queueNames = queueNames; PlaybackBridge.queueIdx = queueIdx
+        shuffleLeft.clear(); history.clear()
+        navRefresh()
+    }
+
+    private fun moveQueue(from: Int, to: Int) {
+        if (from == to || from !in queueUris.indices || to !in queueUris.indices) return
+        val u = queueUris.toMutableList(); val n = queueNames.toMutableList()
+        u.add(to, u.removeAt(from)); if (n.size > from) n.add(to.coerceAtMost(n.size), n.removeAt(from))
+        var cur = queueIdx
+        if (from == cur) cur = to
+        else if (from < cur && to >= cur) cur--
+        else if (from > cur && to <= cur) cur++
+        queueUris = u; queueNames = n; queueIdx = cur
+        syncQueue()
+    }
+
+    private fun removeQueue(pos: Int) {
+        if (pos !in queueUris.indices || pos == queueIdx) return
+        val u = queueUris.toMutableList(); val n = queueNames.toMutableList()
+        u.removeAt(pos); if (pos < n.size) n.removeAt(pos)
+        if (pos < queueIdx) queueIdx--
+        queueUris = u; queueNames = n
+        syncQueue()
+    }
+
+    private class QVH(val row: LinearLayout, val img: ImageView, val t: TextView, val handle: ImageView) : RecyclerView.ViewHolder(row)
+
+    private fun showQueue() {
+        val root = rootView ?: return
+        queueSheet?.let { root.removeView(it); queueSheet = null; queueAdapter = null; return }
+        if (queueUris.isEmpty()) { Toast.makeText(this, R.string.queue_none, Toast.LENGTH_LONG).show(); return }
+        val r = px(28).toFloat()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; isClickable = true
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(px(1), 0x44FFFFFF)
+            }
+            setPadding(px(16), px(12), px(16), px(18))
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val count = TextView(this).apply { textSize = 13f; setTextColor(0xFFE9DDD0.toInt()) }
+        head.addView(TextView(this).apply {
+            text = getString(R.string.queue_title); textSize = 22f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(count)
+        head.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_close); setColorFilter(Color.WHITE); setPadding(px(10), px(10), px(10), px(10))
+            setOnClickListener { showQueue() }
+        }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
+        sheet.addView(head)
+        fun updCount() { count.text = queueUris.size.toString() }
+        updCount()
+        val rv = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@PlayerActivity); overScrollMode = View.OVER_SCROLL_NEVER }
+        lateinit var touch: ItemTouchHelper
+        val adapter = object : RecyclerView.Adapter<QVH>() {
+            override fun getItemCount() = queueUris.size
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): QVH {
+                val img = ImageView(this@PlayerActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
+                    setBackgroundResource(R.drawable.tile_orange)
+                }
+                val t = TextView(this@PlayerActivity).apply {
+                    textSize = 15.5f; paint.isFakeBoldText = true; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }
+                val handle = ImageView(this@PlayerActivity).apply {
+                    setImageResource(R.drawable.ic_order); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
+                }
+                val row = LinearLayout(this@PlayerActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = RecyclerView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setPadding(px(4), px(6), px(4), px(6))
+                }
+                row.addView(img, LinearLayout.LayoutParams(px(54), px(54)))
+                row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(12); marginEnd = px(6) })
+                row.addView(handle, LinearLayout.LayoutParams(px(44), px(44)))
+                return QVH(row, img, t, handle)
+            }
+            override fun onBindViewHolder(h: QVH, pos: Int) {
+                val u = queueUris[pos]
+                val nm = queueNames.getOrNull(pos) ?: ""
+                val cur = pos == queueIdx
+                h.t.text = (if (cur) "\u25B6  " else "") + nm.substringBeforeLast('.', nm)
+                h.t.setTextColor(if (cur) 0xFFD9BC90.toInt() else Color.WHITE)
+                h.row.setBackgroundColor(if (cur) 0x22D9BC90 else 0)
+                h.img.tag = u
+                h.img.setImageDrawable(null)
+                artExec.execute {
+                    val bmp = try { Covers.loadCover(this@PlayerActivity, Uri.parse(u), nm, 160) } catch (_: Exception) { null }
+                    if (bmp != null) runOnUiThread { if (h.img.tag == u) h.img.setImageBitmap(bmp) }
+                }
+                h.row.setOnClickListener { val i = h.bindingAdapterPosition; if (i >= 0) playAt(i, true) }
+                h.row.setOnLongClickListener {
+                    val i = h.bindingAdapterPosition
+                    if (i >= 0) GlassMenu.show(this@PlayerActivity, nm, listOf(
+                        GlassMenu.Entry(R.drawable.ic_next, getString(R.string.queue_play_next)) {
+                            if (i != queueIdx) { val to = if (i > queueIdx) queueIdx + 1 else queueIdx; moveQueue(i, to); notifyDataSetChanged() }
+                        },
+                        GlassMenu.Entry(R.drawable.ic_order, getString(R.string.queue_move_end)) {
+                            if (i != queueIdx) { moveQueue(i, queueUris.size - 1); notifyDataSetChanged() }
+                        },
+                        GlassMenu.Entry(R.drawable.ic_close, getString(R.string.queue_remove), true) {
+                            if (i == queueIdx) Toast.makeText(this@PlayerActivity, R.string.queue_cant_remove, Toast.LENGTH_SHORT).show()
+                            else { removeQueue(i); notifyDataSetChanged(); updCount() }
+                        }))
+                    true
+                }
+                h.handle.setOnTouchListener { _, ev ->
+                    if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) touch.startDrag(h)
+                    false
+                }
+            }
+        }
+        val red = android.graphics.Paint().apply { color = 0x99C4564A.toInt() }
+        touch = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, ItemTouchHelper.LEFT) {
+            override fun isLongPressDragEnabled() = false
+            override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+                val a = vh.bindingAdapterPosition; val b = target.bindingAdapterPosition
+                if (a < 0 || b < 0) return false
+                moveQueue(a, b); adapter.notifyItemMoved(a, b); return true
+            }
+            override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {
+                val pos = vh.bindingAdapterPosition; if (pos < 0) return
+                if (pos == queueIdx || queueUris.size < 2) {
+                    adapter.notifyItemChanged(pos)
+                    Toast.makeText(this@PlayerActivity, R.string.queue_cant_remove, Toast.LENGTH_SHORT).show()
+                    return
+                }
+                removeQueue(pos); adapter.notifyItemRemoved(pos); updCount()
+            }
+            override fun onChildDraw(c: android.graphics.Canvas, rv: RecyclerView, vh: RecyclerView.ViewHolder, dX: Float, dY: Float, state: Int, active: Boolean) {
+                if (dX < 0) c.drawRect(vh.itemView.right + dX, vh.itemView.top.toFloat(), vh.itemView.right.toFloat(), vh.itemView.bottom.toFloat(), red)
+                super.onChildDraw(c, rv, vh, dX, dY, state, active)
+            }
+        })
+        rv.adapter = adapter
+        touch.attachToRecyclerView(rv)
+        queueAdapter = adapter
+        sheet.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = px(6) })
+        // Bottom row: repeat one, repeat all, shuffle (the open one is filled).
+        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val defs = listOf(Triple(MODE_REPEAT, R.drawable.ic_repeat, R.string.mode_repeat), Triple(MODE_ALL, R.drawable.ic_repeat, R.string.mode_repeat_all),
+            Triple(MODE_SHUFFLE, R.drawable.ic_shuffle, R.string.mode_shuffle))
+        val views = mutableListOf<Pair<Int, LinearLayout>>()
+        fun paintBtns() {
+            val m = playMode()
+            for ((mode, v) in views) {
+                val on = m == mode
+                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) 0xFFD9BC90.toInt() else 0x22FFFFFF) }
+                val fg = if (on) 0xFF2A1F14.toInt() else Color.WHITE
+                (v.getChildAt(0) as ImageView).setColorFilter(fg); (v.getChildAt(1) as TextView).setTextColor(fg)
+            }
+        }
+        for ((mode, ic, lab) in defs) {
+            val v = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
+                setOnClickListener {
+                    savePlayMode(if (playMode() == mode) MODE_ORDER else mode); paintBtns(); modeRefresh()
+                }
+            }
+            v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(20), px(20)))
+            v.addView(TextView(this).apply { text = getString(lab); textSize = 12.5f; maxLines = 1; paint.isFakeBoldText = true },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+            views.add(mode to v)
+            btns.addView(v, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
+        }
+        paintBtns()
+        sheet.addView(btns, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+        queueSheet = sheet
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(96) })
+        rv.scrollToPosition((queueIdx - 1).coerceAtLeast(0))
     }
 
     /** Highlights the current synced line and keeps it in view. */
@@ -813,10 +1353,12 @@ class PlayerActivity : AppCompatActivity() {
         times.addView(rem, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         panel.addView(times)
 
-        val controls = LinearLayout(this).apply {
+        fun row() = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
+        val controls = row()
+        val extra = row()
         var speedIdx = 0
         val speed = TextView(this).apply {
             text = "1x"; textSize = 13f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
@@ -827,16 +1369,21 @@ class PlayerActivity : AppCompatActivity() {
                 text = SPEEDS[speedIdx].toString().removeSuffix(".0") + "x"
             }
         }
-        fun skip(dir: Int): View {
+        fun skip(dir: Int, ms: Long, label: String): View {
             val f = FrameLayout(this).apply {
-                setOnClickListener { p.seekTo((p.currentPosition + dir * 10_000L).coerceIn(0, p.duration.coerceAtLeast(0))) }
+                isClickable = true
+                contentDescription = (if (dir > 0) "+" else "-") + label
+                setOnClickListener {
+                    val d = if (p.duration > 0) p.duration else Long.MAX_VALUE
+                    p.seekTo((p.currentPosition + dir * ms).coerceIn(0, d))
+                }
             }
             f.addView(ImageView(this).apply {
                 setImageResource(R.drawable.ic_replay); setColorFilter(Color.WHITE)
                 scaleX = if (dir > 0) -1f else 1f
             }, FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
             f.addView(TextView(this).apply {
-                text = "10"; textSize = 8f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+                text = label; textSize = if (label.length > 2) 7f else 8f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
             }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = px(2) })
             return f
         }
@@ -847,68 +1394,79 @@ class PlayerActivity : AppCompatActivity() {
                 intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
         }
-        var repeat = p.repeatMode == Player.REPEAT_MODE_ONE
-        val rep = ImageView(this).apply {
-            setImageResource(R.drawable.ic_repeat)
-            setColorFilter(if (repeat) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
-            setPadding(px(6), px(6), px(6), px(6))
-            setOnClickListener {
-                repeat = !repeat
-                p.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                setColorFilter(if (repeat) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
-            }
-        }
         fun navBtn(res: Int, desc: Int, pick: () -> Int): ImageView = ImageView(this).apply {
             setImageResource(res); setColorFilter(Color.WHITE)
             setPadding(px(7), px(7), px(7), px(7))
             contentDescription = getString(desc)
-            setOnClickListener { val i = pick(); if (i >= 0) playAt(i, res == R.drawable.ic_next) }
-        }
-        controls.addView(speed, LinearLayout.LayoutParams(0, px(40), 1f))
-        var prevBtn: ImageView? = null
-        var nextBtn: ImageView? = null
-        if (video) {
-            prevBtn = navBtn(R.drawable.ic_prev, R.string.player_prev) { manualPrev() }
-            controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
-        }
-        controls.addView(skip(-1), LinearLayout.LayoutParams(0, px(40), 1f))
-        controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
-        controls.addView(skip(1), LinearLayout.LayoutParams(0, px(40), 1f))
-        if (video) {
-            nextBtn = navBtn(R.drawable.ic_next, R.string.player_next) { manualNext() }
-            controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
-            val pb = prevBtn!!; val nb = nextBtn!!
-            navRefresh = {
-                // Dimmed when there is nothing before / after in the list the video was opened from.
-                pb.alpha = if (queueIdx > 0 || history.isNotEmpty()) 1f else 0.35f
-                nb.alpha = if (queueIdx >= 0 && (queueIdx + 1 < queueUris.size || (playMode() == MODE_SHUFFLE && queueUris.size > 1))) 1f else 0.35f
+            setOnClickListener {
+                if (res == R.drawable.ic_prev && p.currentPosition > 3000) { p.seekTo(0); return@setOnClickListener }
+                val i = pick(); if (i >= 0) playAt(i, res == R.drawable.ic_next)
             }
+        }
+        val prevBtn = navBtn(R.drawable.ic_prev, R.string.player_prev) { manualPrev() }
+        val nextBtn = navBtn(R.drawable.ic_next, R.string.player_next) { manualNext() }
+        // Shuffle switch: on = random order, off = in order.
+        val shuffleBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_shuffle)
+            setPadding(px(8), px(8), px(8), px(8))
+            contentDescription = getString(R.string.mode_shuffle)
+        }
+        // One button for repeat one / in order / repeat all / shuffle / play once, same as the video player had.
+        val cycle = intArrayOf(MODE_ORDER, MODE_ALL, MODE_REPEAT, MODE_SHUFFLE, MODE_ONCE)
+        val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once, R.drawable.ic_repeat)
+        val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once, R.string.mode_repeat_all)
+        val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
+        val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            isClickable = true; isFocusable = true
+        }
+        box.addView(icon, LinearLayout.LayoutParams(px(20), px(20)))
+        box.addView(label, LinearLayout.LayoutParams(-2, -2))
+        fun refreshMode() {
+            val m = playMode()
+            icon.setImageResource(icons[m]); label.setText(labels[m])
+            box.contentDescription = getString(labels[m])
+            shuffleBtn.setColorFilter(if (m == MODE_SHUFFLE) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
+            p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             navRefresh()
         }
-        if (video) {
-            val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once)
-            val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once)
-            val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
-            val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                isClickable = true; isFocusable = true
-            }
-            box.addView(icon, LinearLayout.LayoutParams(px(20), px(20)))
-            box.addView(label, LinearLayout.LayoutParams(-2, -2))
-            fun refreshMode() {
-                val m = playMode()
-                icon.setImageResource(icons[m]); label.setText(labels[m])
-                box.contentDescription = getString(labels[m])
-                p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            }
-            refreshMode()
-            box.setOnClickListener { savePlayMode((playMode() + 1) % 4); refreshMode() }
-            controls.addView(box, LinearLayout.LayoutParams(0, px(40), 1f))
-        } else {
-            controls.addView(rep, LinearLayout.LayoutParams(0, px(40), 1f))
+        box.setOnClickListener { savePlayMode(cycle[(cycle.indexOf(playMode()) + 1) % cycle.size]); refreshMode() }
+        shuffleBtn.setOnClickListener { savePlayMode(if (playMode() == MODE_SHUFFLE) MODE_ORDER else MODE_SHUFFLE); refreshMode() }
+        navRefresh = {
+            // Dimmed when there is nothing before / after in the list the file was opened from.
+            prevBtn.alpha = if (queueIdx > 0 || history.isNotEmpty() || p.currentPosition > 3000) 1f else 0.35f
+            val m = playMode()
+            nextBtn.alpha = if (queueIdx >= 0 && (queueIdx + 1 < queueUris.size || ((m == MODE_SHUFFLE || m == MODE_ALL) && queueUris.size > 1))) 1f else 0.35f
         }
+        // Row 1: shuffle (video) or repeat/mode (songs), previous, play/pause, next, repeat/mode (video) or queue (songs).
+        val queueBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_order); setColorFilter(Color.WHITE); setPadding(px(8), px(8), px(8), px(8))
+            contentDescription = getString(R.string.queue_title)
+            setOnClickListener { showQueue() }
+        }
+        controls.addView(if (video) shuffleBtn else box, LinearLayout.LayoutParams(0, px(40), 1f))
+        controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+        controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
+        controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+        controls.addView(if (video) box else queueBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+        modeRefresh = { refreshMode() }
+        // Row 2: speed, 10 minutes back, 10 seconds back, 10 seconds forward, 10 minutes forward, stop.
+        val stop = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close); setColorFilter(Color.WHITE)
+            setPadding(px(9), px(9), px(9), px(9))
+            contentDescription = getString(R.string.bg_stop)
+            setOnClickListener { p.pause(); p.seekTo(0); finish() }
+        }
+        extra.addView(speed, LinearLayout.LayoutParams(0, px(40), 1f))
+        extra.addView(skip(-1, 600_000L, "10m"), LinearLayout.LayoutParams(0, px(40), 1f))
+        extra.addView(skip(-1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
+        extra.addView(skip(1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
+        extra.addView(skip(1, 600_000L, "10m"), LinearLayout.LayoutParams(0, px(40), 1f))
+        extra.addView(stop, LinearLayout.LayoutParams(0, px(40), 1f))
+        refreshMode()
         panel.addView(controls, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
+        panel.addView(extra, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
             .apply { setMargins(px(14), 0, px(14), px(28)) })
         panelRef = panel
@@ -989,8 +1547,59 @@ class PlayerActivity : AppCompatActivity() {
                 p.setPlaybackSpeed(holdPrev)
                 holdInd.visibility = View.GONE
             }
+            // Swipe gestures: up/down on the left half = brightness, on the right half = volume, sideways = seek.
+            val gestInd = TextView(this).apply {
+                textSize = 15f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+                setPadding(px(16), px(8), px(16), px(8)); background = glass(18); visibility = View.GONE
+            }
+            root.addView(gestInd, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(160) })
+            val audioMgr = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            var gMode = 0
+            var seekStart = 0L
+            var seekTarget = 0L
+            var volAcc = 0f
+            var briNow = -1f
+            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+            fun endGesture() {
+                if (gMode == 3) p.seekTo(seekTarget)
+                gMode = 0
+                gestInd.animate().cancel()
+                gestInd.animate().alpha(0f).setStartDelay(350).setDuration(200).withEndAction { gestInd.visibility = View.GONE }.start()
+            }
             val gestures = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: android.view.MotionEvent) = true
+                override fun onDown(e: android.view.MotionEvent): Boolean { gMode = 0; return true }
+                override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
+                    if (e1 == null || holding) return false
+                    val mx = e2.x - e1.x; val my = e2.y - e1.y
+                    if (gMode == 0) {
+                        if (Math.abs(mx) > slop * 2 && Math.abs(mx) > Math.abs(my)) { gMode = 3; seekStart = p.currentPosition }
+                        else if (Math.abs(my) > slop * 2) {
+                            gMode = if (e1.x < pv.width / 2f) 1 else 2
+                            briNow = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                            volAcc = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()
+                        } else return false
+                        gestInd.animate().cancel(); gestInd.alpha = 1f; gestInd.visibility = View.VISIBLE
+                    }
+                    when (gMode) {
+                        1 -> {
+                            briNow = (briNow + dy / pv.height * 1.3f).coerceIn(0.02f, 1f)
+                            window.attributes = window.attributes.apply { screenBrightness = briNow }
+                            gestInd.text = "\u2600  " + Math.round(briNow * 100) + "%"
+                        }
+                        2 -> {
+                            val max = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                            volAcc = (volAcc + dy / pv.height * max * 1.3f).coerceIn(0f, max.toFloat())
+                            audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(volAcc), 0)
+                            gestInd.text = "\u266A  " + Math.round(volAcc * 100f / max) + "%"
+                        }
+                        3 -> {
+                            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                            seekTarget = (seekStart + (mx / pv.width * 120_000L).toLong()).coerceIn(0L, dur)
+                            gestInd.text = clock(seekTarget) + "  (" + (if (seekTarget >= seekStart) "+" else "-") + Math.abs((seekTarget - seekStart) / 1000) + " s)"
+                        }
+                    }
+                    return true
+                }
                 override fun onLongPress(e: android.view.MotionEvent) {
                     if (holding) return
                     holding = true
@@ -1024,7 +1633,7 @@ class PlayerActivity : AppCompatActivity() {
             })
             pv.setOnTouchListener { v, ev ->
                 val handled = gestures.onTouchEvent(ev)
-                if (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL) endHold()
+                if (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL) { endHold(); if (gMode != 0) endGesture() }
                 if (ev.action == android.view.MotionEvent.ACTION_UP) v.performClick()
                 handled
             }
@@ -1035,6 +1644,24 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private var topRef: View? = null
+
+    private fun enterPip() {
+        try {
+            val pv = playerView
+            val vs = player?.videoSize
+            val ratio = if (vs != null && vs.width > 0 && vs.height > 0) android.util.Rational(vs.width, vs.height) else android.util.Rational(16, 9)
+            val r = if (ratio.toFloat() > 2.39f || ratio.toFloat() < 0.42f) android.util.Rational(16, 9) else ratio
+            if (pv != null) enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(r).build())
+        } catch (_: Exception) {}
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) { panelRef?.visibility = View.GONE; topRef?.visibility = View.GONE }
+        else { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
+    }
+
     override fun onStart() {
         super.onStart()
         // Back on screen: the in-app controls take over from the notification.
@@ -1043,6 +1670,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (queueSheet != null) { showQueue(); return }
         if (AppLock.locked()) { moveTaskToBack(true); return }
         super.onBackPressed()
     }
@@ -1055,6 +1683,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        PlaybackBridge.screenOpen = false
+        stopViz()
+        handler.removeCallbacks(fadeRun)
         ticker?.let { handler.removeCallbacks(it) }
         playerView?.player = null
         // Music (and audio-only video) keeps playing when the screen closes: the mini-player in the Player tab
@@ -1063,6 +1694,7 @@ class PlayerActivity : AppCompatActivity() {
         if (!keepPlaying) {
             stopService(Intent(this, PlaybackService::class.java))
             PlaybackBridge.player = null
+            PlaybackBridge.releaseEffects()
             player?.release()
         }
         player = null

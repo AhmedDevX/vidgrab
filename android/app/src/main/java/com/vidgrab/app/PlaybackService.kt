@@ -25,6 +25,64 @@ object PlaybackBridge {
     @Volatile var queueUris: List<String> = emptyList()
     @Volatile var queueNames: List<String> = emptyList()
     @Volatile var queueIdx: Int = -1
+    /** True while the full player screen is open; it then handles "next song" itself. */
+    @Volatile var screenOpen: Boolean = false
+
+    @Volatile var eq: android.media.audiofx.Equalizer? = null
+    @Volatile var bass: android.media.audiofx.BassBoost? = null
+    @Volatile var loud: android.media.audiofx.LoudnessEnhancer? = null
+    fun releaseEffects() {
+        try { eq?.release() } catch (_: Exception) {}
+        try { bass?.release() } catch (_: Exception) {}
+        try { loud?.release() } catch (_: Exception) {}
+        eq = null; bass = null; loud = null
+    }
+
+    private val sleepHandler = Handler(Looper.getMainLooper())
+    private var sleepRun: Runnable? = null
+    @Volatile var sleepEndsAt: Long = 0L
+
+    /** Pauses the music after [minutes] (0 = cancel). Lives here so it still fires when the player screen is closed. */
+    fun setSleep(minutes: Int) {
+        sleepRun?.let { sleepHandler.removeCallbacks(it) }
+        sleepRun = null; sleepEndsAt = 0L
+        if (minutes <= 0) return
+        sleepEndsAt = System.currentTimeMillis() + minutes * 60_000L
+        val r = Runnable { try { player?.pause() } catch (_: Exception) {}; sleepEndsAt = 0L }
+        sleepRun = r
+        sleepHandler.postDelayed(r, minutes * 60_000L)
+    }
+}
+
+/** Which song comes next, for the background service (the player screen has the same rules). Modes follow the
+ *  player's switches: repeat one, in order, shuffle, play once, repeat all. */
+object PlayQueue {
+    private val left = mutableListOf<Int>()
+    private var leftFor: List<String>? = null
+
+    fun mode(c: android.content.Context): Int {
+        val p = c.getSharedPreferences("vidgrab_settings", android.content.Context.MODE_PRIVATE)
+        return when {
+            p.getBoolean("loop_video", false) -> 0
+            !p.getBoolean("autoplay_next", true) -> 3
+            p.getBoolean("play_shuffle", false) -> 2
+            p.getBoolean("loop_all", false) -> 4
+            else -> 1
+        }
+    }
+
+    /** Next index, or -1 to stop. [manual] = the user pressed Next (so Play once still moves on). */
+    fun next(c: android.content.Context, idx: Int, queue: List<String>, manual: Boolean): Int {
+        if (idx < 0 || queue.isEmpty()) return -1
+        val m = mode(c)
+        if (m == 2) {
+            if (queue.size < 2) return -1
+            if (leftFor !== queue || left.isEmpty()) { leftFor = queue; left.clear(); left.addAll(queue.indices.filter { it != idx }.shuffled()) }
+            return left.removeAt(0)
+        }
+        if (idx + 1 < queue.size) return if (m == 3 && !manual) -1 else idx + 1
+        return if (m == 4) 0 else -1
+    }
 }
 
 /** Keeps audio playing when the app is off screen or the phone is locked, and shows a media notification with
@@ -46,7 +104,15 @@ class PlaybackService : Service() {
     @Volatile private var artFor: String = ""
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = refresh()
-        override fun onPlaybackStateChanged(state: Int) = refresh()
+        override fun onPlaybackStateChanged(state: Int) {
+            refresh()
+            // The player screen is closed and the song ended: carry on with the playlist (it used to stop here).
+            if (state == Player.STATE_ENDED && !PlaybackBridge.screenOpen) {
+                val q = PlaybackBridge.queueUris
+                val n = PlayQueue.next(this@PlaybackService, PlaybackBridge.queueIdx, q, false)
+                if (n >= 0) playIndex(n)
+            }
+        }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = refresh()
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = refresh()
     }
@@ -82,8 +148,16 @@ class PlaybackService : Service() {
     private fun skip(delta: Int) {
         val p = PlaybackBridge.player ?: return
         val q = PlaybackBridge.queueUris
-        val i = PlaybackBridge.queueIdx + delta
+        if (delta < 0 && p.currentPosition > 3000) { p.seekTo(0); return }
+        val i = if (delta > 0) PlayQueue.next(this, PlaybackBridge.queueIdx, q, true) else PlaybackBridge.queueIdx - 1
         if (q.isEmpty() || i < 0 || i >= q.size) return
+        playIndex(i)
+    }
+
+    private fun playIndex(i: Int) {
+        val p = PlaybackBridge.player ?: return
+        val q = PlaybackBridge.queueUris
+        if (i < 0 || i >= q.size) return
         val label = PlaybackBridge.queueNames.getOrNull(i) ?: ""
         PlaybackBridge.title = label
         PlaybackBridge.uri = q[i]
