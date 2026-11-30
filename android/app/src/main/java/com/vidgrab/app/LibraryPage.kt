@@ -66,6 +66,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     // Multi-select: long-press a row to start, tap rows to add or remove.
     private var selecting = false
     private val selected = linkedSetOf<String>()
+    private lateinit var selAddPl: Button
+    private lateinit var selFav: Button
+    private lateinit var selTopic: Button
+    private lateinit var selMore: LinearLayout
     /** Visual updater of every row currently on screen, by file address: lets a tap change one row without rebuilding the list. */
     private val rowRefs = HashMap<String, (Boolean) -> Unit>()
     private lateinit var selBar: LinearLayout
@@ -338,6 +342,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
         selShare = selBtn(R.string.menu_share) { shareSelected() }
         selExport = selBtn(R.string.export_do) { exportSelectedNow() }.apply { visibility = View.GONE }
+        selAddPl = selBtn(R.string.pl_add_to) { addSelectedToPlaylist() }
+        selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
+        selTopic = selBtn(R.string.topic_set) { setSelectedTopic() }
+        for (b in listOf(selAddPl, selFav, selTopic)) b.textSize = 12.5f
         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
             setTextColor(0xFFF1E3CC.toInt())
             background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
@@ -352,6 +360,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         for (b in listOf(btnAll, selShare, selRestoreOrTrash, selDeleteForever, selExport))
             selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+        selMore = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        for (b in listOf(selAddPl, selFav, selTopic))
+            selMore.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+        selBar.addView(selMore, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
         root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
         })
@@ -456,14 +468,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (i < 0) return
         val n = (i + step).coerceIn(0, hubChips.size - 1)
         if (n == i) return
-        hubView = hubChips[n].second
-        openKey = null; openPlaylist = null
-        render()
+        if (swiping) return
+        swiping = true
         val d = context.resources.displayMetrics.density
-        list.translationX = dir * 48 * d
-        list.alpha = 0.3f
-        list.animate().translationX(0f).alpha(1f).setDuration(160).start()
+        // Slide the old page out first, then draw the new one and slide it in; the heavy drawing happens
+        // while the list is invisible, so the motion itself stays light.
+        list.animate().cancel()
+        list.animate().translationX(-dir * 56 * d).alpha(0f).setDuration(90).withEndAction {
+            hubView = hubChips[n].second
+            openKey = null; openPlaylist = null
+            (list.parent as? ScrollView)?.scrollTo(0, 0)
+            render()
+            list.translationX = dir * 56 * d
+            list.animate().translationX(0f).alpha(1f).setDuration(150)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .withEndAction { swiping = false }.start()
+        }.start()
     }
+    private var swiping = false
 
     /** Large glass button for the Player tab pages. [wide] = icon beside the text across the page; otherwise a
      *  taller card meant to sit next to a second one (weight 1 each). */
@@ -693,6 +715,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selCount.text = context.getString(R.string.sel_count, selected.size)
         selRestoreOrTrash.text = context.getString(if (showTrash) R.string.lib_restore else R.string.lib_delete)
         selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
+        selMore.visibility = if (showTrash) View.GONE else View.VISIBLE
         if (inPlaylists && !showTrash) { renderPlaylists(dp, sub, primary); return }
         val favs = if (favOnly) Favs.all(context) else emptySet()
         if (shortsOnly && !showTrash && !shortsLoading) {
@@ -827,6 +850,52 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         parts.dialog.show()
     }
 
+    /** Selection bar: add every selected file to one playlist (existing or a new one). */
+    private fun addSelectedToPlaylist() {
+        val files = selectedItems().filter { !showTrash }
+        if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
+        val uris = files.map { it.uri }
+        fun done(name: String) {
+            val n = Playlists.addMany(context, name, uris)
+            Toast.makeText(context, if (n > 0) context.getString(R.string.pl_added, name) + " (" + n + ")"
+                else context.getString(R.string.pl_already), Toast.LENGTH_SHORT).show()
+            selecting = false; exportMode = false; selected.clear(); render()
+        }
+        val entries = Playlists.load(context).map { pl ->
+            GlassMenu.Entry(R.drawable.ic_note, pl.name) { done(pl.name) }
+        } + GlassMenu.Entry(R.drawable.ic_check, context.getString(R.string.pl_new)) {
+            newPlaylistDialog { n -> done(n) }
+        }
+        GlassMenu.show(context, context.getString(R.string.pl_add_to), entries)
+    }
+
+    /** Selection bar: every selected file to Favourites. */
+    private fun addSelectedToFavorites() {
+        val files = selectedItems()
+        if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
+        Favs.addMany(context, files.map { it.uri })
+        Toast.makeText(context, context.getString(R.string.fav_add) + " (" + files.size + ")", Toast.LENGTH_SHORT).show()
+        selecting = false; exportMode = false; selected.clear(); render()
+    }
+
+    /** Selection bar: put every selected file into one topic (classification folder). */
+    private fun setSelectedTopic() {
+        val files = selectedItems()
+        if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
+        val field = EditText(context).apply {
+            hint = context.getString(R.string.topic_hint); setSingleLine()
+            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+        }
+        val parts = GlassDialog.build(context, context.getString(R.string.topic_set), context.getString(R.string.topic_set_msg),
+            context.getString(android.R.string.ok), {
+                files.forEach { OrganizeStore.setManualTopic(context, it.name, field.text.toString()) }
+                selecting = false; exportMode = false; selected.clear(); render()
+            },
+            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
     private fun addToPlaylist(item: LibItem) {
         val all = Playlists.load(context)
         val entries = all.map { pl ->
@@ -879,6 +948,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selShare.visibility = if (ex) View.GONE else View.VISIBLE
         selRestoreOrTrash.visibility = if (ex) View.GONE else View.VISIBLE
         selExport.visibility = if (ex) View.VISIBLE else View.GONE
+        selMore.visibility = if (ex) View.GONE else View.VISIBLE
         typeBar.visibility = View.VISIBLE
         emptyTrashBtn.visibility = View.GONE
         showTrash = false
@@ -1052,7 +1122,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  hundreds or thousands of files opens at once instead of building every row first. */
     private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int) {
         pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub
-        addMoreRows(30)
+        addMoreRows(16)
     }
 
     private fun addMoreRows(n: Int = 40) {

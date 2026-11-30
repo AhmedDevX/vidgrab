@@ -20,6 +20,11 @@ object Favs {
         p(c).edit().putStringSet(KEY, s).apply()
         return added
     }
+    /** Adds many files with one write. */
+    fun addMany(c: Context, uris: List<Uri>) {
+        val s = HashSet(all(c)); uris.forEach { s.add(it.toString()) }
+        p(c).edit().putStringSet(KEY, s).apply()
+    }
     fun move(c: Context, from: Uri, to: Uri) {
         val s = HashSet(all(c))
         if (s.remove(from.toString())) { s.add(to.toString()); p(c).edit().putStringSet(KEY, s).apply() }
@@ -67,6 +72,17 @@ object Playlists {
         if (uri.toString() in pl.items) return false
         save(c, all.map { if (it.name == name) Pl(it.name, it.items + uri.toString()) else it })
         return true
+    }
+
+    /** Adds many files with one read and one write. Returns how many were new to the playlist. */
+    fun addMany(c: Context, name: String, uris: List<Uri>): Int {
+        val all = load(c)
+        val pl = all.firstOrNull { it.name == name } ?: return 0
+        val have = pl.items.toHashSet()
+        val fresh = uris.map { it.toString() }.filter { have.add(it) }
+        if (fresh.isEmpty()) return 0
+        save(c, all.map { if (it.name == name) Pl(it.name, it.items + fresh) else it })
+        return fresh.size
     }
 
     fun remove(c: Context, name: String, uri: Uri) {

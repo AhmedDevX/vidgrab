@@ -2,6 +2,11 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.11
+- The app name is VidGrab again (فيدجراب in Arabic): launcher label, screens, help, notifications and What's new. Nothing else changed: package id, Download/VidGrab folder, saved data and the repo URL were never renamed, so updates install over the current app.
+- Selection bar: new buttons Add to playlist (existing or new), Add to favorites and Set topic (classification folder) act on all selected files at once, next to Share, Delete and Select all.
+- Swiping between Player pages is lighter: the old page slides out, the new page is drawn while it is hidden and slides in, and a page draws only its first rows at first.
+
 ## v1.5.10
 - Player tab opens much faster: the file list is read in the background, a tab that is not on screen is not redrawn, and long lists draw their first rows at once and the rest while you scroll.
 - Selecting files no longer redraws the whole list on every tap, so every row responds the same way, and Select all is instant.

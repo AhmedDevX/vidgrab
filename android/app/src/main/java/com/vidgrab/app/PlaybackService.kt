@@ -63,7 +63,7 @@ class PlaybackService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     private fun ensureSession(): MediaSessionCompat {
-        val s = session ?: MediaSessionCompat(this, "alazoqi").apply {
+        val s = session ?: MediaSessionCompat(this, "vidgrab").apply {
             setSessionActivity(openIntent())
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() { PlaybackBridge.player?.play() }
