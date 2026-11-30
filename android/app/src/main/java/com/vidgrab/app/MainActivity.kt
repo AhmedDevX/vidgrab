@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
     private var sendMode = "nearby"
     private var nearbySender: NearbySender? = null
     private var nearbyPeers = listOf<NearbyPeer>()
-    private var codeDialog: AlertDialog? = null
+    private var codeDialog: android.app.Dialog? = null
     private var pendingNearbyAction: (() -> Unit)? = null
     private var onNearbyDenied: (() -> Unit)? = null
 
@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
     private var devices = listOf<DiscoveredDevice>()
     private var pickedUris = listOf<Uri>()
     private var receiving = false
-    private var offerDialog: AlertDialog? = null
+    private var offerDialog: android.app.Dialog? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var directUrl: String? = null
     private val qualityRows = mutableListOf<QualityRow>()
@@ -180,6 +180,23 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private var dlFolderRefresh: (() -> Unit)? = null
+    private val pickDlFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            contentResolver.takePersistableUriPermission(uri, rw)
+        } catch (_: Exception) {
+            toast(getString(R.string.dlset_folder_fail)); return@registerForActivityResult
+        }
+        DlPrefs.treeUri(this)?.let { old ->
+            if (old != uri.toString()) try { contentResolver.releasePersistableUriPermission(Uri.parse(old), rw) } catch (_: Exception) {}
+        }
+        DlPrefs.setTreeUri(this, uri.toString())
+        dlFolderRefresh?.invoke()
+        library?.refresh()
     }
 
     private val pickFiles =
@@ -350,7 +367,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
+    override fun onStart() {
+        super.onStart()
+        AppLock.onStart(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onStop(this)
+    }
+
     override fun onBackPressed() {
+        if (AppLock.locked()) { moveTaskToBack(true); return }
         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
         if (onBrowse) {
             if (browser?.onBack() == true) return
@@ -798,6 +826,206 @@ class MainActivity : AppCompatActivity() {
         return card
     }
 
+    /** Settings > App lock: optional, phone fingerprint / screen lock or an own PIN. */
+    private fun buildAppLockCard(col: LinearLayout): View {
+        val dp = resources.displayMetrics.density
+        val (card, inner) = newOptionsCard(col)
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
+        }
+        val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tx.addView(TextView(this).apply {
+            text = getString(R.string.lock_switch); textSize = 17f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(this@MainActivity))
+        })
+        val status = TextView(this).apply {
+            textSize = 13f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (2 * dp).toInt(), 0, 0)
+        }
+        tx.addView(status)
+        line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (12 * dp).toInt() })
+        val sw = androidx.appcompat.widget.SwitchCompat(this).apply { isSaveEnabled = false }
+        line.addView(sw)
+        inner.addView(line)
+        val change = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(R.string.lock_change_pin); isAllCaps = false
+        }
+        inner.addView(change, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+        fun refresh() {
+            val on = AppLock.enabled(this)
+            sw.isChecked = on
+            status.text = getString(when {
+                !on -> R.string.lock_hint
+                AppLock.method(this) == "pin" -> R.string.lock_method_pin
+                else -> R.string.lock_method_phone
+            })
+            change.visibility = if (on && AppLock.method(this) == "pin") View.VISIBLE else View.GONE
+        }
+        change.setOnClickListener { AppLock.askPin(this) { AppLock.setPinDialog(this) { toast(getString(R.string.lock_on_msg)) } } }
+        // A click listener (not a checked-changed one): the switch is moved only after the user has proved who they are.
+        sw.setOnClickListener {
+            val wantOn = sw.isChecked
+            sw.isChecked = !wantOn
+            if (wantOn) {
+                GlassMenu.show(this, getString(R.string.lock_choose), listOf(
+                    GlassMenu.Entry(R.drawable.ic_shield, getString(R.string.lock_phone)) {
+                        if (!AppLock.canPhoneAuth(this)) { toast(getString(R.string.lock_no_phone)) }
+                        else AppLock.phoneAuth(this, getString(R.string.lock_confirm_title), flow = true) {
+                            AppLock.enable(this, "phone"); AppLock.unlocked = true; refresh(); toast(getString(R.string.lock_on_msg))
+                        }
+                    },
+                    GlassMenu.Entry(R.drawable.ic_lock, getString(R.string.lock_pin)) {
+                        AppLock.setPinDialog(this) {
+                            AppLock.enable(this, "pin"); AppLock.unlocked = true; refresh(); toast(getString(R.string.lock_on_msg))
+                        }
+                    },
+                ))
+            } else {
+                AppLock.confirm(this) { AppLock.disable(this); refresh(); toast(getString(R.string.lock_off_msg)) }
+            }
+        }
+        refresh()
+        return card
+    }
+
+    /** Settings > Downloads: folder, how many at once, speed limit, mobile data. */
+    private fun buildDownloadsCard(col: LinearLayout): View {
+        val dp = resources.displayMetrics.density
+        val (card, inner) = newOptionsCard(col)
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.dlset_intro); textSize = 13f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * dp).toInt(), 0, 0)
+        })
+        val folderBtn = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { isAllCaps = false }
+        val resetBtn = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false; text = getString(R.string.dlset_folder_default)
+        }
+        fun refreshFolder() {
+            val t = DlPrefs.treeUri(this)
+            folderBtn.text = getString(R.string.dlset_folder) + ": " + (t?.let { SaveTarget.folderLabel(Uri.parse(it)) } ?: getString(R.string.dlset_folder_default_name))
+            resetBtn.visibility = if (t != null) View.VISIBLE else View.GONE
+        }
+        dlFolderRefresh = { refreshFolder() }
+        folderBtn.setOnClickListener { pickDlFolder.launch(null) }
+        resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); library?.refresh() }
+        refreshFolder()
+        inner.addView(folderBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+        inner.addView(resetBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.dlset_folder_hint); textSize = 12.5f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (4 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+        choiceButton(inner, R.string.dlset_max_wifi, { DlPrefs.maxWifi(this).toString() }, {
+            (1..DlPrefs.MAX_ALLOWED).map { n -> n.toString() to { DlPrefs.setMaxWifi(this, n) } }
+        })
+        choiceButton(inner, R.string.dlset_max_mobile, { DlPrefs.maxMobile(this).toString() }, {
+            (1..DlPrefs.MAX_ALLOWED).map { n -> n.toString() to { DlPrefs.setMaxMobile(this, n) } }
+        })
+        choiceButton(inner, R.string.dlset_limit, {
+            val k = DlPrefs.limitKbps(this)
+            if (k <= 0) getString(R.string.dlset_unlimited) else DlPrefs.limitLabel(k)
+        }, {
+            listOf(0, 256, 512, 1024, 2048, 5120, 10240).map { k ->
+                (if (k == 0) getString(R.string.dlset_unlimited) else DlPrefs.limitLabel(k)) to { DlPrefs.setLimitKbps(this, k) }
+            }
+        })
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.dlset_limit_hint); textSize = 12.5f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (4 * dp).toInt(), 0, (2 * dp).toInt())
+        })
+        switchLine(inner, "dl_allow_mobile", true, R.string.dlset_mobile, R.string.dlset_mobile_hint)
+        return card
+    }
+
+    /** Settings > Topics: the keywords that group downloads into topic folders. The user can edit all of them. */
+    private fun buildTopicsCard(col: LinearLayout): View {
+        val dp = resources.displayMetrics.density
+        val (card, inner) = newOptionsCard(col)
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.topics_intro); textSize = 13f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
+        })
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        inner.addView(box)
+        fun outlined(label: String) = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { isAllCaps = false; text = label }
+        lateinit var refresh: () -> Unit
+        fun edit(index: Int) {
+            val rules = OrganizeStore.rules(this).toMutableList()
+            val cur = rules.getOrNull(index)
+            val nameF = EditText(this).apply {
+                hint = getString(R.string.topic_name_hint); setSingleLine(); setText(cur?.name ?: "")
+                setTextColor(android.graphics.Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            }
+            val kwF = EditText(this).apply {
+                hint = getString(R.string.topic_keywords_hint); setText(cur?.keywords?.joinToString(", ") ?: "")
+                setTextColor(android.graphics.Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            }
+            val parts = GlassDialog.build(this, getString(if (cur == null) R.string.topic_add else R.string.topic_edit), null,
+                getString(android.R.string.ok), {
+                    val n = nameF.text.toString().trim()
+                    val k = kwF.text.toString().split(',', '\u060C', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                    if (n.isNotEmpty() && k.isNotEmpty()) {
+                        if (cur == null) rules.add(TopicRule(n, k)) else rules[index] = TopicRule(n, k)
+                        OrganizeStore.saveRules(this, rules); refresh(); library?.refresh()
+                    }
+                }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+            parts.body.addView(nameF, LinearLayout.LayoutParams(-1, -2))
+            parts.body.addView(kwF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
+            if (cur != null) parts.body.addView(GlassDialog.button(this, getString(R.string.lib_delete_forever), false, R.drawable.ic_close) {
+                rules.removeAt(index); OrganizeStore.saveRules(this, rules); refresh(); library?.refresh(); parts.dialog.dismiss()
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
+            parts.dialog.show()
+        }
+        refresh = {
+            box.removeAllViews()
+            OrganizeStore.rules(this).forEachIndexed { i, r ->
+                box.addView(outlined(r.name + "  \u00b7  " + r.keywords.size).apply { setOnClickListener { edit(i) } },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+            }
+        }
+        refresh()
+        inner.addView(outlined(getString(R.string.topic_add)).apply { setOnClickListener { edit(-1) } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+        inner.addView(outlined(getString(R.string.topics_reset)).apply {
+            setOnClickListener { OrganizeStore.resetRules(this@MainActivity); refresh(); library?.refresh() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+        return card
+    }
+
+    /** Settings > Protected vault: opens after the app lock. Needs the app lock to be on (it sets a PIN here if it is off). */
+    private fun buildVaultCard(col: LinearLayout): View {
+        val dp = resources.displayMetrics.density
+        val (card, inner) = newOptionsCard(col)
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.vault_intro); textSize = 13f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * dp).toInt(), 0, (8 * dp).toInt())
+        })
+        inner.addView(GlassDialog.button(this, getString(R.string.vault_open), true, R.drawable.ic_lock) {
+            if (!AppLock.enabled(this)) {
+                glassNeedLock()
+            } else {
+                AppLock.confirm(this) { startActivity(Intent(this, VaultActivity::class.java)) }
+            }
+        }, LinearLayout.LayoutParams(-2, -2))
+        return card
+    }
+
+    /** The vault needs a lock: offer to set a PIN (this turns the app lock on). */
+    private fun glassNeedLock() {
+        GlassDialog.build(this, getString(R.string.vault_need_lock_title), getString(R.string.vault_need_lock_msg),
+            getString(R.string.vault_set_pin), {
+                AppLock.setPinDialog(this) {
+                    AppLock.enable(this, "pin"); AppLock.unlocked = true
+                    toast(getString(R.string.lock_on_msg))
+                    startActivity(Intent(this, VaultActivity::class.java))
+                }
+            }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_lock).dialog.show()
+    }
+
     /** Settings > Speed: the opt-in fast YouTube mode. */
     private fun buildSpeedCard(col: LinearLayout): View {
         val (card, inner) = newOptionsCard(col)
@@ -911,7 +1139,8 @@ class MainActivity : AppCompatActivity() {
         fun px(n: Int) = (n * dp).toInt()
         settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
         val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col) +
-            buildSubtitlesCard(col) + buildSpeedCard(col)
+            buildSubtitlesCard(col) + buildSpeedCard(col) + buildAppLockCard(col) +
+            buildDownloadsCard(col) + buildTopicsCard(col) + buildVaultCard(col)
         cards.forEach { it.visibility = View.GONE }
         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
         class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
@@ -926,7 +1155,14 @@ class MainActivity : AppCompatActivity() {
                 Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange),
                 Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue),
                 Row(10, R.string.subs_title, R.drawable.ic_file, R.drawable.tile_teal),
-                Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow)))
+                Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow),
+                Row(12, R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green)),
+            listOf(Row(13, R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+                Row(14, R.string.topics_title, R.drawable.ic_compass, R.drawable.tile_purple),
+                Row(15, R.string.vault_title, R.drawable.ic_shield, R.drawable.tile_orange),
+                Row(-1, R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
+                    startActivity(Intent(this, StatusActivity::class.java))
+                }))
         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         // back header, shown only inside a sub-page
@@ -1489,15 +1725,11 @@ class MainActivity : AppCompatActivity() {
             yt.ensureLoaded()
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.yt_notice_title)
-            .setMessage(R.string.yt_notice_body)
-            .setPositiveButton(R.string.yt_notice_ok) { _, _ ->
+        GlassDialog.build(this, getString(R.string.yt_notice_title), getString(R.string.yt_notice_body),
+            getString(R.string.yt_notice_ok), {
                 prefs.edit().putBoolean("yt_notice_shown", true).apply()
                 yt.ensureLoaded()
-            }
-            .setNegativeButton(R.string.playlist_cancel, null)
-            .show()
+            }, getString(R.string.playlist_cancel), null, positiveIcon = R.drawable.ic_check).dialog.show()
     }
 
     private fun refreshEngineVersion() {
@@ -1826,31 +2058,28 @@ class MainActivity : AppCompatActivity() {
         suspendCancellableCoroutine { cont ->
             val grouped = fingerprint.uppercase().chunked(8).chunked(4)
                 .joinToString("\n") { it.joinToString("   ") }
-            AlertDialog.Builder(this)
-                .setTitle(getString(R.string.pairing_title))
-                .setMessage(getString(R.string.pairing_instructions, deviceName) + "\n\n" + grouped)
-                .setPositiveButton(getString(R.string.code_matches)) { _, _ -> cont.resume(true) }
-                .setNegativeButton(getString(R.string.code_mismatch)) { _, _ -> cont.resume(false) }
-                .setOnCancelListener { if (cont.isActive) cont.resume(false) }
-                .show()
+            val parts = GlassDialog.build(this, getString(R.string.pairing_title),
+                getString(R.string.pairing_instructions, deviceName) + "\n\n" + grouped,
+                getString(R.string.code_matches), { if (cont.isActive) cont.resume(true) },
+                getString(R.string.code_mismatch), { if (cont.isActive) cont.resume(false) },
+                positiveIcon = R.drawable.ic_check)
+            parts.dialog.setOnCancelListener { if (cont.isActive) cont.resume(false) }
+            parts.dialog.show()
         }
 
     /** 4-digit code from Nearby's own connection token, compared on both screens. */
     private suspend fun askNearbyCode(peerName: String, digits: String): Boolean =
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
-                codeDialog = AlertDialog.Builder(this@MainActivity)
-                    .setTitle(getString(R.string.nearby_code_title))
-                    .setMessage(getString(R.string.nearby_code_peer, peerName))
-                    .setView(codeView(digits))
-                    .setPositiveButton(getString(R.string.code_matches)) { _, _ ->
-                        if (cont.isActive) cont.resume(true)
-                    }
-                    .setNegativeButton(getString(R.string.code_mismatch)) { _, _ ->
-                        if (cont.isActive) cont.resume(false)
-                    }
-                    .setOnCancelListener { if (cont.isActive) cont.resume(false) }
-                    .show()
+                val parts = GlassDialog.build(this@MainActivity, getString(R.string.nearby_code_title),
+                    getString(R.string.nearby_code_peer, peerName),
+                    getString(R.string.code_matches), { if (cont.isActive) cont.resume(true) },
+                    getString(R.string.code_mismatch), { if (cont.isActive) cont.resume(false) },
+                    positiveIcon = R.drawable.ic_check)
+                parts.body.addView(codeView(digits).apply { setTextColor(0xFFFFFFFF.toInt()) })
+                parts.dialog.setOnCancelListener { if (cont.isActive) cont.resume(false) }
+                parts.dialog.show()
+                codeDialog = parts.dialog
             }
         }
 
@@ -1867,23 +2096,23 @@ class MainActivity : AppCompatActivity() {
 
     /** Nearby phone asking to connect (receive side): confirm the code. */
     private fun showIncomingCode(peerName: String, digits: String) {
-        codeDialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.nearby_code_title))
-            .setMessage(getString(R.string.nearby_code_peer, peerName))
-            .setView(codeView(digits))
-            .setPositiveButton(getString(R.string.accept)) { _, _ ->
+        val parts = GlassDialog.build(this, getString(R.string.nearby_code_title),
+            getString(R.string.nearby_code_peer, peerName),
+            getString(R.string.accept), {
                 startService(Intent(this, ReceiveService::class.java)
                     .setAction(ReceiveService.ACTION_CODE_ACCEPT))
-            }
-            .setNegativeButton(getString(R.string.decline)) { _, _ ->
+            },
+            getString(R.string.decline), {
                 startService(Intent(this, ReceiveService::class.java)
                     .setAction(ReceiveService.ACTION_CODE_DECLINE))
-            }
-            .setOnCancelListener {
-                startService(Intent(this, ReceiveService::class.java)
-                    .setAction(ReceiveService.ACTION_CODE_DECLINE))
-            }
-            .show()
+            }, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(codeView(digits).apply { setTextColor(0xFFFFFFFF.toInt()) })
+        parts.dialog.setOnCancelListener {
+            startService(Intent(this, ReceiveService::class.java)
+                .setAction(ReceiveService.ACTION_CODE_DECLINE))
+        }
+        parts.dialog.show()
+        codeDialog = parts.dialog
     }
 
     private fun displayName(uri: Uri): String {
@@ -1952,17 +2181,13 @@ class MainActivity : AppCompatActivity() {
             handler.removeCallbacks(autoDecline)
             startService(Intent(this, ReceiveService::class.java).setAction(action))
         }
-        offerDialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.offer_notification_title))
-            .setMessage(text)
-            .setPositiveButton(getString(R.string.accept)) { _, _ ->
-                answer(ReceiveService.ACTION_ACCEPT)
-            }
-            .setNegativeButton(getString(R.string.decline)) { _, _ ->
-                answer(ReceiveService.ACTION_DECLINE)
-            }
-            .setOnCancelListener { answer(ReceiveService.ACTION_DECLINE) }
-            .show()
+        val offerParts = GlassDialog.build(this, getString(R.string.offer_notification_title), text,
+            getString(R.string.accept), { answer(ReceiveService.ACTION_ACCEPT) },
+            getString(R.string.decline), { answer(ReceiveService.ACTION_DECLINE) },
+            positiveIcon = R.drawable.ic_check)
+        offerParts.dialog.setOnCancelListener { answer(ReceiveService.ACTION_DECLINE) }
+        offerParts.dialog.show()
+        offerDialog = offerParts.dialog
         handler.postDelayed(autoDecline, 60_000)
     }
 

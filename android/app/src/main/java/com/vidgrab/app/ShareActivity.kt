@@ -55,6 +55,14 @@ class ShareActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() { super.onStart(); AppLock.onStart(this) }
+    override fun onStop() { super.onStop(); AppLock.onStop(this) }
+
+    override fun onBackPressed() {
+        if (AppLock.locked()) { moveTaskToBack(true); return }
+        super.onBackPressed()
+    }
+
     private fun toggleSharing() {
         if (sharing) {
             ShareServerService.stop(this)

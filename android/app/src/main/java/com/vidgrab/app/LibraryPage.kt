@@ -1,6 +1,5 @@
 package com.vidgrab.app
 
-import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.Context
 import android.content.ContentValues
@@ -30,6 +29,8 @@ import com.google.android.material.color.MaterialColors
 
 data class LibItem(
     val uri: Uri, val name: String, val size: Long, val mime: String?, val addedSec: Long,
+    /** True for a file in the folder the user picked (system folder picker) instead of Downloads/VidGrab. */
+    val saf: Boolean = false,
 ) { val kind: FileKind get() = FileKind.of(name, mime) }
 
 /** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type. */
@@ -65,12 +66,22 @@ class LibraryPage(private val context: Context) {
     private lateinit var selRestoreOrTrash: Button
     private lateinit var selDeleteForever: Button
     private var sort = Sort.NEWEST
+    private var favOnly = false
+    private var inPlaylists = false
+    private var openPlaylist: String? = null
+    private var metaLoading = false
+    private val collapsed = mutableSetOf<String>()
+    private var shortsOnly = false
+    private var shortsLoading = false
+    private lateinit var shortBtn: Button
+    private lateinit var favBtn: Button
+    private lateinit var plBtn: Button
     private lateinit var typeBar: View
     private lateinit var sortBtn: Button
     private lateinit var trashBtn: Button
     private lateinit var emptyTrashBtn: Button
 
-    enum class Sort { NEWEST, NAME, SIZE, TYPE }
+    enum class Sort { NEWEST, NAME, SIZE, TYPE, ARTIST, ALBUM, TOPIC }
 
     companion object {
         /** Filter helper, kept pure for tests. */
@@ -86,7 +97,14 @@ class LibraryPage(private val context: Context) {
             Sort.NAME -> all.sortedBy { it.name.lowercase() }
             Sort.SIZE -> all.sortedByDescending { it.size }
             Sort.TYPE -> all.sortedWith(compareBy<LibItem> { it.kind.ordinal }.thenBy { it.name.lowercase() })
+            Sort.ARTIST, Sort.ALBUM, Sort.TOPIC -> all.sortedBy { it.name.lowercase() }
         }
+
+        /** Deletes a file for good, whichever way it is stored. False when Android refused. */
+        fun removeForever(context: Context, item: LibItem): Boolean = try {
+            if (item.saf) android.provider.DocumentsContract.deleteDocument(context.contentResolver, item.uri)
+            else context.contentResolver.delete(item.uri, null, null) > 0
+        } catch (_: Exception) { false }
 
         fun humanSize(n: Long): String = when {
             n >= 1_000_000_000L -> "%.1f GB".format(n / 1e9)
@@ -114,6 +132,13 @@ class LibraryPage(private val context: Context) {
                     out += LibItem(
                         ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
                         c.getString(1) ?: "file", c.getLong(2), c.getString(3), c.getLong(4))
+                }
+            }
+            if (!trash) {
+                // Files in the folder picked in Settings > Downloads (when it is not the default one).
+                DlPrefs.treeUri(context)?.let { t ->
+                    val have = out.map { it.name + "|" + it.size }.toSet()
+                    out += SaveTarget.listTree(context, Uri.parse(t)).filter { (it.name + "|" + it.size) !in have }
                 }
             }
             return out
@@ -168,6 +193,19 @@ class LibraryPage(private val context: Context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { marginEnd = (6 * dp).toInt() })
         }
+        fun extraChip(onClick: () -> Unit) = Button(context).apply {
+            isAllCaps = false
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            textSize = 13.5f; paint.isFakeBoldText = true
+            setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+            stateListAnimator = null
+            setOnClickListener { onClick() }
+        }
+        shortBtn = extraChip { shortsOnly = !shortsOnly; inPlaylists = false; openPlaylist = null; render() }
+        favBtn = extraChip { favOnly = !favOnly; inPlaylists = false; openPlaylist = null; render() }
+        plBtn = extraChip { inPlaylists = !inPlaylists; openPlaylist = null; if (inPlaylists) favOnly = false; render() }
+        for (b in listOf(shortBtn, favBtn, plBtn)) bar.addView(b, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
         typeBar = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(bar)
@@ -192,6 +230,9 @@ class LibraryPage(private val context: Context) {
                 menu.add(0, 1, 1, R.string.sort_name)
                 menu.add(0, 2, 2, R.string.sort_size)
                 menu.add(0, 3, 3, R.string.sort_type)
+                menu.add(0, 4, 4, R.string.sort_artist)
+                menu.add(0, 5, 5, R.string.sort_album)
+                menu.add(0, 6, 6, R.string.sort_topic)
                 setOnMenuItemClickListener { m -> sort = Sort.values()[m.itemId]; render(); true }
             }.show()
         }
@@ -205,28 +246,56 @@ class LibraryPage(private val context: Context) {
             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
             addView(emptyTrashBtn)
         })
+        // Selection bar: a solid dark panel with gold action buttons, clearly different from the glass top bar.
         selBar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (6 * dp).toInt())
+            orientation = LinearLayout.VERTICAL
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 22 * dp; setColor(0xFF2A1F14.toInt()); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt())
+            }
+            elevation = 10 * dp
             visibility = View.GONE
         }
-        selCount.apply { textSize = 14f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context)) }
-        selBar.addView(selCount, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (6 * dp).toInt() })
-        fun selBtn(text: Int, onClick: () -> Unit): Button = toolBtn { onClick() }.apply {
-            this.text = context.getString(text); visibility = View.VISIBLE
+        selCount.apply { textSize = 17f; paint.isFakeBoldText = true; setTextColor(0xFFF1E3CC.toInt()) }
+        fun selBtn(text: Int, danger: Boolean = false, onClick: () -> Unit): Button = Button(context).apply {
+            this.text = context.getString(text); isAllCaps = false; maxLines = 1
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = (46 * dp).toInt()
+            textSize = 14f; paint.isFakeBoldText = true
+            setPadding((6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt())
+            stateListAnimator = null
+            setTextColor(if (danger) Color.WHITE else 0xFF2A1F14.toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 16 * dp
+                if (danger) setColor(0xFFC4564A.toInt())
+                else { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+            }
+            setOnClickListener { onClick() }
         }
         val btnAll = selBtn(R.string.sel_all) {
             val all = shownNow.map { it.uri.toString() }
             if (selected.containsAll(all)) selected.clear() else selected.addAll(all)
             render()
         }
-        selRestoreOrTrash = selBtn(R.string.lib_delete) { moveSelected() }
-        selDeleteForever = selBtn(R.string.lib_delete_forever) { deleteSelectedForever() }
+        selRestoreOrTrash = selBtn(R.string.lib_delete, danger = false) { moveSelected() }
+        selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
         val btnShare = selBtn(R.string.menu_share) { shareSelected() }
-        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; selected.clear(); render() }
-        for (b in listOf(btnAll, btnShare, selRestoreOrTrash, selDeleteForever, btnCancel))
-            selBar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (4 * dp).toInt() })
-        root.addView(selBar)
+        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; selected.clear(); render() }.apply {
+            setTextColor(0xFFF1E3CC.toInt())
+            background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+            minimumHeight = (38 * dp).toInt()
+        }
+        val selTop = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        selTop.addView(selCount, LinearLayout.LayoutParams(0, -2, 1f))
+        selTop.addView(btnCancel, LinearLayout.LayoutParams(-2, -2))
+        selBar.addView(selTop, LinearLayout.LayoutParams(-1, -2))
+        val selActions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        for (b in listOf(btnAll, btnShare, selRestoreOrTrash, selDeleteForever))
+            selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+        selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+        root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+        })
         activeCard.apply {
             background = GradientDrawable().apply {
                 cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
@@ -276,6 +345,16 @@ class LibraryPage(private val context: Context) {
         FileKind.OTHER -> R.string.lib_other
     })
 
+    private fun styleChip(b: Button, on: Boolean, dp: Float) {
+        b.alpha = 1f
+        b.background = GradientDrawable().apply {
+            cornerRadius = 20 * dp
+            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+            else { setColor(context.getColor(R.color.card_fill)); setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke)) }
+        }
+        b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+    }
+
     private fun render() {
         val dp = context.resources.displayMetrics.density
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
@@ -288,20 +367,20 @@ class LibraryPage(private val context: Context) {
                 FileKind.AUDIO -> R.string.lib_audio; FileKind.IMAGE -> R.string.lib_images
                 FileKind.OTHER -> R.string.lib_other })
             b.text = "$base $n"
-            val on = k == filter
-            b.alpha = 1f
-            b.background = GradientDrawable().apply {
-                cornerRadius = 20 * dp
-                if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
-                else { setColor(context.getColor(R.color.card_fill)); setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke)) }
-            }
-            b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+            styleChip(b, k == filter && !inPlaylists, dp)
         }
+        shortBtn.text = context.getString(R.string.lib_shorts) + " " + items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }
+        styleChip(shortBtn, shortsOnly && !inPlaylists, dp)
+        favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + items.count { Favs.has(context, it.uri) }
+        styleChip(favBtn, favOnly && !inPlaylists, dp)
+        plBtn.text = context.getString(R.string.lib_playlists) + " " + Playlists.load(context).size
+        styleChip(plBtn, inPlaylists, dp)
         typeBar.visibility = if (showTrash) View.GONE else View.VISIBLE
         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
             Sort.NEWEST -> R.string.sort_newest; Sort.NAME -> R.string.sort_name
-            Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type })
+            Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type
+            Sort.ARTIST -> R.string.sort_artist; Sort.ALBUM -> R.string.sort_album; Sort.TOPIC -> R.string.sort_topic })
         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
             else context.getString(R.string.lib_trash) + " " + trashItems.size
         // Forget selected files that no longer exist (deleted or moved).
@@ -311,13 +390,26 @@ class LibraryPage(private val context: Context) {
         selCount.text = context.getString(R.string.sel_count, selected.size)
         selRestoreOrTrash.text = context.getString(if (showTrash) R.string.lib_restore else R.string.lib_delete)
         selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
+        if (inPlaylists && !showTrash) { renderPlaylists(dp, sub, primary); return }
+        val favs = if (favOnly) Favs.all(context) else emptySet()
+        if (shortsOnly && !showTrash && !shortsLoading) {
+            val vids = items.filter { it.kind == FileKind.VIDEO && !VideoMeta.cached(it) }
+            if (vids.isNotEmpty()) {
+                shortsLoading = true
+                Thread { vids.forEach { VideoMeta.get(context, it) }; ui.post { shortsLoading = false; render() } }.start()
+            }
+        }
         val source = if (showTrash) trashItems else filter(items, filter)
+            .filter { !favOnly || it.uri.toString() in favs }
+            .filter { !shortsOnly || (it.kind == FileKind.VIDEO && VideoMeta.peek(context, it)) }
         val shown = sorted(source.filter {
             query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort)
         shownNow = shown
         list.removeAllViews()
-        empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else R.string.lib_empty)
+        empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else if (favOnly) R.string.lib_fav_empty else if (shortsOnly) R.string.lib_shorts_empty else R.string.lib_empty)
         empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        if (sort == Sort.TOPIC && !showTrash) { renderTopics(shown, dp, sub, primary); return }
+        if ((sort == Sort.ARTIST || sort == Sort.ALBUM) && !showTrash) { renderGrouped(shown, dp, sub, primary); return }
         var lastKind: FileKind? = null
         shown.forEach { item ->
             if (sort == Sort.TYPE && item.kind != lastKind) {
@@ -329,6 +421,250 @@ class LibraryPage(private val context: Context) {
                 })
             }
             list.addView(rowFor(item, dp, sub))
+        }
+    }
+
+    private fun sectionHeader(title: String, count: Int, key: String, dp: Float, primary: Int): View =
+        TextView(context).apply {
+            val shut = key in collapsed
+            text = (if (shut) "\u25B8  " else "\u25BE  ") + title + "  \u00b7  " + count
+            textSize = 14.5f; paint.isFakeBoldText = true
+            setTextColor(primary)
+            setPadding((22 * dp).toInt(), (14 * dp).toInt(), (22 * dp).toInt(), (4 * dp).toInt())
+            isClickable = true
+            setOnClickListener { if (!collapsed.add(key)) collapsed.remove(key); render() }
+        }
+
+    /** Songs grouped under their artist (or album). Tags are read in the background; until then the file name decides. */
+    private fun renderGrouped(shown: List<LibItem>, dp: Float, sub: Int, primary: Int) {
+        val byArtist = sort == Sort.ARTIST
+        val audio = shown.filter { it.kind == FileKind.AUDIO }
+        val rest = shown.filter { it.kind != FileKind.AUDIO }
+        if (!metaLoading && audio.any { !AudioMeta.cached(it) }) {
+            metaLoading = true
+            Thread {
+                audio.forEach { AudioMeta.get(context, it) }
+                ui.post { metaLoading = false; render() }
+            }.start()
+        }
+        val unknown = context.getString(if (byArtist) R.string.grp_unknown_artist else R.string.grp_unknown_album)
+        val groups = linkedMapOf<String, MutableList<LibItem>>()
+        val titles = HashMap<String, String>()
+        for (item in audio) {
+            val t = AudioMeta.peek(item)
+            val raw = (if (byArtist) t.artist else t.album)?.trim().orEmpty()
+            val key = raw.lowercase()
+            groups.getOrPut(key) { mutableListOf() }.add(item)
+            if (raw.isNotEmpty() && key !in titles) titles[key] = raw
+        }
+        val order = groups.keys.sortedWith(compareBy<String> { it.isEmpty() }.thenBy { it })
+        for (key in order) {
+            val items = groups.getValue(key)
+            val gk = (if (byArtist) "a:" else "b:") + key
+            list.addView(sectionHeader(if (key.isEmpty()) unknown else titles.getValue(key), items.size, gk, dp, primary))
+            if (gk !in collapsed) items.forEach { list.addView(rowFor(it, dp, sub)) }
+        }
+        if (rest.isNotEmpty()) {
+            list.addView(sectionHeader(context.getString(R.string.grp_not_music), rest.size, "r:", dp, primary))
+            if ("r:" !in collapsed) rest.forEach { list.addView(rowFor(it, dp, sub)) }
+        }
+    }
+
+    /** Files grouped by topic on their own: only topics that two or more files share get a section; the rest go to "Other". */
+    private fun renderTopics(shown: List<LibItem>, dp: Float, sub: Int, primary: Int) {
+        val rules = OrganizeStore.rules(context)
+        val topicOf = shown.associateWith { OrganizeStore.topicOf(context, it, rules) }
+        val counts = topicOf.values.filterNotNull().groupingBy { it }.eachCount()
+        val groups = linkedMapOf<String, MutableList<LibItem>>()
+        val other = mutableListOf<LibItem>()
+        for (item in shown) {
+            val t = topicOf[item]
+            val manual = OrganizeStore.manualTopic(context, item.name) != null
+            if (t != null && (manual || (counts[t] ?: 0) >= 2)) groups.getOrPut(t) { mutableListOf() }.add(item) else other.add(item)
+        }
+        for (t in groups.keys.sortedByDescending { groups.getValue(it).size }) {
+            val gk = "t:$t"
+            list.addView(sectionHeader(t, groups.getValue(t).size, gk, dp, primary))
+            if (gk !in collapsed) groups.getValue(t).forEach { list.addView(rowFor(it, dp, sub)) }
+        }
+        if (other.isNotEmpty()) {
+            list.addView(sectionHeader(context.getString(R.string.grp_other), other.size, "t:", dp, primary))
+            if ("t:" !in collapsed) other.forEach { list.addView(rowFor(it, dp, sub)) }
+        }
+    }
+
+    private fun setTopic(item: LibItem) {
+        val field = EditText(context).apply {
+            hint = context.getString(R.string.topic_hint); setSingleLine()
+            setText(OrganizeStore.manualTopic(context, item.name) ?: "")
+            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+        }
+        val parts = GlassDialog.build(context, context.getString(R.string.topic_set), context.getString(R.string.topic_set_msg),
+            context.getString(android.R.string.ok), { OrganizeStore.setManualTopic(context, item.name, field.text.toString()); render() },
+            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
+    // ---- playlists
+
+    private fun newPlaylistDialog(then: ((String) -> Unit)? = null) {
+        val field = EditText(context).apply {
+            hint = context.getString(R.string.pl_name_hint); setSingleLine()
+            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+        }
+        val parts = GlassDialog.build(context, context.getString(R.string.pl_new), null,
+            context.getString(android.R.string.ok), {
+                val n = field.text.toString().trim()
+                if (n.isEmpty() || !Playlists.create(context, n)) {
+                    Toast.makeText(context, R.string.pl_name_taken, Toast.LENGTH_SHORT).show()
+                } else { then?.invoke(n); render() }
+            }, context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
+    private fun addToPlaylist(item: LibItem) {
+        val all = Playlists.load(context)
+        val entries = all.map { pl ->
+            GlassMenu.Entry(R.drawable.ic_note, pl.name + (if (item.uri.toString() in pl.items) "  \u2713" else "")) {
+                if (Playlists.add(context, pl.name, item.uri)) Toast.makeText(context, context.getString(R.string.pl_added, pl.name), Toast.LENGTH_SHORT).show()
+                else Toast.makeText(context, R.string.pl_already, Toast.LENGTH_SHORT).show()
+                render()
+            }
+        } + GlassMenu.Entry(R.drawable.ic_check, context.getString(R.string.pl_new)) {
+            newPlaylistDialog { n -> Playlists.add(context, n, item.uri); Toast.makeText(context, context.getString(R.string.pl_added, n), Toast.LENGTH_SHORT).show() }
+        }
+        GlassMenu.show(context, context.getString(R.string.pl_add_to), entries)
+    }
+
+    private fun renderPlaylists(dp: Float, sub: Int, primary: Int) {
+        list.removeAllViews()
+        empty.visibility = View.GONE
+        val openName = openPlaylist
+        val all = Playlists.load(context)
+        val cur = openName?.let { n -> all.firstOrNull { it.name == n } }
+        if (openName != null && cur == null) openPlaylist = null
+        if (cur == null) {
+            shownNow = emptyList()
+            list.addView(GlassDialog.button(context, context.getString(R.string.pl_new), true, R.drawable.ic_check) { newPlaylistDialog() },
+                LinearLayout.LayoutParams(-2, -2).apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt()) })
+            if (all.isEmpty()) {
+                list.addView(TextView(context).apply {
+                    text = context.getString(R.string.pl_empty); gravity = Gravity.CENTER; setTextColor(sub)
+                    setPadding((24 * dp).toInt(), (30 * dp).toInt(), (24 * dp).toInt(), 0)
+                })
+            }
+            val existing = items.map { it.uri.toString() }.toSet()
+            all.forEach { pl ->
+                val n = pl.items.count { it in existing }
+                val card = MaterialCardView(context).apply {
+                    isClickable = true; isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), (5 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
+                    setOnClickListener { openPlaylist = pl.name; render() }
+                    setOnLongClickListener { confirmDeletePlaylist(pl.name); true }
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding((14 * dp).toInt(), (14 * dp).toInt(), (14 * dp).toInt(), (14 * dp).toInt())
+                }
+                val tile = FrameLayout(context).apply { setBackgroundResource(R.drawable.tile_pink) }
+                tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
+                    FrameLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt(), Gravity.CENTER))
+                row.addView(tile, LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt()))
+                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                tx.addView(TextView(context).apply {
+                    text = pl.name; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+                    setTextColor(Ui.primaryText(context))
+                })
+                tx.addView(TextView(context).apply { text = context.getString(R.string.pl_count, n); textSize = 12.5f; setTextColor(sub) })
+                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (12 * dp).toInt() })
+                card.addView(row)
+                list.addView(card)
+            }
+            return
+        }
+        // One playlist: play all, then its files.
+        val byUri = items.associateBy { it.uri.toString() }
+        val songs = cur.items.mapNotNull { byUri[it] }
+        shownNow = songs
+        list.addView(TextView(context).apply {
+            text = "\u2039  " + cur.name; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
+            setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (6 * dp).toInt())
+            isClickable = true
+            setOnClickListener { openPlaylist = null; render() }
+        })
+        val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        if (songs.isNotEmpty()) bar.addView(GlassDialog.button(context, context.getString(R.string.pl_play), true, R.drawable.ic_play) { open(songs[0]) },
+            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+        bar.addView(GlassDialog.button(context, context.getString(R.string.pl_delete), true, R.drawable.ic_close) { confirmDeletePlaylist(cur.name) })
+        list.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt()) })
+        if (songs.isEmpty()) list.addView(TextView(context).apply {
+            text = context.getString(R.string.pl_empty_one); gravity = Gravity.CENTER; setTextColor(sub)
+            setPadding((24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt(), 0)
+        })
+        songs.forEach { list.addView(rowFor(it, dp, sub)) }
+    }
+
+    private fun confirmDeletePlaylist(name: String) {
+        glassConfirm(context.getString(R.string.pl_delete_title), name, context.getString(R.string.lib_delete_forever)) {
+            Playlists.delete(context, name); openPlaylist = null; render()
+        }
+    }
+
+    // ---- rename, vault
+
+    private fun rename(item: LibItem) {
+        val dot = item.name.lastIndexOf('.')
+        val ext = if (dot > 0 && item.name.length - dot <= 8) item.name.substring(dot) else ""
+        val field = EditText(context).apply {
+            setText(item.name.removeSuffix(ext)); setSingleLine(); setSelectAllOnFocus(true)
+            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+        }
+        val parts = GlassDialog.build(context, context.getString(R.string.rename_title), null,
+            context.getString(android.R.string.ok), { doRename(item, field.text.toString(), ext) },
+            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
+    }
+
+    private fun doRename(item: LibItem, typed: String, ext: String) {
+        val clean = typed.replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "").trim()
+        if (clean.isEmpty()) { Toast.makeText(context, R.string.rename_empty, Toast.LENGTH_SHORT).show(); return }
+        val newName = FileNames.limit(clean + ext)
+        if (newName == item.name) return
+        Thread {
+            var newUri: Uri? = null
+            try {
+                if (item.saf) newUri = android.provider.DocumentsContract.renameDocument(context.contentResolver, item.uri, newName)
+                else {
+                    val v = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+                    if (context.contentResolver.update(item.uri, v, null, null) > 0) newUri = item.uri
+                }
+            } catch (_: Exception) {}
+            val done = newUri
+            if (done != null) {
+                if (done != item.uri) Favs.move(context, item.uri, done)
+                Covers.moveKeyed(context, item.name, newName)
+            }
+            ui.post {
+                Toast.makeText(context, if (done != null) R.string.rename_done else R.string.rename_fail, Toast.LENGTH_LONG).show()
+                refresh()
+            }
+        }.start()
+    }
+
+    private fun moveToVault(item: LibItem) {
+        if (!AppLock.enabled(context)) { Toast.makeText(context, R.string.vault_need_lock, Toast.LENGTH_LONG).show(); return }
+        glassConfirm(context.getString(R.string.vault_move_title), context.getString(R.string.vault_move_msg, item.name),
+            context.getString(R.string.vault_move)) {
+            Thread {
+                val ok = Vault.add(context, item)
+                ui.post {
+                    Toast.makeText(context, if (ok) R.string.vault_moved else R.string.vault_move_fail, Toast.LENGTH_LONG).show()
+                    refresh()
+                }
+            }.start()
         }
     }
 
@@ -402,6 +738,9 @@ class LibraryPage(private val context: Context) {
         val date = DateFormat.getMediumDateFormat(context).format(java.util.Date(item.addedSec * 1000))
         val meta = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         meta.addView(Ui.badge(context, kindLabel(item.kind), badgeColor))
+        if (Favs.has(context, item.uri)) meta.addView(TextView(context).apply {
+            text = "\u2605"; textSize = 14f; setTextColor(0xFFD9A441.toInt()); setPaddingRelative(px(8), 0, 0, 0)
+        })
         meta.addView(TextView(context).apply {
             text = "${humanSize(item.size)}  \u00b7  $date"; textSize = 12.5f; setTextColor(sub)
             setPaddingRelative(px(8), 0, 0, 0)
@@ -420,7 +759,22 @@ class LibraryPage(private val context: Context) {
                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
                 ) else listOf(
                     GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
+                    GlassMenu.Entry(R.drawable.ic_heart, context.getString(if (Favs.has(context, item.uri)) R.string.fav_remove else R.string.fav_add)) {
+                        Favs.toggle(context, item.uri); render()
+                    },
+                    GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_to)) { addToPlaylist(item) },
+                    GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.rename_title)) { rename(item) },
+                    GlassMenu.Entry(R.drawable.ic_compass, context.getString(R.string.topic_set)) { setTopic(item) },
                     GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
+                ) + (if (item.kind == FileKind.AUDIO) listOf(
+                    GlassMenu.Entry(R.drawable.ic_bell, context.getString(R.string.ringtone_set)) { setRingtone(item) },
+                ) else emptyList()) + listOf(
+                    GlassMenu.Entry(R.drawable.ic_lock, context.getString(R.string.vault_move)) { moveToVault(item) },
+                ) + (if (openPlaylist != null && inPlaylists) listOf(
+                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.pl_remove)) {
+                        Playlists.remove(context, openPlaylist!!, item.uri); render()
+                    },
+                ) else emptyList()) + listOf(
                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
                 )
                 GlassMenu.show(context, item.name, entries)
@@ -442,6 +796,78 @@ class LibraryPage(private val context: Context) {
         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
         card.addView(row)
         return card
+    }
+
+    /** Sets an audio file as the phone ringtone. Needs the "modify system settings" permission (asked once). */
+    private fun setRingtone(item: LibItem) {
+        if (!android.provider.Settings.System.canWrite(context)) {
+            glassConfirm(context.getString(R.string.ringtone_set), context.getString(R.string.ringtone_perm),
+                context.getString(R.string.ringtone_open)) {
+                try {
+                    Toast.makeText(context, R.string.ringtone_perm_back, Toast.LENGTH_LONG).show()
+                    context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {}
+            }
+            return
+        }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            var ok = false
+            try {
+                val res = context.contentResolver
+                val ext = item.name.substringAfterLast('.', "").lowercase()
+                val mime = when (ext) {
+                    "mp3" -> "audio/mpeg"; "m4a", "mp4" -> "audio/mp4"; "aac" -> "audio/aac"
+                    "ogg", "opus" -> "audio/ogg"; "wav" -> "audio/x-wav"; "flac" -> "audio/flac"
+                    "webm" -> "audio/webm"; else -> item.mime?.takeIf { it.startsWith("audio/") } ?: "audio/mpeg"
+                }
+                val dir = android.os.Environment.DIRECTORY_RINGTONES + "/VidGrab"
+                val audio = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                // Reuse the copy made earlier for this file, else copy it into Ringtones/VidGrab.
+                var dest: Uri? = null
+                res.query(audio, arrayOf(MediaStore.Audio.Media._ID),
+                    "${MediaStore.Audio.Media.DISPLAY_NAME}=? AND ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
+                    arrayOf(item.name, "$dir%"), null)?.use { c ->
+                    if (c.moveToFirst()) dest = ContentUris.withAppendedId(audio, c.getLong(0))
+                }
+                if (dest == null) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Audio.Media.DISPLAY_NAME, item.name)
+                        put(MediaStore.Audio.Media.TITLE, item.name.substringBeforeLast('.'))
+                        put(MediaStore.Audio.Media.MIME_TYPE, mime)
+                        put(MediaStore.Audio.Media.RELATIVE_PATH, dir)
+                        put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+                        put(MediaStore.Audio.Media.IS_NOTIFICATION, 0)
+                        put(MediaStore.Audio.Media.IS_ALARM, 0)
+                        put(MediaStore.Audio.Media.IS_MUSIC, 0)
+                        put(MediaStore.Audio.Media.IS_PENDING, 1)
+                    }
+                    val created = res.insert(audio, cv)
+                    if (created != null) {
+                        res.openInputStream(item.uri)?.use { input ->
+                            res.openOutputStream(created)?.use { out -> input.copyTo(out) }
+                        }
+                        res.update(created, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+                        dest = created
+                    }
+                }
+                dest?.let {
+                    android.media.RingtoneManager.setActualDefaultRingtoneUri(context, android.media.RingtoneManager.TYPE_RINGTONE, it)
+                    ok = true
+                }
+            } catch (_: Exception) {}
+            main.post {
+                if (ok) Toast.makeText(context, context.getString(R.string.ringtone_done, item.name), Toast.LENGTH_LONG).show()
+                else Toast.makeText(context, R.string.ringtone_fail, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    /** Glass confirm dialog: a confirm button and a cancel button in the app's look. */
+    private fun glassConfirm(title: String, message: String?, confirm: String, onConfirm: () -> Unit) {
+        GlassDialog.build(context, title, message, confirm, onConfirm,
+            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check).dialog.show()
     }
 
     private fun share(it: LibItem) {
@@ -467,7 +893,7 @@ class LibraryPage(private val context: Context) {
             return
         }
         // Queue for "auto-play next": the videos in the order currently shown.
-        val queue = if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == FileKind.VIDEO } else emptyList()
+        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && inPlaylists && openPlaylist != null)) shownNow.filter { v -> v.kind == it.kind } else emptyList()
         context.startActivity(Intent(context, PlayerActivity::class.java)
             .setData(it.uri)
             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
@@ -510,37 +936,39 @@ class LibraryPage(private val context: Context) {
         val list = selectedItems()
         if (list.isEmpty()) return
         val toPath = if (showTrash) LIVE_PATH else TRASH_PATH
+        val hasSaf = !showTrash && list.any { it.saf }
         val go = {
             var ok = 0
             for (it in list) {
                 try {
-                    val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, toPath) }
-                    if (context.contentResolver.update(it.uri, v, null, null) > 0) ok++
+                    if (it.saf) { if (removeForever(context, it)) ok++ }
+                    else {
+                        val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, toPath) }
+                        if (context.contentResolver.update(it.uri, v, null, null) > 0) ok++
+                    }
                 } catch (_: Exception) {}
             }
             Toast.makeText(context, context.getString(if (showTrash) R.string.sel_restored else R.string.sel_moved, ok), Toast.LENGTH_SHORT).show()
             finishSelection()
         }
         if (showTrash) { go(); return }
-        AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.sel_trash_title, list.size))
-            .setPositiveButton(R.string.lib_move_to_trash) { _, _ -> go() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        if (hasSaf) {
+            glassConfirm(context.getString(R.string.sel_forever_title, list.size), context.getString(R.string.lib_empty_trash_confirm),
+                context.getString(R.string.lib_delete_forever)) { go() }
+            return
+        }
+        glassConfirm(context.getString(R.string.sel_trash_title, list.size), null,
+            context.getString(R.string.lib_move_to_trash)) { go() }
     }
 
     private fun deleteSelectedForever() {
         val list = selectedItems()
         if (list.isEmpty()) return
-        AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.sel_forever_title, list.size))
-            .setMessage(R.string.lib_empty_trash_confirm)
-            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
-                list.forEach { try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {} }
-                finishSelection()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        glassConfirm(context.getString(R.string.sel_forever_title, list.size), context.getString(R.string.lib_empty_trash_confirm),
+            context.getString(R.string.lib_delete_forever)) {
+            list.forEach { removeForever(context, it) }
+            finishSelection()
+        }
     }
 
     private fun shareSelected() {
@@ -557,35 +985,24 @@ class LibraryPage(private val context: Context) {
     }
 
     private fun confirmDelete(it: LibItem) {
-        AlertDialog.Builder(context)
-            .setTitle(R.string.lib_trash_title)
-            .setMessage(it.name)
-            .setPositiveButton(R.string.lib_move_to_trash) { _, _ -> moveTo(it, TRASH_PATH, R.string.lib_moved) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        if (it.saf) { confirmDeleteForever(it); return }   // files in a picked folder have no trash
+        glassConfirm(context.getString(R.string.lib_trash_title), it.name,
+            context.getString(R.string.lib_move_to_trash)) { moveTo(it, TRASH_PATH, R.string.lib_moved) }
     }
 
     private fun confirmDeleteForever(it: LibItem) {
-        AlertDialog.Builder(context)
-            .setTitle(R.string.lib_delete_title)
-            .setMessage(it.name)
-            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
-                try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {}
-                refresh()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        glassConfirm(context.getString(R.string.lib_delete_title), it.name,
+            context.getString(R.string.lib_delete_forever)) {
+            removeForever(context, it)
+            refresh()
+        }
     }
 
     private fun confirmEmptyTrash() {
-        AlertDialog.Builder(context)
-            .setTitle(R.string.lib_empty_trash)
-            .setMessage(R.string.lib_empty_trash_confirm)
-            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
-                trashItems.forEach { try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {} }
-                refresh()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        glassConfirm(context.getString(R.string.lib_empty_trash), context.getString(R.string.lib_empty_trash_confirm),
+            context.getString(R.string.lib_delete_forever)) {
+            trashItems.forEach { removeForever(context, it) }
+            refresh()
+        }
     }
 }

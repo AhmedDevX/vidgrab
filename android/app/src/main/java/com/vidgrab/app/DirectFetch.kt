@@ -93,6 +93,6 @@ object DirectFetch {
         }
         name = name.replace(Regex("[<>:\"|?*\\u0000-\\u001f]"), "_")
             .trim().trimEnd('.', ' ')
-        return name.ifEmpty { "download" }
+        return FileNames.limit(name.ifEmpty { "download" })
     }
 }

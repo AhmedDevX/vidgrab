@@ -1,0 +1,58 @@
+package com.vidgrab.app
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+
+/** Download settings (Settings > Downloads). The pure helpers at the top have no Android classes. */
+object DlPrefs {
+    const val DEFAULT_WIFI = 4
+    const val DEFAULT_MOBILE = 2
+    const val MAX_ALLOWED = 8
+
+    fun clampCount(n: Int): Int = n.coerceIn(1, MAX_ALLOWED)
+
+    /** yt-dlp --limit-rate value, or null for unlimited. */
+    fun rateArg(kbps: Int): String? = if (kbps <= 0) null else "${kbps}K"
+
+    /** The total limit is shared by the downloads that may run together. */
+    fun perDownloadKbps(totalKbps: Int, parallel: Int): Int =
+        if (totalKbps <= 0) 0 else (totalKbps / parallel.coerceAtLeast(1)).coerceAtLeast(16)
+
+    fun limitLabel(kbps: Int): String = when {
+        kbps <= 0 -> ""
+        kbps >= 1024 && kbps % 1024 == 0 -> "${kbps / 1024} MB/s"
+        else -> "$kbps KB/s"
+    }
+
+    // ---- stored values
+
+    private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+
+    fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }
+    fun setTreeUri(c: Context, uri: String?) {
+        p(c).edit().apply { if (uri == null) remove("dl_tree") else putString("dl_tree", uri) }.apply()
+    }
+    fun maxWifi(c: Context) = clampCount(p(c).getInt("dl_max_wifi", DEFAULT_WIFI))
+    fun maxMobile(c: Context) = clampCount(p(c).getInt("dl_max_mobile", DEFAULT_MOBILE))
+    fun setMaxWifi(c: Context, n: Int) { p(c).edit().putInt("dl_max_wifi", clampCount(n)).apply() }
+    fun setMaxMobile(c: Context, n: Int) { p(c).edit().putInt("dl_max_mobile", clampCount(n)).apply() }
+    fun limitKbps(c: Context) = p(c).getInt("dl_limit_kbps", 0).coerceAtLeast(0)
+    fun setLimitKbps(c: Context, k: Int) { p(c).edit().putInt("dl_limit_kbps", k.coerceAtLeast(0)).apply() }
+    fun allowMobile(c: Context) = p(c).getBoolean("dl_allow_mobile", true)
+
+    /** True on Wi-Fi or Ethernet (a connection that is not mobile data). */
+    fun onWifi(c: Context): Boolean {
+        return try {
+            val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } catch (_: Exception) { false }
+    }
+
+    /** How many downloads may run together right now. */
+    fun maxNow(c: Context) = if (onWifi(c)) maxWifi(c) else maxMobile(c)
+
+    /** Mobile data is refused only when the user turned it off and the phone is not on Wi-Fi. */
+    fun blockedByWifiOnly(c: Context) = !allowMobile(c) && !onWifi(c)
+}

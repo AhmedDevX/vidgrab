@@ -2,6 +2,25 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.2
+- Subtitles: when the video is saved without subtitles, the app first reads the chosen subtitle directly (one short request, converted to .srt), and only then runs the slower second pass. A rate limit is reported at once instead of after a long wait.
+- Downloads: the selection bar is now a solid dark panel with gold buttons, clearly different from the top bar.
+- Player: Previous and Next video buttons (videos opened from the Files list).
+- Player: smaller buttons, thinner seek bar, and a narrow control bar in landscape.
+- Player: press and hold the video to play at 2x; release returns to the previous speed (a small "2x" shows while held).
+- Player: after a double-tap, further single taps keep skipping 10 s (YouTube style).
+- Downloads: "Set as ringtone" on audio files (asks once for the Android "modify system settings" permission).
+- Settings > App lock: optional lock with the phone fingerprint / screen lock, or your own PIN or password. It asks every time the app is opened again after leaving it, also on the player and share screens. Music keeps playing while the screen is locked. Switch it on or off inside the app.
+- Downloads: long titles (Arabic, emojis, hashtags) no longer break the file name ("File name too long"): the title part is cut by bytes to 64 and every saved name is kept under 120 bytes.
+- Dialogs: delete / trash / download / pairing confirmations use the glass look.
+- Downloads: the background wake lock now lasts 4 hours instead of 1 (a download already ran in a foreground service).
+- Settings > Downloads: choose the download folder with the system folder picker (default stays Downloads/VidGrab), how many downloads run at once (default 4 on Wi-Fi, 2 on mobile data), an optional speed limit, and a switch to allow downloads on mobile data (off means Wi-Fi only). New downloads wait in a queue when the limit is reached.
+- Downloads: rename a file; mark favorites (Favorites filter); your own playlists (create, add, remove, play all); sort by Artist, Album or Topic with sections; a Shorts filter for short vertical videos; set a topic on a file by hand.
+- Settings > Topics: the keywords that group downloads into topics, all editable.
+- Settings > Protected vault: move files out of Downloads into a private vault opened with the app lock.
+- WhatsApp statuses: see the statuses you viewed in WhatsApp and save them (needs picking WhatsApp's .Statuses folder once).
+- Audio downloads now write artist and album tags into the file when the site provides them.
+
 ## v1.5.1
 - Player: audio (a song, or a video in "Audio only") keeps playing when the app is off screen or the phone is locked, with a notification to play, pause or stop.
 - Downloads: a selected item now shows a clear check mark.

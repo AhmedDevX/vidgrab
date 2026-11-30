@@ -1,0 +1,219 @@
+package com.vidgrab.app
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+
+/** Optional app lock: the phone's fingerprint / face / screen lock (BiometricPrompt), or a PIN or password set inside the app. */
+object AppLock {
+    private const val PREFS = "vidgrab_settings"
+    private const val K_ON = "lock_on"
+    private const val K_METHOD = "lock_method"   // "phone" or "pin"
+    private const val K_SALT = "lock_salt"
+    private const val K_HASH = "lock_hash"
+    private const val AUTHS = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+    @Volatile var unlocked = false
+    /** True while a Settings flow (turning the lock on or off) is showing the phone's own unlock screen. */
+    @Volatile private var flowActive = false
+    /** Number of app screens currently on screen; the app counts as "left" when it reaches 0. */
+    private var started = 0
+    private val overlays = mutableListOf<View>()
+    private var wrong = 0
+    private var blockedUntil = 0L
+
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun enabled(c: Context) = prefs(c).getBoolean(K_ON, false)
+    fun method(c: Context) = prefs(c).getString(K_METHOD, "phone") ?: "phone"
+    fun canPhoneAuth(c: Context) = BiometricManager.from(c).canAuthenticate(AUTHS) == BiometricManager.BIOMETRIC_SUCCESS
+
+    fun enable(c: Context, method: String) { prefs(c).edit().putBoolean(K_ON, true).putString(K_METHOD, method).apply() }
+    fun disable(c: Context) { prefs(c).edit().putBoolean(K_ON, false).remove(K_SALT).remove(K_HASH).apply() }
+    private fun savePin(c: Context, pin: String) {
+        val salt = PinHash.newSalt()
+        prefs(c).edit().putString(K_SALT, salt).putString(K_HASH, PinHash.hash(pin, salt)).apply()
+    }
+    private fun pinOk(c: Context, pin: String) =
+        PinHash.matches(pin, prefs(c).getString(K_SALT, "") ?: "", prefs(c).getString(K_HASH, "") ?: "")
+
+    fun locked(): Boolean { overlays.removeAll { it.parent == null }; return overlays.isNotEmpty() }
+
+    // ---- when to ask: every time the app comes back from the background (no grace time)
+
+    /** Call from onStart of every app screen. */
+    fun onStart(act: AppCompatActivity) {
+        started++
+        if (!enabled(act)) { unlocked = true; return }
+        if (!unlocked) show(act)
+    }
+
+    /** Call from onStop of every app screen. When the last screen stops (not a rotation), the app locks. */
+    fun onStop(act: AppCompatActivity) {
+        started = (started - 1).coerceAtLeast(0)
+        if (started == 0 && !act.isChangingConfigurations && enabled(act) && !flowActive) unlocked = false
+    }
+
+    // ---- phone fingerprint / face / screen lock
+
+    /** [flow] is true for the Settings screens (turning the lock on or off): the phone's own unlock screen then
+     *  does not count as leaving the app. */
+    fun phoneAuth(act: AppCompatActivity, title: String, flow: Boolean = false, onOk: () -> Unit) {
+        if (flow) flowActive = true
+        val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { flowActive = false; onOk() }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { flowActive = false }
+        })
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setAllowedAuthenticators(AUTHS)
+            .build()
+        prompt.authenticate(info)
+    }
+
+    // ---- PIN dialogs
+
+    private fun pinField(act: AppCompatActivity, hint: Int) = EditText(act).apply {
+        this.hint = act.getString(hint)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+
+    private fun box(act: AppCompatActivity, vararg v: View) = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        val p = (20 * act.resources.displayMetrics.density).toInt()
+        setPadding(p, p / 2, p, 0)
+        v.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    }
+
+    private fun glassBox(act: AppCompatActivity, title: String, positive: String, onPositive: () -> Unit, vararg fields: View) {
+        val parts = GlassDialog.build(act, title, null, positive, onPositive,
+            act.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        val dp = act.resources.displayMetrics.density
+        fields.forEach { parts.body.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() }) }
+        parts.dialog.show()
+    }
+
+    private fun lightField(act: AppCompatActivity, hint: Int) = pinField(act, hint).apply {
+        setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+    }
+
+    /** Ask for a new PIN (twice) and save it. */
+    fun setPinDialog(act: AppCompatActivity, onSaved: () -> Unit) {
+        val a = lightField(act, R.string.lock_new_pin)
+        val b = lightField(act, R.string.lock_confirm_pin)
+        glassBox(act, act.getString(R.string.lock_pin), act.getString(android.R.string.ok), {
+            val x = a.text.toString()
+            when {
+                x.length < 4 -> { Toast.makeText(act, R.string.lock_pin_short, Toast.LENGTH_SHORT).show(); setPinDialog(act, onSaved) }
+                x != b.text.toString() -> { Toast.makeText(act, R.string.lock_pin_mismatch, Toast.LENGTH_SHORT).show(); setPinDialog(act, onSaved) }
+                else -> { savePin(act, x); onSaved() }
+            }
+        }, a, b)
+    }
+
+    /** Ask for the current PIN and run [onOk] when it is right. */
+    fun askPin(act: AppCompatActivity, onOk: () -> Unit) {
+        val a = lightField(act, R.string.lock_enter_pin)
+        glassBox(act, act.getString(R.string.lock_confirm_title), act.getString(android.R.string.ok), {
+            if (pinOk(act, a.text.toString())) onOk()
+            else { Toast.makeText(act, R.string.lock_wrong, Toast.LENGTH_SHORT).show(); askPin(act, onOk) }
+        }, a)
+    }
+
+    /** Confirm the user with whichever method is set, then run [onOk]. */
+    fun confirm(act: AppCompatActivity, onOk: () -> Unit) {
+        if (method(act) == "pin") askPin(act, onOk) else phoneAuth(act, act.getString(R.string.lock_confirm_title), flow = true, onOk = onOk)
+    }
+
+    // ---- the lock screen (covers the whole app until unlocked)
+
+    private fun show(act: AppCompatActivity) {
+        if (overlays.any { it.parent != null && it.tag == act }) return
+        val dp = act.resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val root = FrameLayout(act).apply {
+            background = Ui.background(act)
+            isClickable = true; isFocusable = true
+        }
+        val col = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(px(32), px(32), px(32), px(32))
+        }
+        col.addView(ImageView(act).apply {
+            setImageResource(R.drawable.ic_lock); setColorFilter(0xFF2A1F14.toInt())
+            setPadding(px(22), px(22), px(22), px(22))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) }
+        }, LinearLayout.LayoutParams(px(88), px(88)))
+        col.addView(TextView(act).apply {
+            text = act.getString(R.string.lock_locked); textSize = 22f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(act)); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(18) })
+
+        fun done() {
+            unlocked = true; wrong = 0
+            (act.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
+            overlays.toList().forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            overlays.clear()
+        }
+        fun pillButton(label: String, primary: Boolean, onClick: () -> Unit) = Button(act).apply {
+            text = label; isAllCaps = false; textSize = 16f; paint.isFakeBoldText = true
+            minimumHeight = px(50)
+            stateListAnimator = null
+            setTextColor(if (primary) 0xFF2A1F14.toInt() else Ui.primaryText(act))
+            background = GradientDrawable().apply {
+                cornerRadius = 28 * dp
+                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+            }
+            setOnClickListener { onClick() }
+        }
+        val phone = { phoneAuth(act, act.getString(R.string.lock_locked)) { done() } }
+        if (method(act) == "pin") {
+            val input = pinField(act, R.string.lock_enter_pin).apply { gravity = Gravity.CENTER; setTextColor(Ui.primaryText(act)) }
+            col.addView(input, LinearLayout.LayoutParams(px(260), -2).apply { topMargin = px(22) })
+            val msg = TextView(act).apply { setTextColor(0xFFFFB4A8.toInt()); textSize = 13f; gravity = Gravity.CENTER }
+            col.addView(msg, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(6) })
+            fun tryPin() {
+                if (SystemClock.elapsedRealtime() < blockedUntil) { msg.text = act.getString(R.string.lock_wait); return }
+                if (pinOk(act, input.text.toString())) done()
+                else {
+                    wrong++
+                    input.setText("")
+                    msg.text = act.getString(R.string.lock_wrong)
+                    if (wrong >= 5) { blockedUntil = SystemClock.elapsedRealtime() + 30_000L; wrong = 0; msg.text = act.getString(R.string.lock_wait) }
+                }
+            }
+            input.setOnEditorActionListener { _, _, _ -> tryPin(); true }
+            col.addView(pillButton(act.getString(R.string.lock_unlock), true) { tryPin() },
+                LinearLayout.LayoutParams(px(260), -2).apply { topMargin = px(10) })
+            if (canPhoneAuth(act)) col.addView(pillButton(act.getString(R.string.lock_use_phone), false) { phone() },
+                LinearLayout.LayoutParams(px(260), -2).apply { topMargin = px(10) })
+        } else {
+            col.addView(pillButton(act.getString(R.string.lock_unlock), true) { phone() },
+                LinearLayout.LayoutParams(px(260), -2).apply { topMargin = px(26) })
+        }
+        root.addView(col, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        act.findViewById<ViewGroup>(android.R.id.content).addView(root, ViewGroup.LayoutParams(-1, -1))
+        root.tag = act
+        overlays.add(root)
+        if (method(act) != "pin") Handler(Looper.getMainLooper()).postDelayed({ if (root.parent != null) phone() }, 250)
+    }
+}

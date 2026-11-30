@@ -26,6 +26,14 @@ object Covers {
     fun coverFile(ctx: Context, name: String) = File(dir(ctx, "covers"), key(name) + ".jpg")
     fun lyricsFile(ctx: Context, name: String) = File(dir(ctx, "lyrics"), key(name) + ".txt")
 
+    /** After a rename: the saved cover and lyrics follow the new name. Never throws. */
+    fun moveKeyed(ctx: Context, oldName: String, newName: String) {
+        try {
+            val a = coverFile(ctx, oldName); if (a.exists()) a.renameTo(coverFile(ctx, newName))
+            val b = lyricsFile(ctx, oldName); if (b.exists()) b.renameTo(lyricsFile(ctx, newName))
+        } catch (_: Exception) {}
+    }
+
     /** Copies the thumbnail and the first lyrics/subtitle file that belong to [audio] in [tmpDir]. Never throws. */
     fun saveSidecars(ctx: Context, audio: File, savedName: String, tmpDir: File) {
         try {

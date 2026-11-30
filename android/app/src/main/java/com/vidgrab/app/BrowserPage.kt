@@ -303,15 +303,12 @@ class BrowserPage(
                     android.widget.Toast.LENGTH_LONG).show()
             } else {
                 val name = URLUtil.guessFileName(url, null, null)
-                AlertDialog.Builder(context)
-                    .setTitle(R.string.file_download_title)
-                    .setMessage(context.getString(R.string.file_download_msg, name, host(url) ?: ""))
-                    .setPositiveButton(R.string.download) { _, _ ->
+                GlassDialog.build(context, context.getString(R.string.file_download_title),
+                    context.getString(R.string.file_download_msg, name, host(url) ?: ""),
+                    context.getString(R.string.download), {
                         onFileDownload(FileRequest(
                             url, ua, CookieManager.getInstance().getCookie(url), web.url))
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                    }, context.getString(android.R.string.cancel), null).dialog.show()
             }
         }
     }

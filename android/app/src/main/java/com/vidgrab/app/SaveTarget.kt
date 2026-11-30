@@ -1,0 +1,79 @@
+package com.vidgrab.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import java.io.OutputStream
+
+/** Where a finished download is written: the folder the user picked in Settings (system folder picker, kept as a
+ *  persisted permission), or Downloads/VidGrab when none is set or the permission was lost. */
+object SaveTarget {
+    class Out(val uri: Uri, val stream: OutputStream, val saf: Boolean, private val ctx: Context, private val values: ContentValues?) {
+        /** Make the file visible (MediaStore) once every byte is written. */
+        fun commit() {
+            if (values != null) {
+                values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                ctx.contentResolver.update(uri, values, null, null)
+            }
+        }
+        /** Remove a half-written file. */
+        fun abort() {
+            try { if (saf) DocumentsContract.deleteDocument(ctx.contentResolver, uri) else ctx.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+        }
+    }
+
+    fun treeRoot(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+    /** Readable folder name for Settings, for example "Movies/Clips". */
+    fun folderLabel(tree: Uri): String {
+        val id = try { DocumentsContract.getTreeDocumentId(tree) } catch (_: Exception) { return tree.lastPathSegment ?: "" }
+        val path = id.substringAfter(':', id)
+        return if (path.isEmpty()) id.substringBefore(':') else path
+    }
+
+    fun open(ctx: Context, name: String, mime: String): Out {
+        val tree = DlPrefs.treeUri(ctx)?.let { Uri.parse(it) }
+        if (tree != null) {
+            try {
+                val doc = DocumentsContract.createDocument(ctx.contentResolver, treeRoot(tree), mime, name)
+                val os = if (doc != null) ctx.contentResolver.openOutputStream(doc) else null
+                if (doc != null && os != null) return Out(doc, os, true, ctx, null)
+            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/VidGrab */ }
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/VidGrab")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Could not create download entry")
+        val os = ctx.contentResolver.openOutputStream(uri)
+        if (os == null) { try { ctx.contentResolver.delete(uri, null, null) } catch (_: Exception) {}; throw IllegalStateException("Could not write download") }
+        return Out(uri, os, false, ctx, values)
+    }
+
+    /** The files directly inside the picked folder, for the Downloads page. */
+    fun listTree(ctx: Context, tree: Uri): List<LibItem> {
+        val out = mutableListOf<LibItem>()
+        try {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            ctx.contentResolver.query(children, arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val mime = c.getString(3)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val nm = c.getString(1) ?: continue
+                    if (nm.startsWith(".") || nm.endsWith(".srt", true) || nm.endsWith(".vtt", true)) continue
+                    out += LibItem(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)),
+                        nm, c.getLong(2), mime, c.getLong(4) / 1000, saf = true)
+                }
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+}
