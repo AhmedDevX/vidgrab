@@ -148,6 +148,10 @@ dependencies {
     // no server. The same-Wi-Fi path does not depend on it.
     implementation("com.google.android.gms:play-services-nearby:19.3.0")
 
+    // On-device translation of saved captions (Google ML Kit, free). The language data (about 30 MB each)
+    // is downloaded once; translating then works offline.
+    implementation("com.google.mlkit:translate:17.0.3")
+
     // QR code generation for the sharing link (Apache-2.0).
     implementation("com.google.zxing:core:3.5.4")
 

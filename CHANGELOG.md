@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.4
+- New Player tab (six tabs now): Audio, Video, Shorts, Artists, Albums, Topics, Playlists and Favorites. Artists, albums, topics and playlists open to show their files. The Downloads tab is a plain list again: type chips, search, sort, Trash and selection. The topic keyword editor is at the end of Settings as "Topic words".
+- Help page restyled in the glass look and now covers every feature, including the Player tab.
+- Captions: the .srt saved next to a video is loaded by the player and shown by itself, and a CC button switches language or turns it off. A short message after download says if subtitles were saved or why not.
+- Captions on demand: CC > Captions in another language translates the saved captions on the phone (ML Kit, about 30 MB of language data once, then offline) into a language chosen each time, saves them next to the video and shows them. Speech-to-text is not included.
+- Shorter file names for new downloads (no hashtags, emojis or subscribe lines, about 50 characters).
+- Download notification redesigned: VidGrab colour and icon, progress bar with percent, size, speed and time left.
+- Remaining old-style dialogs and menus (accent colour, icon picker, Settings choice lists, playlist picker, support list, welcome, speed test result, sort menu) now use the glass look.
+- The Made by Ahmed page now shows Rabt (the phone-to-PC link app) with its real icon and a short English and Arabic description.
+
 ## v1.5.3
 - "What's new" popup: after an update, the first time the app opens it lists what was added in that version (English and Arabic, glass look, shown once per version).
 - Fix: the Nearby code dialogs no longer fail to compile (setTextColor on a View).

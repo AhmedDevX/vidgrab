@@ -72,7 +72,9 @@ class PlayerActivity : AppCompatActivity() {
         val label = queueNames.getOrNull(idx) ?: ""
         nameView?.text = label
         PlaybackBridge.title = label
-        p.setMediaItem(MediaItem.fromUri(Uri.parse(queueUris[idx])))
+        autoCaps = false
+        p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
+            else MediaItem.fromUri(Uri.parse(queueUris[idx])))
         p.prepare()
         p.playWhenReady = true
         navRefresh()
@@ -285,9 +287,107 @@ class PlayerActivity : AppCompatActivity() {
                 err.visibility = View.VISIBLE
             }
         })
-        p.setMediaItem(MediaItem.fromUri(uri))
+        p.setMediaItem(if (kind == FileKind.VIDEO) SubFiles.mediaItem(this, uri, name) else MediaItem.fromUri(uri))
         p.prepare()
         p.playWhenReady = true
+    }
+
+    private var autoCaps = false
+
+    /** Glass list of the caption tracks (the .srt files saved next to the video and any embedded ones), plus Off. */
+    private fun showCaptionChooser(p: ExoPlayer) {
+        val groups = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
+        val parts = GlassDialog.build(this, getString(R.string.player_captions),
+            if (groups.isEmpty()) getString(R.string.cap_none_yet) else null, null, null, null, null)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun row(label: String, selected: Boolean, action: () -> Unit) {
+            val r = QualityPicker.glassRow(this, R.drawable.ic_file, label, null)
+            QualityPicker.setRowStyle(this, r, selected)
+            r.setOnClickListener { parts.dialog.dismiss(); action() }
+            col.addView(r)
+        }
+        row(getString(R.string.player_captions_off), groups.none { it.isSelected }) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
+        }
+        groups.forEachIndexed { i, g ->
+            val f = g.getTrackFormat(0)
+            val label = f.label ?: f.language?.let { Subs.languageName(it) } ?: getString(R.string.player_captions_n, i + 1)
+            row(label, g.isSelected) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
+            }
+        }
+        // Translate the saved captions into any language, on the phone.
+        val tr = QualityPicker.glassRow(this, R.drawable.ic_globe, getString(R.string.cap_translate), getString(R.string.cap_translate_sub))
+        QualityPicker.setRowStyle(this, tr, true)
+        tr.setOnClickListener { parts.dialog.dismiss(); startTranslate(p) }
+        col.addView(tr)
+        parts.body.addView(col)
+        parts.dialog.show()
+    }
+
+    private var translateCancelled = false
+
+    /** Captions on demand: pick a language, translate the saved .srt on the phone, save it next to the video and show it. */
+    private fun startTranslate(p: ExoPlayer) {
+        val videoName = (queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME)) ?: return
+        val uri = if (queueIdx >= 0 && queueIdx < queueUris.size) Uri.parse(queueUris[queueIdx]) else (intent.data ?: return)
+        val found = SubFiles.find(this, videoName)
+        if (found.isEmpty()) {
+            GlassDialog.build(this, getString(R.string.cap_translate), getString(R.string.cap_no_source),
+                getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check).dialog.show()
+            return
+        }
+        // The caption file to translate: the original (auto) one when there is one, else the first.
+        val src = found.firstOrNull { it.lang?.endsWith("-orig", true) == true } ?: found.first()
+        val srcLangFile = src.lang?.let { Subs.base(it) }
+        val have = found.mapNotNull { it.lang?.let { l -> Subs.base(l) } }.toSet()
+        GlassMenu.show(this, getString(R.string.cap_pick_lang), CaptionMaker.LANGS.filter { it != srcLangFile }.map { code ->
+            GlassMenu.Entry(R.drawable.ic_globe, Subs.languageName(code) + if (code in have) "  \u2713" else "") {
+                if (code in have) reloadCaptions(p, videoName, uri, code)
+                else runTranslate(p, videoName, uri, src, srcLangFile, code)
+            }
+        })
+    }
+
+    private fun runTranslate(p: ExoPlayer, videoName: String, uri: Uri, src: SubFiles.Found, srcLangFile: String?, target: String) {
+        translateCancelled = false
+        val parts = GlassDialog.build(this, getString(R.string.cap_working_title), getString(R.string.cap_working_msg),
+            null, null, getString(android.R.string.cancel), { translateCancelled = true }, cancelable = false)
+        parts.dialog.show()
+        Thread {
+            val raw = CaptionMaker.readText(this, src.uri)
+            val cues = raw?.let { CaptionMaker.parseSrt(it) }.orEmpty()
+            val result = if (cues.isEmpty()) CaptionMaker.Result.Failed else {
+                val from = srcLangFile ?: CaptionMaker.guessLang(cues.take(30).joinToString(" ") { it.text })
+                CaptionMaker.translate(cues, from, target) { translateCancelled }
+            }
+            val saved = (result as? CaptionMaker.Result.Ok)?.let { CaptionMaker.save(this, videoName, target, it.srt) } ?: false
+            handler.post {
+                try { parts.dialog.dismiss() } catch (_: Exception) {}
+                if (isFinishing || isDestroyed || translateCancelled) return@post
+                if (saved) {
+                    android.widget.Toast.makeText(this, getString(R.string.cap_done, Subs.languageName(target)), android.widget.Toast.LENGTH_LONG).show()
+                    reloadCaptions(p, videoName, uri, target)
+                } else if (result is CaptionMaker.Result.NoNetwork) {
+                    android.widget.Toast.makeText(this, R.string.cap_fail_net, android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    android.widget.Toast.makeText(this, R.string.cap_fail, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    /** Puts the video back on screen at the same second, with the chosen caption language on. */
+    private fun reloadCaptions(p: ExoPlayer, videoName: String, uri: Uri, lang: String) {
+        val pos = p.currentPosition
+        val wasPlaying = p.playWhenReady
+        autoCaps = true
+        p.setMediaItem(SubFiles.mediaItem(this, uri, videoName, lang), pos)
+        p.prepare()
+        p.playWhenReady = wasPlaying
     }
 
     private fun topBarParams() = FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
@@ -360,6 +460,28 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
             (top as LinearLayout).addView(toggle, LinearLayout.LayoutParams(px(44), px(44)))
+            // Captions: the .srt saved next to the video shows by itself; CC lets the user switch or turn them off.
+            val cc = TextView(this).apply {
+                text = "CC"; textSize = 13f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); contentDescription = getString(R.string.player_captions)
+                setOnClickListener { showCaptionChooser(p) }
+            }
+            top.addView(cc, LinearLayout.LayoutParams(px(44), px(44)))
+            pv.subtitleView?.setFractionalTextSize(0.055f)
+            p.addListener(object : Player.Listener {
+                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                    val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
+                    // A video with embedded captions but no default flag: turn the first on once, the user can switch off.
+                    if (!autoCaps && text.isNotEmpty()) {
+                        autoCaps = true
+                        if (text.none { it.isSelected }) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
+                    }
+                    cc.setTextColor(if (text.any { it.isSelected }) 0xFFD9BC90.toInt() else Color.WHITE)
+                    cc.alpha = if (text.isEmpty()) 0.45f else 1f
+                }
+            })
         }
         if (!video) buildCover(root, name)
         buildPanel(root, p, video, pv, top)

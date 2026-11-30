@@ -161,9 +161,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showIconPicker() {
         val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.icon_pick)
-            .setSingleChoiceItems(iconAliases.map { getString(it.second) }.toTypedArray(), cur) { d, which ->
+        GlassMenu.show(this, getString(R.string.icon_pick), iconAliases.mapIndexed { which, (_, res) ->
+            GlassMenu.Entry(R.drawable.ic_palette, getString(res), false, which == cur) {
                 // Enable the chosen alias first, then disable the others, so the app always has a launcher icon.
                 iconAliases.forEachIndexed { i, (n, _) ->
                     if (i == which) packageManager.setComponentEnabledSetting(
@@ -176,10 +175,8 @@ class MainActivity : AppCompatActivity() {
                         PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
                 }
                 Toast.makeText(this, R.string.icon_note, Toast.LENGTH_LONG).show()
-                d.dismiss()
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        })
     }
 
     private var dlFolderRefresh: (() -> Unit)? = null
@@ -196,7 +193,7 @@ class MainActivity : AppCompatActivity() {
         }
         DlPrefs.setTreeUri(this, uri.toString())
         dlFolderRefresh?.invoke()
-        library?.refresh()
+        refreshLibraries()
     }
 
     private val pickFiles =
@@ -305,8 +302,8 @@ class MainActivity : AppCompatActivity() {
                 (if (WALLET_PROVIDER.isEmpty()) "" else "$WALLET_PROVIDER: ") + WALLET_NUMBER
             setOnClickListener { supportWallet() }
         }
-        // Rabt button: opens the Rabt releases page; falls back to the GitHub profile if RABT_URL is empty.
-        findViewById<Button>(R.id.rabtButton).setOnClickListener {
+        // Rabt row: opens the Rabt releases page; falls back to the GitHub profile if RABT_URL is empty.
+        findViewById<View>(R.id.rabtButton).setOnClickListener {
             openLink(if (RABT_URL.isNotEmpty()) RABT_URL else GITHUB_URL)
         }
         if (!prefs.getBoolean("welcome_shown", false)) {
@@ -389,9 +386,10 @@ class MainActivity : AppCompatActivity() {
         }
         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
-        if (onSendOrReceive) { navBar.select(3); return }   // back to the Share hub
+        if (onSendOrReceive) { navBar.select(4); return }   // back to the Share hub
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
+        if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
         if (settingsSub != null) { closeSettingsSub(); return }
         super.onBackPressed()
     }
@@ -508,6 +506,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var navBar: NavBar
     private var library: LibraryPage? = null
+    private var playerHub: LibraryPage? = null
+
+    /** Refreshes the Downloads list and the Player tab (they show the same files). */
+    private fun refreshLibraries() { library?.refresh(); playerHub?.refresh() }
 
     private lateinit var allPages: List<View>
 
@@ -553,7 +555,8 @@ class MainActivity : AppCompatActivity() {
         val pageLibrary = findViewById<View>(R.id.pageLibrary)
         val pageYoutube = findViewById<View>(R.id.pageYoutube)
         val pageSettings = findViewById<View>(R.id.pageSettings)
-        allPages = listOf(pageDownload, pageYoutube, pageLibrary, findViewById(R.id.pageBrowse),
+        val pagePlayer = findViewById<View>(R.id.pagePlayer)
+        allPages = listOf(pageDownload, pageYoutube, pageLibrary, pagePlayer, findViewById(R.id.pageBrowse),
             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
         youtube = yt
@@ -561,10 +564,14 @@ class MainActivity : AppCompatActivity() {
         val lib = LibraryPage(this).also { it.build() }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
+        val hubPage = LibraryPage(this, hub = true).also { it.build() }
+        playerHub = hubPage
+        findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage.root)
         // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
         navBar = NavBar(this, listOf(
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
+            NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
             NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
             NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
@@ -572,8 +579,9 @@ class MainActivity : AppCompatActivity() {
             when (idx) {
                 0 -> showOnly(pageDownload)
                 1 -> { showOnly(pageLibrary); library?.refresh() }
-                2 -> { showOnly(pageYoutube); openYoutubeTab() }
-                3 -> showOnly(pageShare)
+                2 -> { showOnly(pagePlayer); playerHub?.refresh() }
+                3 -> { showOnly(pageYoutube); openYoutubeTab() }
+                4 -> showOnly(pageShare)
                 else -> showOnly(pageSettings)
             }
         }
@@ -629,21 +637,19 @@ class MainActivity : AppCompatActivity() {
         wheel.onChange = { preview.setBackgroundColor(it) }
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
+            setPadding(0, (4 * dp).toInt(), 0, 0)
             addView(wheel, android.widget.LinearLayout.LayoutParams(-1, -2))
-            addView(TextView(context).apply { text = getString(R.string.accent_brightness) })
+            addView(TextView(context).apply { text = getString(R.string.accent_brightness); setTextColor(0xFFD9CDBF.toInt()) })
             addView(seek)
             addView(preview, android.widget.LinearLayout.LayoutParams(-1, (28 * dp).toInt()))
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.accent_title)
-            .setView(box)
-            .setPositiveButton(R.string.accent_apply) { _, _ ->
+        val parts = GlassDialog.build(this, getString(R.string.accent_title), null,
+            getString(R.string.accent_apply), {
                 prefs.edit().putInt("accent_color", wheel.color).putString("theme", "custom").apply()
                 recreate()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(box, android.widget.LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
     }
 
     // ---- Settings as a menu of grouped glass cards; each row opens its own sub-page ----
@@ -794,11 +800,9 @@ class MainActivity : AppCompatActivity() {
         refresh()
         b.setOnClickListener {
             val list = choices()
-            AlertDialog.Builder(this)
-                .setTitle(label)
-                .setItems(list.map { it.first }.toTypedArray()) { _, w -> list[w].second(); refresh() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+            GlassMenu.show(this, getString(label), list.map { c ->
+                GlassMenu.Entry(R.drawable.ic_check, c.first, false, c.first == current()) { c.second(); refresh() }
+            })
         }
         inner.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
     }
@@ -913,7 +917,7 @@ class MainActivity : AppCompatActivity() {
         }
         dlFolderRefresh = { refreshFolder() }
         folderBtn.setOnClickListener { pickDlFolder.launch(null) }
-        resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); library?.refresh() }
+        resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); refreshLibraries() }
         refreshFolder()
         inner.addView(folderBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
         inner.addView(resetBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
@@ -973,13 +977,13 @@ class MainActivity : AppCompatActivity() {
                     val k = kwF.text.toString().split(',', '\u060C', '\n').map { it.trim() }.filter { it.isNotEmpty() }
                     if (n.isNotEmpty() && k.isNotEmpty()) {
                         if (cur == null) rules.add(TopicRule(n, k)) else rules[index] = TopicRule(n, k)
-                        OrganizeStore.saveRules(this, rules); refresh(); library?.refresh()
+                        OrganizeStore.saveRules(this, rules); refresh(); refreshLibraries()
                     }
                 }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
             parts.body.addView(nameF, LinearLayout.LayoutParams(-1, -2))
             parts.body.addView(kwF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
             if (cur != null) parts.body.addView(GlassDialog.button(this, getString(R.string.lib_delete_forever), false, R.drawable.ic_close) {
-                rules.removeAt(index); OrganizeStore.saveRules(this, rules); refresh(); library?.refresh(); parts.dialog.dismiss()
+                rules.removeAt(index); OrganizeStore.saveRules(this, rules); refresh(); refreshLibraries(); parts.dialog.dismiss()
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
             parts.dialog.show()
         }
@@ -994,7 +998,7 @@ class MainActivity : AppCompatActivity() {
         inner.addView(outlined(getString(R.string.topic_add)).apply { setOnClickListener { edit(-1) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
         inner.addView(outlined(getString(R.string.topics_reset)).apply {
-            setOnClickListener { OrganizeStore.resetRules(this@MainActivity); refresh(); library?.refresh() }
+            setOnClickListener { OrganizeStore.resetRules(this@MainActivity); refresh(); refreshLibraries() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
         return card
     }
@@ -1046,10 +1050,15 @@ class MainActivity : AppCompatActivity() {
                     val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("VidGrab speed report", report))
                     isEnabled = true
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle(R.string.speedtest_btn)
-                        .setMessage(getString(R.string.speedtest_done) + "\n\n" + report.take(1500))
-                        .setPositiveButton(android.R.string.ok, null).show()
+                    val parts = GlassDialog.build(this@MainActivity, getString(R.string.speedtest_btn), null,
+                        getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
+                    val tv = TextView(this@MainActivity).apply {
+                        text = getString(R.string.speedtest_done) + "\n\n" + report.take(1500)
+                        textSize = 14f; setTextColor(0xFFD9CDBF.toInt())
+                    }
+                    val sv = android.widget.ScrollView(this@MainActivity).apply { addView(tv) }
+                    parts.body.addView(sv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.5f).toInt()))
+                    parts.dialog.show()
                 }
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * resources.displayMetrics.density).toInt() })
@@ -1161,11 +1170,11 @@ class MainActivity : AppCompatActivity() {
                 Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow),
                 Row(12, R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green)),
             listOf(Row(13, R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
-                Row(14, R.string.topics_title, R.drawable.ic_compass, R.drawable.tile_purple),
                 Row(15, R.string.vault_title, R.drawable.ic_shield, R.drawable.tile_orange),
                 Row(-1, R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
                     startActivity(Intent(this, StatusActivity::class.java))
-                }))
+                },
+                Row(14, R.string.topic_words_title, R.drawable.ic_compass, R.drawable.tile_purple)))
         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         // back header, shown only inside a sub-page
@@ -1434,32 +1443,40 @@ class MainActivity : AppCompatActivity() {
             val d = Search.formatDuration(h.durationSec)
             "${i + 1}. ${h.title}" + if (d.isEmpty()) "" else "  ($d)"
         }.toTypedArray()
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.playlist_found, hits.size))
-            .setMultiChoiceItems(labels, null, null)
-            .setPositiveButton(R.string.playlist_download_selected, null)
-            .setNeutralButton(R.string.playlist_select_all, null)
-            .setNegativeButton(R.string.playlist_cancel, null)
-            .create()
-        dialog.setOnShowListener {
-            val lv = dialog.listView
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                val all = lv.checkedItemCount < hits.size
-                for (i in hits.indices) lv.setItemChecked(i, all)
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val chosen = hits.indices.filter { lv.isItemChecked(it) }.map { hits[it].url }
-                if (chosen.isEmpty()) {
-                    toast(getString(R.string.playlist_none_selected))
-                } else {
-                    playlistUrl = url
-                    playlistPicked = chosen
-                    infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
-                    dialog.dismiss()
-                }
+        val dp = resources.displayMetrics.density
+        val checked = BooleanArray(hits.size)
+        val parts = GlassDialog.build(this, getString(R.string.playlist_found, hits.size), null,
+            null, null, getString(R.string.playlist_cancel), null)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rows = hits.indices.map { i ->
+            QualityPicker.glassRow(this, R.drawable.ic_play, labels[i].toString(), null, titleView = {
+                it.textSize = 14f; it.maxLines = 2; it.ellipsize = android.text.TextUtils.TruncateAt.END
+            }).also { r ->
+                QualityPicker.setRowStyle(this, r, false)
+                r.setOnClickListener { checked[i] = !checked[i]; QualityPicker.setRowStyle(this, r, checked[i]) }
+                col.addView(r)
             }
         }
-        dialog.show()
+        val sv = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(col) }
+        parts.body.addView(sv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.45f).toInt()))
+        val all = GlassDialog.button(this, getString(R.string.playlist_select_all), false, R.drawable.ic_check) {
+            val on = checked.any { !it }
+            for (i in hits.indices) { checked[i] = on; QualityPicker.setRowStyle(this, rows[i], on) }
+        }
+        val go = GlassDialog.button(this, getString(R.string.playlist_download_selected), true, R.drawable.ic_download) {
+            val chosen = hits.indices.filter { checked[it] }.map { hits[it].url }
+            if (chosen.isEmpty()) {
+                toast(getString(R.string.playlist_none_selected))
+            } else {
+                playlistUrl = url
+                playlistPicked = chosen
+                infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
+                parts.dialog.dismiss()
+            }
+        }
+        parts.body.addView(all, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+        parts.body.addView(go, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+        parts.dialog.show()
     }
 
     // ------------------------------------------------------------- help
@@ -1507,11 +1524,8 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
             }
         }
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.support_wallet_title, WALLET_PROVIDER, WALLET_NUMBER))
-            .setItems(items.toTypedArray()) { _, which -> actions[which]() }
-            .setNegativeButton(R.string.support_wallet_done, null)
-            .show()
+        GlassMenu.show(this, getString(R.string.support_wallet_title, WALLET_PROVIDER, WALLET_NUMBER),
+            items.mapIndexed { i, label -> GlassMenu.Entry(R.drawable.ic_heart, label) { actions[i]() } })
     }
 
     /** Opens the link straight in the given app when it is installed, otherwise in the browser. */
@@ -1534,25 +1548,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Help / FAQ in the glass look: each block of the help text becomes a card with a gold heading. */
     private fun showHelp() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.help_title)
-            .setMessage(R.string.help_body)
-            .setPositiveButton(R.string.help_close, null)
-            .show()
+        val dp = resources.displayMetrics.density
+        val parts = GlassDialog.build(this, getString(R.string.help_title), null,
+            getString(R.string.help_close), null, null, null, badge = R.drawable.ic_compass, positiveIcon = R.drawable.ic_check)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (block in getString(R.string.help_body).split("\n\n")) {
+            val head = block.substringBefore('\n').trim()
+            val text = block.substringAfter('\n', "").trim()
+            if (head.isEmpty()) continue
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 16 * dp; setColor(0x1AFFFFFF); setStroke((1 * dp).toInt().coerceAtLeast(1), 0x33FFFFFF)
+                }
+            }
+            card.addView(TextView(this).apply {
+                this.text = head; textSize = 13.5f; paint.isFakeBoldText = true; letterSpacing = 0.04f
+                setTextColor(0xFFE3C99F.toInt())
+            })
+            if (text.isNotEmpty()) card.addView(TextView(this).apply {
+                this.text = text; textSize = 14f; setTextColor(0xFFD9CDBF.toInt()); setLineSpacing(0f, 1.12f)
+                setPadding(0, (5 * dp).toInt(), 0, 0)
+            })
+            col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
+        }
+        val sv = object : android.widget.ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec((resources.displayMetrics.heightPixels * 0.62f).toInt(), View.MeasureSpec.AT_MOST))
+            }
+        }
+        sv.isVerticalScrollBarEnabled = false
+        sv.addView(col)
+        parts.body.addView(sv, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.show()
     }
 
     private fun showWelcome() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.welcome_title)
-            .setMessage(R.string.welcome_body)
-            .setPositiveButton(R.string.welcome_open_help) { _, _ ->
-                navBar.select(4)   // Settings tab, where the Help card lives
+        GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
+            getString(R.string.welcome_open_help), {
+                navBar.select(5)   // Settings tab, where the Help card lives
                 showHelp()
-            }
-            .setNegativeButton(R.string.welcome_close, null)
-            .setCancelable(true)
-            .show()
+            }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
     }
 
     // ------------------------------------------------------------- download
@@ -1785,7 +1824,7 @@ class MainActivity : AppCompatActivity() {
         glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
         if (s.error != null) showErrorOnce(s.error)
         library?.showActive(s)
-        if (s.done) library?.refresh()
+        if (s.done) refreshLibraries()
     }
 
     private fun showErrorOnce(err: String) {

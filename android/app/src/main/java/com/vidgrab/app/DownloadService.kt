@@ -54,6 +54,7 @@ class DownloadService : Service() {
         @Volatile var subsNote = ""
         @Volatile var curPhase = 0
         @Volatile var percent = 0f
+        @Volatile var detail = ""
         @Volatile var perKbps = 0
         val ytLog = StringBuilder()
         val procId get() = "vidgrab-$id"
@@ -186,13 +187,37 @@ class DownloadService : Service() {
     private fun notifyProgress(job: Job, pct: Int, indeterminate: Boolean) {
         val multi = activeJobs.size + synchronized(lock) { pending.size } > 1
         val shown = if (multi) aggPercent().toInt() else pct
+        val title = if (multi) getString(R.string.notif_dl_title_many, activeJobs.size + synchronized(lock) { pending.size })
+            else getString(R.string.notif_dl_title)
+        val detail = if (multi) multiLine() else job.detail
+        val rv = android.widget.RemoteViews(packageName, R.layout.notif_download)
+        rv.setTextViewText(R.id.notif_title, title)
+        rv.setTextViewText(R.id.notif_pct, if (indeterminate) "" else "$shown%")
+        rv.setProgressBar(R.id.notif_bar, 100, shown, indeterminate)
+        rv.setTextViewText(R.id.notif_detail, detail)
+        rv.setViewVisibility(R.id.notif_detail, if (detail.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
+        val open = android.app.PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notifs.progressBuilder(this)
-            .setContentTitle("VidGrab downloading")
-            .setContentText(if (multi) multiLine() else job.batchLabel + "$pct%")
+            .setContentTitle(title)
+            .setContentText(if (detail.isBlank()) "$shown%" else "$shown%  \u00b7  $detail")
+            .setStyle(androidx.core.app.NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(rv)
             .setProgress(100, shown, indeterminate)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .build()
         try { startForeground(NOTIF_ID, n) } catch (_: Exception) {}
+    }
+
+    /** "12.3 MB / 27 MB  ·  1.2 MB/s  ·  00:12 left" from yt-dlp's progress line; empty when the line has no numbers. */
+    private fun detailFrom(line: String): String? {
+        val st = DlStats.parse(line) ?: return null
+        return listOfNotNull(
+            if (st.done != null && st.total != null) "${st.done} / ${st.total}" else null,
+            st.speed, st.eta?.let { getString(R.string.notif_left, it) }).joinToString("  \u00b7  ")
     }
 
     /** Plain direct file link: stream into the chosen folder (a PENDING Downloads entry stays invisible until
@@ -232,6 +257,9 @@ class DownloadService : Service() {
                             val pct = if (total > 0) received * 100f / total else 0f
                             job.percent = pct
                             job.curPhase = 1
+                            val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(0.5)
+                            job.detail = (if (total > 0) DlStats.bytes(received) + " / " + DlStats.bytes(total) else DlStats.bytes(received)) +
+                                "  \u00b7  " + DlStats.bytes((received / secs).toLong()) + "/s"
                             if (activeJobs.size + synchronized(lock) { pending.size } > 1) publish()
                             else ProgressBus.post(ProgressBus.State(
                                 true, pct,
@@ -294,6 +322,10 @@ class DownloadService : Service() {
             else getString(R.string.dl_done_many, ok, urls.size) +
                 (if (failed > 0) " " + getString(R.string.dl_n_failed, failed) else "")
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
+            if (urls.size == 1 && job.subsNote.isNotBlank()) {
+                val note = job.subsNote.trim()
+                Handler(Looper.getMainLooper()).post { Toast.makeText(applicationContext, note, Toast.LENGTH_LONG).show() }
+            }
             notifyDone(getString(R.string.dl_complete_title), if (urls.size == 1) lastName else summary)
         } catch (e: Exception) {
             if (job.cancelled()) {
@@ -330,6 +362,7 @@ class DownloadService : Service() {
                 if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
                 job.percent = pct
+                detailFrom(line)?.let { job.detail = it }
                 publish()
                 notifyProgress(job, pct.toInt(), false)
             }
@@ -424,8 +457,9 @@ class DownloadService : Service() {
                 runWithFormatFallback()
             }
 
-            val produced = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
+            val produced0 = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("No output file produced")
+            val produced = shortenName(produced0, tmpDir)
             val savedName = copyToDownloads(produced)
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url)) } catch (_: Exception) {}
             if (!audioOnly && subs != null) {
@@ -520,6 +554,24 @@ class DownloadService : Service() {
     }
 
     /** A plain reason for the subtitle result, from what yt-dlp printed. */
+    /** Gives the finished file (and the cover, subtitle and lyrics files made with it) a short, readable name.
+     *  Already downloaded files are not touched. If anything fails the original name is kept. */
+    private fun shortenName(file: File, dir: File): File {
+        try {
+            val oldStem = file.nameWithoutExtension
+            val newStem = FileNames.smart(oldStem)
+            if (newStem == oldStem || newStem.isEmpty()) return file
+            var result = file
+            for (f in dir.listFiles() ?: emptyArray()) {
+                if (!f.name.startsWith(oldStem)) continue
+                val target = File(dir, newStem + f.name.substring(oldStem.length))
+                if (target.exists()) continue
+                if (f.renameTo(target) && f == file) result = target
+            }
+            return result
+        } catch (_: Exception) { return file }
+    }
+
     private fun subsFailReason(log: String): Int {
         val l = log.lowercase()
         return when {

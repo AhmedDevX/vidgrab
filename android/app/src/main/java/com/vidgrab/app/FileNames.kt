@@ -25,4 +25,44 @@ object FileNames {
         val clean = sb.toString().trimEnd(' ', '.', '_', '-')
         return (if (clean.isEmpty()) "download" else clean) + ext
     }
+
+    private val CTA = listOf(
+        "don't forget to subscribe", "dont forget to subscribe", "like and subscribe", "like & subscribe",
+        "subscribe to my channel", "subscribe for more", "subscribe now", "subscribe", "follow me", "link in bio", "link in description",
+        "watch till the end", "watch until the end", "watch full video",
+        "\u0644\u0627 \u062a\u0646\u0633\u0649 \u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643", "\u0644\u0627 \u062a\u0646\u0633\u0648\u0627 \u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643",
+        "\u0627\u0634\u062a\u0631\u0643 \u0641\u064a \u0627\u0644\u0642\u0646\u0627\u0629", "\u0627\u0634\u062a\u0631\u0643\u0648\u0627 \u0641\u064a \u0627\u0644\u0642\u0646\u0627\u0629",
+        "\u0627\u0634\u062a\u0631\u0643", "\u0627\u0634\u062a\u0631\u0643\u0648\u0627")
+
+    private fun isEmojiLike(cp: Int): Boolean =
+        cp in 0x1F000..0x1FFFF || cp in 0x2600..0x27BF || cp in 0xFE00..0xFE0F || cp == 0x200D || cp == 0x20E3 ||
+            cp in 0x2B00..0x2BFF || cp in 0x2300..0x23FF || cp in 0xE0000..0xE007F
+
+    /** A short, readable name from a long video title (no extension): drops #hashtags, emojis and
+     *  "subscribe" style call-to-action text, then cuts to about [max] characters on a word boundary.
+     *  Falls back to the original when nothing readable is left. */
+    fun smart(stem: String, max: Int = 50): String {
+        var t = stem
+        t = t.replace(Regex("[#\uFF03][\\p{L}\\p{N}_]+"), " ")
+        val sb = StringBuilder()
+        var i = 0
+        while (i < t.length) {
+            val cp = t.codePointAt(i)
+            if (!isEmojiLike(cp)) sb.appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+        t = sb.toString()
+        for (c in CTA) t = t.replace(Regex("(?<!\\p{L})" + Regex.escape(c) + "(?!\\p{L})", RegexOption.IGNORE_CASE), " ")
+        t = t.replace(Regex("[\\s_]+"), " ")
+        t = t.replace(Regex("(\\s*[|/\\-\u2013\u2014:,;!]\\s*){2,}"), " - ")
+        t = t.trim(' ', '-', '|', '/', ':', ',', ';', '!', '.', '\u2013', '\u2014')
+        if (t.length > max) {
+            val cut = t.substring(0, max)
+            val sp = cut.lastIndexOf(' ')
+            t = (if (sp >= 20) cut.substring(0, sp) else cut).trimEnd(' ', '-', '|', '/', ':', ',', ';', '!', '.', '\u2013', '\u2014')
+            // do not leave half of a surrogate pair
+            if (t.isNotEmpty() && Character.isHighSurrogate(t.last())) t = t.dropLast(1)
+        }
+        return if (t.length < 3) stem else t
+    }
 }

@@ -14,7 +14,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.PopupMenu
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
@@ -33,8 +32,10 @@ data class LibItem(
     val saf: Boolean = false,
 ) { val kind: FileKind get() = FileKind.of(name, mime) }
 
-/** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type. */
-class LibraryPage(private val context: Context) {
+/** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type.
+ *  With [hub] = true it is the Player tab instead: the same files organised as Audio, Video, Shorts, Favorites,
+ *  Artists, Albums, Playlists and Topics. */
+class LibraryPage(private val context: Context, private val hub: Boolean = false) {
 
     val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -76,6 +77,12 @@ class LibraryPage(private val context: Context) {
     private lateinit var shortBtn: Button
     private lateinit var favBtn: Button
     private lateinit var plBtn: Button
+    private lateinit var topicBtn: Button
+
+    private enum class HubView { AUDIO, VIDEO, SHORTS, FAVS, ARTISTS, ALBUMS, TOPICS, PLAYLISTS }
+    private var hubView = HubView.AUDIO
+    private var openKey: String? = null
+    private val hubChips = mutableListOf<Triple<Button, HubView, Int>>()   // accent 0 = round filter chip
     private lateinit var typeBar: View
     private lateinit var sortBtn: Button
     private lateinit var trashBtn: Button
@@ -148,7 +155,7 @@ class LibraryPage(private val context: Context) {
     fun build() {
         val dp = context.resources.displayMetrics.density
         root.addView(TextView(context).apply {
-            text = context.getString(R.string.my_files)
+            text = context.getString(if (hub) R.string.tab_player else R.string.my_files)
             textSize = 32f; paint.isFakeBoldText = true
             setTextColor(Ui.primaryText(context))
             setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
@@ -177,7 +184,7 @@ class LibraryPage(private val context: Context) {
             R.string.lib_all to null, R.string.lib_video to FileKind.VIDEO,
             R.string.lib_audio to FileKind.AUDIO, R.string.lib_images to FileKind.IMAGE,
             R.string.lib_other to FileKind.OTHER)
-        defs.forEach { (res, kind) ->
+        if (!hub) defs.forEach { (res, kind) ->
             val b = Button(context).apply {
                 text = context.getString(res)
                 isAllCaps = false
@@ -204,8 +211,25 @@ class LibraryPage(private val context: Context) {
         shortBtn = extraChip { shortsOnly = !shortsOnly; inPlaylists = false; openPlaylist = null; render() }
         favBtn = extraChip { favOnly = !favOnly; inPlaylists = false; openPlaylist = null; render() }
         plBtn = extraChip { inPlaylists = !inPlaylists; openPlaylist = null; if (inPlaylists) favOnly = false; render() }
-        for (b in listOf(shortBtn, favBtn, plBtn)) bar.addView(b, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
+        topicBtn = extraChip { sort = if (sort == Sort.TOPIC) Sort.NEWEST else Sort.TOPIC; inPlaylists = false; openPlaylist = null; render() }
+        if (hub) {
+            // Player tab: views of the library. Round chips are plain lists, the tinted square ones are collections.
+            val defsHub = listOf(
+                Triple(HubView.AUDIO, R.string.lib_audio, 0), Triple(HubView.VIDEO, R.string.lib_video, 0),
+                Triple(HubView.SHORTS, R.string.lib_shorts, 0),
+                Triple(HubView.ARTISTS, R.string.hub_artists, 0xFFE58C6A.toInt()),
+                Triple(HubView.ALBUMS, R.string.hub_albums, 0xFF6AA8E5.toInt()),
+                Triple(HubView.TOPICS, R.string.topics_title, 0xFFA48BE0.toInt()),
+                Triple(HubView.PLAYLISTS, R.string.lib_playlists, 0xFF58B8AC.toInt()),
+                Triple(HubView.FAVS, R.string.lib_favorites, 0xFFE0A84A.toInt()))
+            for ((v, res, accent) in defsHub) {
+                val b = extraChip { hubView = v; openKey = null; openPlaylist = null; render() }
+                b.text = context.getString(res)
+                hubChips += Triple(b, v, accent)
+                bar.addView(b, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
+            }
+        }
         typeBar = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(bar)
@@ -224,22 +248,16 @@ class LibraryPage(private val context: Context) {
             }
             setOnClickListener(onClick)
         }
-        sortBtn = toolBtn { v ->
-            PopupMenu(context, v).apply {
-                menu.add(0, 0, 0, R.string.sort_newest)
-                menu.add(0, 1, 1, R.string.sort_name)
-                menu.add(0, 2, 2, R.string.sort_size)
-                menu.add(0, 3, 3, R.string.sort_type)
-                menu.add(0, 4, 4, R.string.sort_artist)
-                menu.add(0, 5, 5, R.string.sort_album)
-                menu.add(0, 6, 6, R.string.sort_topic)
-                setOnMenuItemClickListener { m -> sort = Sort.values()[m.itemId]; render(); true }
-            }.show()
+        sortBtn = toolBtn {
+            val labels = listOf(R.string.sort_newest, R.string.sort_name, R.string.sort_size, R.string.sort_type)
+            GlassMenu.show(context, context.getString(R.string.lib_sort), labels.mapIndexed { i, r ->
+                GlassMenu.Entry(R.drawable.ic_order, context.getString(r), false, Sort.values()[i] == sort) { sort = Sort.values()[i]; render() }
+            })
         }
         trashBtn = toolBtn { showTrash = !showTrash; render() }
         emptyTrashBtn = toolBtn { confirmEmptyTrash() }
         emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
-        root.addView(LinearLayout(context).apply {
+        if (!hub) root.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
             addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
@@ -355,11 +373,23 @@ class LibraryPage(private val context: Context) {
         b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
     }
 
+    /** Trash, Favorites, Playlists and Topics: a squarer, colour-tinted glass shape so they read apart from the round filter chips. */
+    private fun styleSpecial(b: Button, on: Boolean, dp: Float, accent: Int) {
+        b.alpha = 1f
+        b.background = GradientDrawable().apply {
+            cornerRadius = 10 * dp
+            if (on) { setColor(accent) } else { setColor((accent and 0x00FFFFFF) or 0x26000000) }
+            setStroke((1.5f * dp).toInt().coerceAtLeast(1), accent)
+        }
+        b.setTextColor(if (on) 0xFF2A1F14.toInt() else accent)
+    }
+
     private fun render() {
         val dp = context.resources.displayMetrics.density
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
         val sub = MaterialColors.getColor(context,
             com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
+        if (hub) { renderHub(dp, sub, primary); return }
         chips.forEach { (b, k) ->
             val n = filter(items, k).size
             val base = context.getString(when (k) {
@@ -372,9 +402,11 @@ class LibraryPage(private val context: Context) {
         shortBtn.text = context.getString(R.string.lib_shorts) + " " + items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }
         styleChip(shortBtn, shortsOnly && !inPlaylists, dp)
         favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + items.count { Favs.has(context, it.uri) }
-        styleChip(favBtn, favOnly && !inPlaylists, dp)
+        styleSpecial(favBtn, favOnly && !inPlaylists, dp, 0xFFE0A84A.toInt())
         plBtn.text = context.getString(R.string.lib_playlists) + " " + Playlists.load(context).size
-        styleChip(plBtn, inPlaylists, dp)
+        styleSpecial(plBtn, inPlaylists, dp, 0xFF58B8AC.toInt())
+        topicBtn.text = "# " + context.getString(R.string.topics_title)
+        styleSpecial(topicBtn, sort == Sort.TOPIC && !inPlaylists, dp, 0xFFA48BE0.toInt())
         typeBar.visibility = if (showTrash) View.GONE else View.VISIBLE
         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
@@ -383,6 +415,7 @@ class LibraryPage(private val context: Context) {
             Sort.ARTIST -> R.string.sort_artist; Sort.ALBUM -> R.string.sort_album; Sort.TOPIC -> R.string.sort_topic })
         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
             else context.getString(R.string.lib_trash) + " " + trashItems.size
+        styleSpecial(trashBtn, showTrash, dp, 0xFFD9695C.toInt())
         // Forget selected files that no longer exist (deleted or moved).
         val existing = (items + trashItems).map { it.uri.toString() }.toSet()
         selected.retainAll(existing)
@@ -470,7 +503,7 @@ class LibraryPage(private val context: Context) {
         }
     }
 
-    /** Files grouped by topic on their own: only topics that two or more files share get a section; the rest go to "Other". */
+    /** Files grouped by topic on their own: every matched topic gets a section that opens to show its files; the rest go to "Other". */
     private fun renderTopics(shown: List<LibItem>, dp: Float, sub: Int, primary: Int) {
         val rules = OrganizeStore.rules(context)
         val topicOf = shown.associateWith { OrganizeStore.topicOf(context, it, rules) }
@@ -480,7 +513,7 @@ class LibraryPage(private val context: Context) {
         for (item in shown) {
             val t = topicOf[item]
             val manual = OrganizeStore.manualTopic(context, item.name) != null
-            if (t != null && (manual || (counts[t] ?: 0) >= 2)) groups.getOrPut(t) { mutableListOf() }.add(item) else other.add(item)
+            if (t != null && (manual || (counts[t] ?: 0) >= 1)) groups.getOrPut(t) { mutableListOf() }.add(item) else other.add(item)
         }
         for (t in groups.keys.sortedByDescending { groups.getValue(it).size }) {
             val gk = "t:$t"
@@ -536,6 +569,156 @@ class LibraryPage(private val context: Context) {
             newPlaylistDialog { n -> Playlists.add(context, n, item.uri); Toast.makeText(context, context.getString(R.string.pl_added, n), Toast.LENGTH_SHORT).show() }
         }
         GlassMenu.show(context, context.getString(R.string.pl_add_to), entries)
+    }
+
+    // ---- Player tab (hub)
+
+    /** Back press inside the Player tab: close an opened artist, album, topic or playlist first. */
+    fun onBack(): Boolean {
+        if (!hub) return false
+        if (openKey != null || (hubView == HubView.PLAYLISTS && openPlaylist != null)) {
+            openKey = null; openPlaylist = null; render(); return true
+        }
+        return false
+    }
+
+    /** One group of the hub (an artist, an album or a topic): [key] is lower-case, empty = the "unknown" group. */
+    private class Group(val key: String, val title: String, val files: List<LibItem>)
+
+    private fun renderHub(dp: Float, sub: Int, primary: Int) {
+        fun px(n: Int) = (n * dp).toInt()
+        val q = query
+        val base = items.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+        val favs = Favs.all(context)
+        val audio = base.filter { it.kind == FileKind.AUDIO }
+        val video = base.filter { it.kind == FileKind.VIDEO }
+        // Chips: round for plain lists, tinted square for collections.
+        for ((b, v, accent) in hubChips) {
+            val on = v == hubView
+            if (accent == 0) styleChip(b, on, dp) else styleSpecial(b, on, dp, accent)
+            val label = context.getString(when (v) {
+                HubView.AUDIO -> R.string.lib_audio; HubView.VIDEO -> R.string.lib_video; HubView.SHORTS -> R.string.lib_shorts
+                HubView.ARTISTS -> R.string.hub_artists; HubView.ALBUMS -> R.string.hub_albums; HubView.TOPICS -> R.string.topics_title
+                HubView.PLAYLISTS -> R.string.lib_playlists; HubView.FAVS -> R.string.lib_favorites })
+            b.text = when (v) {
+                HubView.AUDIO -> "$label ${items.count { it.kind == FileKind.AUDIO }}"
+                HubView.VIDEO -> "$label ${items.count { it.kind == FileKind.VIDEO }}"
+                HubView.SHORTS -> "$label ${items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }}"
+                HubView.PLAYLISTS -> "$label ${Playlists.load(context).size}"
+                HubView.FAVS -> "\u2605 $label ${items.count { it.uri.toString() in favs }}"
+                else -> label
+            }
+        }
+        val existing = (items + trashItems).map { it.uri.toString() }.toSet()
+        selected.retainAll(existing)
+        selBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        selCount.text = context.getString(R.string.sel_count, selected.size)
+        selRestoreOrTrash.text = context.getString(R.string.lib_delete)
+        selDeleteForever.visibility = View.GONE
+        typeBar.visibility = View.VISIBLE
+        emptyTrashBtn.visibility = View.GONE
+        showTrash = false
+
+        if (hubView == HubView.PLAYLISTS) { renderPlaylists(dp, sub, primary); return }
+        list.removeAllViews()
+        empty.visibility = View.GONE
+
+        fun rows(files: List<LibItem>, emptyMsg: Int) {
+            shownNow = files
+            if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
+            files.forEach { list.addView(rowFor(it, dp, sub)) }
+        }
+        fun groupsScreen(groups: List<Group>, tile: Int, icon: Int) {
+            val open = openKey?.let { k -> groups.firstOrNull { it.key == k } }
+            if (open != null) {
+                list.addView(TextView(context).apply {
+                    text = "\u2039  " + open.title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
+                    setPadding(px(22), px(12), px(22), px(6))
+                    isClickable = true
+                    setOnClickListener { openKey = null; render() }
+                })
+                rows(open.files, R.string.lib_empty)
+                return
+            }
+            openKey = null
+            shownNow = emptyList()
+            if (groups.isEmpty()) { empty.text = context.getString(R.string.lib_empty); empty.visibility = View.VISIBLE }
+            groups.forEach { g ->
+                val card = MaterialCardView(context).apply {
+                    isClickable = true; isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(5), px(16), px(5)) }
+                    setOnClickListener { openKey = g.key; render() }
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(px(14), px(14), px(14), px(14))
+                }
+                val t = FrameLayout(context).apply { setBackgroundResource(tile) }
+                t.addView(ImageView(context).apply { setImageResource(icon); setColorFilter(0xFF2A1F14.toInt()) },
+                    FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
+                row.addView(t, LinearLayout.LayoutParams(px(48), px(48)))
+                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                tx.addView(TextView(context).apply {
+                    text = g.title; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
+                })
+                tx.addView(TextView(context).apply { text = context.getString(R.string.pl_count, g.files.size); textSize = 12.5f; setTextColor(sub) })
+                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(12) })
+                card.addView(row)
+                list.addView(card)
+            }
+        }
+        fun ordered(g: List<Group>) = g.sortedWith(compareBy<Group> { it.key.isEmpty() }.thenByDescending { it.files.size }.thenBy { it.title.lowercase() })
+
+        when (hubView) {
+            HubView.AUDIO -> rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
+            HubView.VIDEO -> rows(sorted(video, Sort.NEWEST), R.string.lib_empty)
+            HubView.FAVS -> rows(sorted(base.filter { it.uri.toString() in favs }, Sort.NEWEST), R.string.lib_fav_empty)
+            HubView.SHORTS -> {
+                if (!shortsLoading) {
+                    val vids = items.filter { it.kind == FileKind.VIDEO && !VideoMeta.cached(it) }
+                    if (vids.isNotEmpty()) {
+                        shortsLoading = true
+                        Thread { vids.forEach { VideoMeta.get(context, it) }; ui.post { shortsLoading = false; render() } }.start()
+                    }
+                }
+                rows(sorted(video.filter { VideoMeta.peek(context, it) }, Sort.NEWEST), R.string.lib_shorts_empty)
+            }
+            HubView.ARTISTS, HubView.ALBUMS -> {
+                val byArtist = hubView == HubView.ARTISTS
+                if (!metaLoading && audio.any { !AudioMeta.cached(it) }) {
+                    metaLoading = true
+                    Thread { audio.forEach { AudioMeta.get(context, it) }; ui.post { metaLoading = false; render() } }.start()
+                }
+                val map = linkedMapOf<String, MutableList<LibItem>>()
+                val titles = HashMap<String, String>()
+                for (item in audio) {
+                    val t = AudioMeta.peek(item)
+                    val raw = (if (byArtist) t.artist else t.album)?.trim().orEmpty()
+                    val key = raw.lowercase()
+                    map.getOrPut(key) { mutableListOf() }.add(item)
+                    if (raw.isNotEmpty() && key !in titles) titles[key] = raw
+                }
+                val unknown = context.getString(if (byArtist) R.string.grp_unknown_artist else R.string.grp_unknown_album)
+                groupsScreen(ordered(map.map { (k, v) -> Group(k, if (k.isEmpty()) unknown else titles.getValue(k), sorted(v, Sort.NAME)) }),
+                    if (byArtist) R.drawable.tile_orange else R.drawable.tile_blue, if (byArtist) R.drawable.ic_heart else R.drawable.ic_note)
+            }
+            HubView.TOPICS -> {
+                val rules = OrganizeStore.rules(context)
+                val map = linkedMapOf<String, MutableList<LibItem>>()
+                val titles = HashMap<String, String>()
+                for (item in base.filter { it.kind == FileKind.VIDEO || it.kind == FileKind.AUDIO }) {
+                    val t = OrganizeStore.topicOf(context, item, rules)
+                    val key = t?.trim()?.lowercase().orEmpty()
+                    map.getOrPut(key) { mutableListOf() }.add(item)
+                    if (t != null && key !in titles) titles[key] = t.trim()
+                }
+                val other = context.getString(R.string.grp_other)
+                groupsScreen(ordered(map.map { (k, v) -> Group(k, if (k.isEmpty()) other else titles.getValue(k), sorted(v, Sort.NEWEST)) }),
+                    R.drawable.tile_purple, R.drawable.ic_compass)
+            }
+            HubView.PLAYLISTS -> {}
+        }
     }
 
     private fun renderPlaylists(dp: Float, sub: Int, primary: Int) {
@@ -893,7 +1076,7 @@ class LibraryPage(private val context: Context) {
             return
         }
         // Queue for "auto-play next": the videos in the order currently shown.
-        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && inPlaylists && openPlaylist != null)) shownNow.filter { v -> v.kind == it.kind } else emptyList()
+        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))) shownNow.filter { v -> v.kind == it.kind } else emptyList()
         context.startActivity(Intent(context, PlayerActivity::class.java)
             .setData(it.uri)
             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
