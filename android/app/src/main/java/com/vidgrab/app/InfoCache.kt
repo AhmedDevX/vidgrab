@@ -18,19 +18,32 @@ object InfoCache {
         return File(dir(ctx), "$h.json")
     }
 
-    fun save(ctx: Context, url: String, json: String) {
+    private fun modeFile(ctx: Context, url: String): File = File(dir(ctx), fileFor(ctx, url).name + ".mode")
+
+    fun save(ctx: Context, url: String, json: String, fast: Boolean = false) {
         try {
             val d = dir(ctx)
-            d.listFiles()?.sortedByDescending { it.lastModified() }?.drop(KEEP - 1)?.forEach { it.delete() }
+            d.listFiles()?.filter { it.name.endsWith(".json") }?.sortedByDescending { it.lastModified() }?.drop(KEEP - 1)?.forEach { it.delete() }
             fileFor(ctx, url).writeText(json)
+            modeFile(ctx, url).writeText(if (fast) "fast" else "normal")
         } catch (_: Exception) {}
     }
 
-    /** The saved info for this link when it is recent enough, else null. */
-    fun fresh(ctx: Context, url: String): File? {
+    /** The saved info for this link when it is recent enough AND was read with the player client now in use.
+     *  The stream links inside belong to the client that read them, so info from the other mode is ignored
+     *  (for example after the Fast YouTube mode switch changed) and the link is read again. */
+    fun fresh(ctx: Context, url: String, fast: Boolean = false): File? {
         val f = fileFor(ctx, url)
-        return if (f.isFile && f.length() > 0 && System.currentTimeMillis() - f.lastModified() < MAX_AGE_MS) f else null
+        if (!f.isFile || f.length() == 0L) return null
+        val mode = try { modeFile(ctx, url).readText().trim() } catch (_: Exception) { "" }
+        val want = if (fast) "fast" else "normal"
+        if (mode.isNotEmpty() && mode != want) return null
+        if (mode.isEmpty() && fast) return null
+        return if (System.currentTimeMillis() - f.lastModified() < MAX_AGE_MS) f else null
     }
 
-    fun drop(ctx: Context, url: String) { try { fileFor(ctx, url).delete() } catch (_: Exception) {} }
+    fun drop(ctx: Context, url: String) {
+        try { fileFor(ctx, url).delete() } catch (_: Exception) {}
+        try { modeFile(ctx, url).delete() } catch (_: Exception) {}
+    }
 }

@@ -152,10 +152,11 @@ object QualityPicker {
                         return YoutubeDL.getInstance().execute(req, null, null).out
                     }
                     val fast = Engine.fastModeEnabled(act)
-                    val raw = try { read(fast) } catch (e: Exception) { if (fast) read(false) else throw e }
+                    var usedFast = fast
+                    val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
                     val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
                     if (line != null) {
-                        InfoCache.save(act, url, line)
+                        InfoCache.save(act, url, line, usedFast)
                         result = try { Subs.parse(org.json.JSONObject(line)) } catch (_: Exception) { null }
                     }
                 }

@@ -34,6 +34,9 @@ data class LibItem(
     val uri: Uri, val name: String, val size: Long, val mime: String?, val addedSec: Long,
     /** True for a file in the folder the user picked (system folder picker) instead of Downloads/VidGrab. */
     val saf: Boolean = false,
+    /** True for a song or video that was already on the phone (not downloaded by the app):
+     *  removing it from the list never deletes it from the phone. */
+    val external: Boolean = false,
 ) { val kind: FileKind get() = FileKind.of(name, mime) }
 
 /** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type.
@@ -54,12 +57,18 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     // Downloads tab: the Running/Completed split. Running lists each active download with its own
     // percent, bar and speed line; Completed is the file list. The hub (Player tab) keeps the plain list.
-    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress)
+    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress) {
+        var lastPct: String = ""
+        var lastDetail: String = " "
+        var lastTarget: Float = -1f
+    }
     private val runRows = HashMap<Int, RunRow>()
     private val runningRows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val runningBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
     private lateinit var segRunningBtn: Button
     private lateinit var segCompletedBtn: Button
+    /** The Running/Completed pills: they only exist while something is downloading. */
+    private var segRow: View? = null
     private var segRunning = false      // false = Completed view, true = Running view
     private var listScroller: View? = null
 
@@ -69,6 +78,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private fun applySeg() {
         if (hub) return
         val dp = context.resources.displayMetrics.density
+        // Nothing downloading: no Running view and no pills at all, just the finished files.
+        val active = ProgressBus.items.value.isNotEmpty()
+        segRow?.visibility = if (active || segRunning) View.VISIBLE else View.GONE
         styleChip(segRunningBtn, segRunning, dp)
         styleChip(segCompletedBtn, !segRunning, dp)
         runningBox.visibility = if (segRunning) View.VISIBLE else View.GONE
@@ -90,34 +102,33 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             // Truthful states: a phase word while preparing/merging/finishing, a real percent only when the
             // total size is known, and "size unknown" with an indeterminate bar when it is not - never a fake 0%.
+            val pctTxt: String; val pctSize: Float; val indet: Boolean; val target: Float
             when {
                 item.phase != 1 -> {
-                    row.pct.textSize = 11.5f
-                    row.pct.text = context.getString(when (item.phase) {
+                    pctSize = 11.5f
+                    pctTxt = context.getString(when (item.phase) {
                         0 -> R.string.phase_preparing
                         2 -> R.string.phase_merging
                         3 -> R.string.phase_subtitles
                         else -> R.string.phase_finishing
                     })
-                    row.bar.setIndeterminate(true)
+                    indet = true; target = 0f
                 }
-                item.percent > 0f -> {
-                    row.pct.textSize = 13.5f
-                    row.pct.text = "${item.percent.toInt()}%"
-                    row.bar.setIndeterminate(false)
-                    row.bar.setTarget(item.percent)
-                }
-                else -> {
-                    row.pct.textSize = 11.5f
-                    row.pct.text = context.getString(R.string.dl_size_unknown)
-                    row.bar.setIndeterminate(true)
-                }
+                item.percent > 0f -> { pctSize = 13.5f; pctTxt = "${item.percent.toInt()}%"; indet = false; target = item.percent }
+                else -> { pctSize = 11.5f; pctTxt = context.getString(R.string.dl_size_unknown); indet = true; target = 0f }
             }
             // The percent stays visible when the speed is missing; the detail line says so instead of vanishing.
             var det = item.detail
             if (item.phase == 1 && item.percent > 0f && det.isBlank()) det = context.getString(R.string.dl_speed_unknown)
-            row.detail.text = det
-            row.detail.visibility = if (det.isBlank()) View.GONE else View.VISIBLE
+            // Write only what changed: the once-a-second poll must not restart animations or relayout rows.
+            if (pctTxt != row.lastPct) { row.lastPct = pctTxt; row.pct.textSize = pctSize; row.pct.text = pctTxt }
+            row.bar.setIndeterminate(indet)
+            if (!indet && target != row.lastTarget) { row.lastTarget = target; row.bar.setTarget(target) }
+            if (det != row.lastDetail) {
+                row.lastDetail = det
+                row.detail.text = det
+                row.detail.visibility = if (det.isBlank()) View.GONE else View.VISIBLE
+            }
         }
     }
 
@@ -155,12 +166,17 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     /** Refreshes the Running rows once a second and moves to Completed by itself when the queue drains. */
     private val runningPoll = object : Runnable {
         override fun run() {
-            if (!hub) {
+            // No work while the Downloads page is not on screen; the poll resumes when it is.
+            if (!hub && root.isShown) {
                 val items = ProgressBus.items.value
+                // A download started: the page opens on Running by itself.
+                if (!segRunning && items.isNotEmpty()) { segRunning = true; applySeg() }
                 if (segRunning) {
                     updateRunningRows(items)
                     // Queue drained: always move to Completed and reload the list, even after a manual tap.
                     if (items.isEmpty()) { segRunning = false; applySeg(); refresh() }
+                } else if (items.isEmpty()) {
+                    segRow?.visibility = View.GONE
                 }
             }
             ui.postDelayed(this, 1000)
@@ -230,7 +246,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var opDetail: TextView? = null
     private var opBar: android.widget.ProgressBar? = null
 
-    enum class Sort { NEWEST, NAME, SIZE, TYPE, ARTIST, ALBUM, TOPIC }
+    enum class Sort { NEWEST, NAME, SIZE, TYPE, OLDEST, ARTIST, ALBUM, TOPIC }
 
     companion object {
         /** Filter helper, kept pure for tests. */
@@ -243,6 +259,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         /** Pure sorting helper. TYPE groups videos, then audio, then images, then other, each A to Z. */
         fun sorted(all: List<LibItem>, sort: Sort): List<LibItem> = when (sort) {
             Sort.NEWEST -> all.sortedByDescending { it.addedSec }
+            Sort.OLDEST -> all.sortedBy { it.addedSec }
             Sort.NAME -> all.sortedBy { it.name.lowercase() }
             Sort.SIZE -> all.sortedByDescending { it.size }
             Sort.TYPE -> all.sortedWith(compareBy<LibItem> { it.kind.ordinal }.thenBy { it.name.lowercase() })
@@ -251,7 +268,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
         /** Deletes a file for good, whichever way it is stored. False when Android refused. */
         fun removeForever(context: Context, item: LibItem): Boolean = try {
-            if (item.saf) android.provider.DocumentsContract.deleteDocument(context.contentResolver, item.uri)
+            if (item.external) {
+                // A song or video that was already on the phone: take it off this list, never off the phone.
+                DeviceMedia.hide(context, item.uri.toString()); true
+            } else if (item.saf) android.provider.DocumentsContract.deleteDocument(context.contentResolver, item.uri)
             else context.contentResolver.delete(item.uri, null, null) > 0
         } catch (_: Exception) { false }
 
@@ -289,7 +309,45 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     val have = out.map { it.name + "|" + it.size }.toSet()
                     out += SaveTarget.listTree(context, Uri.parse(t)).filter { (it.name + "|" + it.size) !in have }
                 }
+                // Optional: the songs and videos already on the phone, so nothing has to be imported by hand.
+                if (DeviceMedia.enabled(context) && DeviceMedia.granted(context)) {
+                    val have = out.map { it.name + "|" + it.size }.toSet()
+                    val hidden = DeviceMedia.hidden(context)
+                    out += deviceMedia(context).filter {
+                        it.uri.toString() !in hidden && (it.name + "|" + it.size) !in have
+                    }
+                }
             }
+            return out
+        }
+
+        /** Songs and videos the phone's media index knows about, newest first, capped so a huge library stays usable. */
+        private const val DEVICE_LIMIT = 3000
+
+        private fun deviceMedia(context: Context): List<LibItem> {
+            val out = mutableListOf<LibItem>()
+            fun read(uri: Uri, selection: String?) {
+                val proj = arrayOf(
+                    MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_ADDED)
+                try {
+                    context.contentResolver.query(
+                        uri, proj, selection, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                    )?.use { c ->
+                        while (c.moveToNext() && out.size < DEVICE_LIMIT) {
+                            val nm = c.getString(1) ?: continue
+                            out += LibItem(
+                                ContentUris.withAppendedId(uri, c.getLong(0)), nm, c.getLong(2),
+                                c.getString(3), c.getLong(4), saf = false, external = true)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // No permission or a broken media index: the app's own files still list normally.
+                }
+            }
+            // IS_MUSIC keeps ringtones, alarms and notification sounds out of the Songs page.
+            read(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "${MediaStore.Audio.Media.IS_MUSIC}!=0")
+            read(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
             return out
         }
     }
@@ -396,12 +454,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             segRunningBtn = segPill(R.string.dl_running) { segRunning = true; applySeg() }
             segCompletedBtn = segPill(R.string.dl_completed) { segRunning = false; applySeg() }
-            root.addView(LinearLayout(context).apply {
+            segRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
+                visibility = View.GONE
                 setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt())
                 addView(segRunningBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (8 * dp).toInt() })
                 addView(segCompletedBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            })
+            }
+            root.addView(segRow)
             runningBox.apply {
                 setPadding((16 * dp).toInt(), (4 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt())
                 addView(runningRows)
@@ -426,7 +486,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setOnClickListener(onClick)
         }
         sortBtn = toolBtn {
-            val labels = listOf(R.string.sort_newest, R.string.sort_name, R.string.sort_size, R.string.sort_type)
+            val labels = listOf(R.string.sort_newest, R.string.sort_name, R.string.sort_size, R.string.sort_type, R.string.sort_oldest)
             GlassMenu.show(context, context.getString(R.string.lib_sort), labels.mapIndexed { i, r ->
                 GlassMenu.Entry(R.drawable.ic_order, context.getString(r), false, Sort.values()[i] == sort) { sort = Sort.values()[i]; render() }
             })
@@ -511,7 +571,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         root.addView(empty)
         if (hub) buildProgressCard(dp)
         // Player tab: a horizontal finger swipe on the page moves to the neighbouring page.
-        val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }) { if (pendIdx < pendFiles.size) addMoreRows() } else ScrollView(context)
+        val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }, { d -> hubCanSwipe(d) }) { if (pendIdx < pendFiles.size) addMoreRows() } else ScrollView(context)
         listScroller = scroller
         scroller.addView(list)
         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -607,6 +667,17 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }.start()
     }
     private var swiping = false
+
+    /** Whether a horizontal hub swipe in [dir] can still move to another section; false at the edges,
+     *  where the drag belongs to the outer main-tab pager instead. */
+    fun hubCanSwipe(dir: Int): Boolean {
+        if (!hub || selecting || swiping) return false
+        val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val step = if (rtl) -dir else dir
+        val i = hubChips.indexOfFirst { it.second == hubView }
+        if (i < 0) return false
+        return (i + step) in 0 until hubChips.size
+    }
 
     /** Large glass button for the Player tab pages. [wide] = icon beside the text across the page; otherwise a
      *  taller card meant to sit next to a second one (weight 1 each). */
@@ -827,8 +898,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         typeBar.visibility = if (showTrash || showingRunning()) View.GONE else View.VISIBLE
         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
-            Sort.NEWEST -> R.string.sort_newest; Sort.NAME -> R.string.sort_name
-            Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type
+            Sort.NEWEST -> R.string.sort_newest; Sort.OLDEST -> R.string.sort_oldest
+            Sort.NAME -> R.string.sort_name; Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type
             Sort.ARTIST -> R.string.sort_artist; Sort.ALBUM -> R.string.sort_album; Sort.TOPIC -> R.string.sort_topic })
         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
             else context.getString(R.string.lib_trash) + " " + trashItems.size
@@ -1591,7 +1662,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val qUris = ArrayList(PlaybackBridge.queueUris)
         val qNames = ArrayList(PlaybackBridge.queueNames)
         val qIdx = PlaybackBridge.queueIdx
-        stopMiniPlayer()
+        // The player keeps playing; PlayerActivity reuses it for the same track, so the song never breaks.
         context.startActivity(Intent(context, PlayerActivity::class.java)
             .setData(Uri.parse(uriS))
             .putExtra(PlayerActivity.EXTRA_KIND, kindS)
@@ -1906,13 +1977,26 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
         if (item.kind == FileKind.AUDIO) {
-            // Cover art (saved thumbnail or embedded picture), loaded off the main thread.
+            // A song is recognised by its picture: a vinyl disc with the cover in the middle, like the reference list.
+            tile.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(0xFF15120F.toInt()); setStroke(px(1), 0x44FFFFFF)
+            }
             tile.clipToOutline = true
+            val inner = FrameLayout(context).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2A2320.toInt()) }
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) { o.setOval(0, 0, v.width, v.height) }
+                }
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xCCFFFFFF.toInt()) },
+                    FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
+            }
+            tile.addView(inner, FrameLayout.LayoutParams(px(38), px(38), Gravity.CENTER))
             artPool.execute {
                 if (!tile.isAttachedToWindow) return@execute
                 val bmp = Covers.loadCover(context, item.uri, item.name, 160)
                 if (bmp != null) ui.post {
-                    tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+                    inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))
                 }
             }
@@ -2055,9 +2139,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     private fun share(it: LibItem) {
         try {
-            val send = Intent(Intent.ACTION_SEND).setType(it.mime ?: "*/*")
+            val mime = it.mime?.takeIf { m -> m.contains('/') } ?: "application/octet-stream"
+            val send = Intent(Intent.ACTION_SEND).setType(mime)
                 .putExtra(Intent.EXTRA_STREAM, it.uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // The grant travels with ClipData; without it the target app can open nothing.
+                .apply { clipData = android.content.ClipData.newRawUri(it.name, it.uri) }
             context.startActivity(Intent.createChooser(send, it.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
             Toast.makeText(context, R.string.lib_cannot_open, Toast.LENGTH_LONG).show()
@@ -2094,6 +2181,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.
      *  Works for files this install created; files from an older install may refuse (shown as a message). */
     private fun moveTo(it: LibItem, path: String, doneMsg: Int) {
+        if (it.external) { Toast.makeText(context, R.string.scan_external_move, Toast.LENGTH_LONG).show(); return }
         try {
             val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, path) }
             if (context.contentResolver.update(it.uri, v, null, null) > 0) {
@@ -2164,9 +2252,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val list = selectedItems()
         if (list.isEmpty()) return
         try {
-            val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
+            val mimes = list.mapNotNull { it.mime }.distinct()
+            val type = if (mimes.size == 1) mimes[0] else "*/*"
+            val clip = android.content.ClipData.newRawUri(list[0].name, list[0].uri)
+            for (i in 1 until list.size) clip.addItem(android.content.ClipData.Item(list[i].uri))
+            val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType(type)
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(list.map { it.uri }))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .apply { clipData = clip }
             context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
             Toast.makeText(context, R.string.lib_cannot_open, Toast.LENGTH_LONG).show()
@@ -2200,7 +2293,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 /** The Player tab's list: reports a clearly horizontal finger swipe (1 = left, next page; -1 = right, previous page).
  *  It only watches the touches, so taps, long presses and vertical scrolling work as before. */
 private class SwipeScroll(context: Context, private val dp: Float, private val onSwipe: (Int) -> Unit,
-                          private val onNearEnd: () -> Unit) : ScrollView(context) {
+                          private val canSwipe: (Int) -> Boolean, private val onNearEnd: () -> Unit) : ScrollView(context) {
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         val c = getChildAt(0) ?: return
@@ -2218,8 +2311,12 @@ private class SwipeScroll(context: Context, private val dp: Float, private val o
             MotionEvent.ACTION_DOWN -> { x0 = ev.x; y0 = ev.y; t0 = ev.eventTime; tracking = true }
             MotionEvent.ACTION_MOVE -> if (tracking) {
                 val mdx = ev.x - x0; val mdy = ev.y - y0
-                // The hub's own horizontal page swipe wins over the main-tab pager on the outer host.
-                if (Math.abs(mdx) > 24 * dp && Math.abs(mdx) > Math.abs(mdy)) parent?.requestDisallowInterceptTouchEvent(true)
+                // Claim the drag early, but only while the hub can still move in this direction; at the
+                // last section the drag falls through to the outer main-tab pager, which takes it from there.
+                if (Math.abs(mdx) > 4 * dp && Math.abs(mdx) > Math.abs(mdy)) {
+                    val d = if (mdx < 0) 1 else -1
+                    if (canSwipe(d)) parent?.requestDisallowInterceptTouchEvent(true)
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
             MotionEvent.ACTION_UP -> if (tracking) {

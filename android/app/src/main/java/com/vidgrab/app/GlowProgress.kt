@@ -35,9 +35,14 @@ class GlowProgress(context: Context) : View(context) {
         if (indeterminate != on) { indeterminate = on; invalidate() }
     }
 
-    /** Percent 0..100. Animates from the value shown now. */
+    private var lastTarget = -1f
+
+    /** Percent 0..100. Animates from the value shown now; repeating the same value is free, so
+     *  per-second progress ticks do not restart the glide animation when nothing moved. */
     fun setTarget(percent: Float) {
         val t = percent.coerceIn(0f, 100f)
+        if (t == lastTarget) return
+        lastTarget = t
         glide?.cancel()
         glide = ValueAnimator.ofFloat(shown, t).apply {
             duration = 380; interpolator = DecelerateInterpolator()

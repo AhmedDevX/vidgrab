@@ -392,8 +392,9 @@ class DownloadService : Service() {
             // Format fallback chain: chosen selector -> yt-dlp default (no -f)
             // -> "best*" (any single stream). Only for "format not available".
             // Reuse the info read when the link was checked (no second page read / JS challenge) while it is fresh.
-            var infoFile: File? = InfoCache.fresh(this, url)
-            var fast = infoFile == null && Engine.fastModeEnabled(this)
+            val fastPref = Engine.fastModeEnabled(this)
+            var infoFile: File? = InfoCache.fresh(this, url, fastPref)
+            var fast = infoFile == null && fastPref
             var useSubs = true
             fun runWithFormatFallback() {
                 val selectors = listOf(format, null, "best*")
@@ -484,7 +485,7 @@ class DownloadService : Service() {
                 ?: throw IllegalStateException("No output file produced")
             val produced = shortenName(produced0, tmpDir)
             val savedName = copyToDownloads(produced)
-            try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url)) } catch (_: Exception) {}
+            try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref)) } catch (_: Exception) {}
             if (!audioOnly && subs != null) {
                 var srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
                 var secondPass = false
@@ -495,7 +496,7 @@ class DownloadService : Service() {
                     // Step 1: read the subtitle straight from the saved link info (one small request, short timeouts).
                     // Step 2: only when that was not a rate limit, a second yt-dlp run for the subtitles alone.
                     var directCode = 0
-                    InfoCache.fresh(this, url)?.let { cached ->
+                    InfoCache.fresh(this, url, fastPref)?.let { cached ->
                         val (f, code) = directSubtitle(cached, subs, produced.nameWithoutExtension, tmpDir)
                         directCode = code
                         if (f != null) srts = listOf(f)

@@ -111,6 +111,17 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    /** The optional "show every song and video on the phone" switch needs the media permission first. */
+    private val mediaPermission =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            val ok = result.isNotEmpty() && result.values.all { it }
+            if (!ok) {
+                DeviceMedia.setEnabled(this, false)
+                toast(getString(R.string.scan_media_denied))
+            }
+            library?.refresh()
+        }
+
     private val nearbyPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val ok = result.isNotEmpty() && result.values.all { it }
@@ -383,6 +394,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.pickFilesButton).setOnClickListener {
             pickFiles.launch(arrayOf("*/*"))
         }
+        findViewById<Button>(R.id.sendAppButton).setOnClickListener { pickThisApp() }
         findViewById<Button>(R.id.refreshDevicesButton).setOnClickListener { refreshDevices() }
         findViewById<Button>(R.id.pairSendButton).setOnClickListener { pairAndSend() }
         findViewById<Button>(R.id.openShareButton).setOnClickListener {
@@ -848,9 +860,8 @@ class MainActivity : AppCompatActivity() {
         val qUris = ArrayList(PlaybackBridge.queueUris)
         val qNames = ArrayList(PlaybackBridge.queueNames)
         val qIdx = PlaybackBridge.queueIdx
-        try { p.pause(); p.release() } catch (_: Exception) { }
-        PlaybackBridge.player = null
-        stopService(Intent(this, PlaybackService::class.java))
+        // The song keeps playing: PlayerActivity reuses this instance for the same track, so reopening
+        // has no pause and no re-buffer.
         updateMiniBar()
         startActivity(Intent(this, PlayerActivity::class.java)
             .setData(Uri.parse(uriS))
@@ -1047,7 +1058,8 @@ class MainActivity : AppCompatActivity() {
         return card to inner
     }
 
-    private fun switchLine(inner: LinearLayout, key: String, def: Boolean, title: Int, hint: Int) {
+    private fun switchLine(inner: LinearLayout, key: String, def: Boolean, title: Int, hint: Int,
+                           onChanged: ((Boolean) -> Unit)? = null) {
         val dp = resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         val line = LinearLayout(this).apply {
@@ -1066,7 +1078,10 @@ class MainActivity : AppCompatActivity() {
         line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(12) })
         line.addView(androidx.appcompat.widget.SwitchCompat(this).apply {
             isChecked = prefs.getBoolean(key, def)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean(key, on).apply()
+                onChanged?.invoke(on)
+            }
         })
         inner.addView(line)
     }
@@ -1255,6 +1270,10 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (4 * dp).toInt(), 0, (2 * dp).toInt())
         })
         switchLine(inner, "dl_allow_mobile", true, R.string.dlset_mobile, R.string.dlset_mobile_hint)
+        switchLine(inner, "scan_media", false, R.string.scan_media_title, R.string.scan_media_hint) { on ->
+            if (on && !DeviceMedia.granted(this)) mediaPermission.launch(DeviceMedia.permissions())
+            else library?.refresh()
+        }
         return card
     }
 
@@ -1955,11 +1974,12 @@ class MainActivity : AppCompatActivity() {
                         return YoutubeDL.getInstance().execute(req, null, null).out
                     }
                     val fast = Engine.fastModeEnabled(this@MainActivity)
-                    val raw = try { readInfo(fast) } catch (e: Exception) { if (fast) readInfo(false) else throw e }
+                    var usedFast = fast
+                    val raw = try { readInfo(fast) } catch (e: Exception) { if (fast) { usedFast = false; readInfo(false) } else throw e }
                     val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
                         ?: throw IllegalStateException("No video information")
                     val json = org.json.JSONObject(line)
-                    InfoCache.save(this@MainActivity, url, line)
+                    InfoCache.save(this@MainActivity, url, line, usedFast)
                     val dur = json.optDouble("duration", 0.0).let { if (it.isNaN()) 0L else it.toLong() }
                     val mins = if (dur > 0) " - ${dur / 60} min" else ""
                     val arr = json.optJSONArray("formats")
@@ -2637,7 +2657,35 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) { false }
     }
 
+    /** Selects the installed APK (the running, up-to-date copy) as the file to send. */
+    private fun pickThisApp() {
+        val info = applicationInfo
+        val f = java.io.File(info.sourceDir)
+        if (!f.isFile || f.length() <= 0L) {
+            filesLabel.text = getString(R.string.send_app_unavailable)
+            return
+        }
+        if (!info.splitSourceDirs.isNullOrEmpty()) {
+            // Split install (e.g. from a store bundle): one base.apk would not install alone.
+            filesLabel.text = getString(R.string.send_app_split)
+            return
+        }
+        pickedUris = listOf(Uri.fromFile(f))
+        filesLabel.text = getString(
+            if (android.os.Process.is64Bit()) R.string.send_app_selected else R.string.send_app_selected_32,
+            appApkName())
+    }
+
+    private fun appApkName(): String {
+        val ver = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (e: Exception) { "" }.replace(Regex("[^A-Za-z0-9._-]"), "")
+        val abi = if (android.os.Process.is64Bit()) "64bit" else "32bit"
+        return "WAGHA-" + (if (ver.isEmpty()) "" else "$ver-") + abi + ".apk"
+    }
+
     private fun displayName(uri: Uri): String {
+        if (uri.scheme == "file" && uri.path == applicationInfo.sourceDir) return appApkName()
         contentResolver.query(uri, null, null, null, null)?.use { c ->
             val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (idx >= 0 && c.moveToFirst()) c.getString(idx)?.let { return it }

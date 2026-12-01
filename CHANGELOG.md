@@ -2,6 +2,31 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.23
+
+- Video player: the 10-minute skip buttons are removed; the 10-second skip buttons stay
+- Video reopens at the exact position it was left at
+- The song screen's volume bar now appears on the video screen too; the enlarge button moved from the top bar into the bottom controls, replacing the close button (the device Back button leaves the video)
+- Leaving the app while a video plays opens the floating picture-in-picture window automatically, and it keeps playing there
+- Optional setting (Settings > Downloads): list every song and video already on the phone, not just the app's own files; removing one of those from the list never deletes it
+- Lyrics view laid out like the reference: compact header with cover, title and progress, rounded sheet for the words, round add and search actions
+- Background music: the foreground service is armed again whenever a song keeps playing in the background, so Android is less likely to kill playback while another app is open
+- Downloads page: the Running view and its pills appear only while a download is active, the page opens on Running by itself, and it returns to the finished list when the last download completes
+- List rows: songs show a vinyl disc with their cover; sorting adds oldest first; sharing passes the file to the chosen app through ClipData so the target can read it
+
+## v1.5.22
+
+- Downloads page performance: Running rows redraw only on real changes, progress bars no longer restart their glide animation on every tick, and the per-second refresh pauses while the page is hidden
+- Player artwork resized to a smaller, balanced square on the song screen
+
+## v1.5.21
+
+- Lyrics open as a large rounded panel (moderate corners, smooth rise/fade) with clean font and open line spacing; pasted words are reformatted for readability
+- Auto-scroll toggle for untimed lyrics: the words scroll along with song progress, not per line
+- Lyrics search opens inside the app; copying the words there returns straight to the lyrics box with them ready to paste
+- Nested swipes: the Player's sections keep their own swipe, and at the last section a further swipe hands off to the next main page
+- Seamless mini-player reopen: the screen reuses the live player for the same track instead of rebuilding it, so the song never pauses or re-buffers
+
 ## v1.5.20
 
 - Downloads split into Running and Completed views with two pills at the top

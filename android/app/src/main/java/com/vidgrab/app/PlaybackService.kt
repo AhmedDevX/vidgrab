@@ -27,6 +27,8 @@ object PlaybackBridge {
     @Volatile var queueIdx: Int = -1
     /** True while the full player screen is open; it then handles "next song" itself. */
     @Volatile var screenOpen: Boolean = false
+    /** Listeners the open player screen attached to the shared player; removed when that screen is recreated. */
+    val screenListeners = java.util.concurrent.CopyOnWriteArrayList<androidx.media3.common.Player.Listener>()
 
     @Volatile var eq: android.media.audiofx.Equalizer? = null
     @Volatile var bass: android.media.audiofx.BassBoost? = null

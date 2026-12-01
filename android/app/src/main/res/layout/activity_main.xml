@@ -339,6 +339,14 @@
                             android:layout_marginTop="12dp"
                             android:text="@string/choose_files" />
 
+                        <Button
+                            android:id="@+id/sendAppButton"
+                            style="?attr/materialButtonOutlinedStyle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/send_this_app" />
+
                         <TextView
                             android:id="@+id/filesLabel"
                             android:layout_width="match_parent"
