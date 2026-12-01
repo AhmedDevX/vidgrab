@@ -108,6 +108,8 @@ object Ui {
         return LayerDrawable(arrayOf(glow, core)).apply { setLayerInset(1, d, d, d, d) }
     }
     fun goldSoft(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.75f) } ?: 0xFFEDE3D6.toInt()
+    /** Placeholder tile behind the note icon for songs without cover art: follows the picked colour, sand by default. */
+    fun tile(ctx: Context): Drawable = GradientDrawable().apply { cornerRadius = 12 * ctx.resources.displayMetrics.density; setColor(goldDeep(ctx)) }
 
 
     /** The accent picked on the colour wheel, or null when no custom colour is set. */

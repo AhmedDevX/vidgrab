@@ -323,6 +323,7 @@ class MainActivity : AppCompatActivity() {
         applyTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        restyleXmlButtons(findViewById(android.R.id.content))
 
         urlInput = findViewById(R.id.urlInput)
         infoText = findViewById(R.id.infoText)
@@ -630,6 +631,15 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var allPages: List<View>
 
+    /** XML buttons use the fixed theme colour; restyle them to the picked button colour (sand when no custom colour). */
+    private fun restyleXmlButtons(v: View) {
+        if (v is Button) {
+            v.setTextColor(Ui.gold(this))
+            (v as? com.google.android.material.button.MaterialButton)?.strokeColor = android.content.res.ColorStateList.valueOf(Ui.gold(this))
+        }
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) restyleXmlButtons(v.getChildAt(i))
+    }
+
     private var lastNavIdx = 0
 
     /** Tab and page switches slide sideways (direction follows the tab order) and fade in. */
@@ -718,6 +728,117 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
         navBar.select(0)
+        buildMiniBar()
+    }
+
+    // ------------------------------------------------------------- mini player
+    // One bar above the bottom tab bar, on every page. It stays while a song keeps playing; tap reopens the player, long press stops.
+
+    private var miniBarView: View? = null
+    private var miniBarTitle: TextView? = null
+    private var miniBarPlay: ImageView? = null
+    private var miniBarShuf: ImageView? = null
+    private var miniBarArt: ImageView? = null
+    private val miniBarTick = object : Runnable { override fun run() { updateMiniBar(); miniBarView?.postDelayed(this, 1000) } }
+
+    private fun buildMiniBar() {
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(px(12), px(10), px(12), px(10))
+            background = GradientDrawable().apply {
+                cornerRadius = 30 * dp
+                colors = intArrayOf(Ui.goldLight(this@MainActivity), Ui.goldDeep(this@MainActivity)); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            }
+            elevation = 12 * dp
+            visibility = View.GONE
+        }
+        val artBox = FrameLayout(this).apply { background = Ui.tile(this@MainActivity); clipToOutline = true }
+        artBox.addView(ImageView(this).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(this@MainActivity)) },
+            FrameLayout.LayoutParams(px(20), px(20), android.view.Gravity.CENTER))
+        val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+        artBox.addView(art, FrameLayout.LayoutParams(-1, -1))
+        bar.addView(artBox, LinearLayout.LayoutParams(px(56), px(56)))
+        val t = TextView(this).apply {
+            textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.ink(this@MainActivity))
+        }
+        bar.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
+        fun ctrl(res: Int, onClick: () -> Unit) = ImageView(this).apply {
+            setImageResource(res); setColorFilter(Ui.ink(this@MainActivity))
+            setPadding(px(8), px(8), px(8), px(8))
+            setOnClickListener { onClick() }
+        }
+        val shuf = ctrl(R.drawable.ic_shuffle) {
+            val on = !prefs.getBoolean("play_shuffle", false)
+            prefs.edit().putBoolean("play_shuffle", on).putBoolean("autoplay_next", true).putBoolean("loop_video", false).apply()
+            updateMiniBar()
+        }
+        val play = ctrl(R.drawable.ic_pause) {
+            PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() }
+            updateMiniBar()
+        }
+        bar.addView(shuf)
+        bar.addView(play)
+        bar.setOnClickListener { reopenPlayerFromBar() }
+        bar.setOnLongClickListener {
+            PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
+            PlaybackBridge.player = null
+            stopService(Intent(this, PlaybackService::class.java))
+            updateMiniBar(); true
+        }
+        // In-flow just above the tab bar, so it shows on every page without covering content.
+        val host = findViewById<android.widget.FrameLayout>(R.id.navHost)
+        val parent = host.parent as LinearLayout
+        parent.addView(bar, parent.indexOfChild(host), LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(2), px(16), px(6)) })
+        miniBarView = bar; miniBarTitle = t; miniBarPlay = play; miniBarShuf = shuf; miniBarArt = art
+        bar.postDelayed(miniBarTick, 1000)
+    }
+
+    private fun updateMiniBar() {
+        val bar = miniBarView ?: return
+        val p = PlaybackBridge.player ?: run { bar.visibility = View.GONE; return }
+        bar.visibility = View.VISIBLE
+        val title = PlaybackBridge.title
+        if (miniBarTitle?.text?.toString() != title) {
+            miniBarTitle?.text = title
+            miniBarArt?.setImageBitmap(null); miniBarArt?.visibility = View.GONE
+            val uriS = PlaybackBridge.uri
+            if (uriS.isNotEmpty()) Thread {
+                val bmp = Covers.loadCover(this, Uri.parse(uriS), title, 120)
+                if (bmp != null) runOnUiThread {
+                    if (PlaybackBridge.title == title) { miniBarArt?.setImageBitmap(bmp); miniBarArt?.visibility = View.VISIBLE }
+                }
+            }.start()
+        }
+        miniBarPlay?.setImageResource(if (p.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        miniBarShuf?.alpha = if (prefs.getBoolean("play_shuffle", false)) 1f else 0.45f
+    }
+
+    /** Tap on the mini bar: reopen the full player where the song is, like the old in-page mini player did. */
+    private fun reopenPlayerFromBar() {
+        val p = PlaybackBridge.player ?: return
+        val uriS = PlaybackBridge.uri
+        if (uriS.isEmpty()) return
+        val pos = try { p.currentPosition } catch (_: Exception) { 0L }
+        val name = PlaybackBridge.title
+        val kindS = PlaybackBridge.kind
+        val qUris = ArrayList(PlaybackBridge.queueUris)
+        val qNames = ArrayList(PlaybackBridge.queueNames)
+        val qIdx = PlaybackBridge.queueIdx
+        try { p.pause(); p.release() } catch (_: Exception) { }
+        PlaybackBridge.player = null
+        stopService(Intent(this, PlaybackService::class.java))
+        updateMiniBar()
+        startActivity(Intent(this, PlayerActivity::class.java)
+            .setData(Uri.parse(uriS))
+            .putExtra(PlayerActivity.EXTRA_KIND, kindS)
+            .putExtra(PlayerActivity.EXTRA_NAME, name)
+            .putExtra(PlayerActivity.EXTRA_SEEK_MS, pos)
+            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, qUris)
+            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_NAMES, qNames)
+            .putExtra(PlayerActivity.EXTRA_QUEUE_INDEX, qIdx))
     }
 
     // ------------------------------------------------------------- settings
@@ -766,6 +887,14 @@ class MainActivity : AppCompatActivity() {
             })
         }
         wheel.onChange = { preview.setBackgroundColor(it) }
+        // Quick picks: dark shades the hue wheel cannot reach on its own (black, charcoal, deep navy, deep maroon, deep green).
+        val dots = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        intArrayOf(0xFF000000.toInt(), 0xFF2B2B30.toInt(), 0xFF14264A.toInt(), 0xFF4A1420.toInt(), 0xFF14352A.toInt()).forEach { dc ->
+            dots.addView(View(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dc); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x66FFFFFF) }
+                setOnClickListener { wheel.setColor(dc); seek.progress = (wheel.brightness * 100).toInt(); preview.setBackgroundColor(wheel.color) }
+            }, android.widget.LinearLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt()).apply { marginEnd = (10 * dp).toInt(); topMargin = (12 * dp).toInt() })
+        }
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(0, (4 * dp).toInt(), 0, 0)
@@ -773,6 +902,7 @@ class MainActivity : AppCompatActivity() {
             addView(TextView(context).apply { text = getString(R.string.accent_brightness); setTextColor(0xFFD9CDBF.toInt()) })
             addView(seek)
             addView(preview, android.widget.LinearLayout.LayoutParams(-1, (28 * dp).toInt()))
+            addView(dots)
         }
         val parts = GlassDialog.build(this, getString(R.string.accent_title), null,
             getString(R.string.accent_apply), {

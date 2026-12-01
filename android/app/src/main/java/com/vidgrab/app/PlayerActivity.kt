@@ -852,6 +852,8 @@ class PlayerActivity : AppCompatActivity() {
             Press.apply(this)
         }
         box.removeAllViews()
+        // Lyrics that came with the song can be edited too; the button sits at the top so it is always reachable.
+        if (text != null) box.addView(lyBtn(R.string.lyrics_edit, R.drawable.ic_note, false) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(4), px(20), px(12)) })
         lyricViews = if (text == null) {
             box.addView(lyricText(getString(R.string.lyrics_none), false))
             box.addView(lyBtn(R.string.lyrics_add_btn, R.drawable.ic_note, true) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(18); setMargins(px(20), px(18), px(20), 0) })
@@ -862,8 +864,6 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
         }
-        // Lyrics that came with the song can be edited too.
-        if (text != null) box.addView(lyBtn(R.string.lyrics_edit, R.drawable.ic_note, false) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(24), px(20), px(24)) })
         lyricIdx = -1
     }
 
@@ -893,6 +893,8 @@ class PlayerActivity : AppCompatActivity() {
     private var dragTracker: android.view.VelocityTracker? = null
 
     private fun canStartDrag(): Boolean {
+        // While the queue sheet is open a downward pull belongs to the song rows, not to the screen.
+        if (queueSheet != null) return false
         val sc = lyricScroll
         if (sc != null && sc.visibility == View.VISIBLE && sc.scrollY > 0) {
             val r = android.graphics.Rect()
@@ -957,13 +959,13 @@ class PlayerActivity : AppCompatActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    // ---- volume keys: the app's own animated volume bar instead of the system one.
+    // ---- volume keys: the app's own vertical volume bar on the side instead of the system one.
     // 0-100 is the phone's normal music volume. Above 100 are three extra steps (167, 233, 300), each a louder gain.
     private val boostPct = intArrayOf(100, 167, 233, 300)
     private var volPill: VolPill? = null
     private var lastVolPct = -1
     private val hideVol = Runnable {
-        volPill?.animate()?.alpha(0f)?.translationY(-px(14).toFloat())?.setDuration(220)?.start()
+        volPill?.animate()?.alpha(0f)?.translationX(px(20).toFloat())?.setDuration(220)?.start()
     }
 
     private inner class VolPill(ctx: android.content.Context) : View(ctx) {
@@ -975,7 +977,7 @@ class PlayerActivity : AppCompatActivity() {
         var flash = 0f                  // 1 -> 0 on every key step: the visible bump
         var flashUp = true
         private var flashAnim: android.animation.ValueAnimator? = null
-        // A clear motion beat on every single volume key step (up or down), not just a smooth bar slide.
+        // A clear motion beat on every single volume key step (up or down), not just a smooth slide.
         fun pulse(up: Boolean) {
             flashUp = up
             flashAnim?.cancel()
@@ -995,47 +997,55 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         override fun onDraw(c: android.graphics.Canvas) {
-            val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
+            val w = width.toFloat(); val h = height.toFloat()
             val accent = Ui.themeAccent(context)
             c.save()
-            val sc = 1f + 0.07f * flash
+            val sc = 1f + 0.06f * flash
             c.scale(sc, sc, w / 2f, h / 2f)
+            val r = w / 2
             p.style = android.graphics.Paint.Style.FILL
             p.color = 0xE61A1512.toInt()
             c.drawRoundRect(0f, 0f, w, h, r, r, p)
             p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = px(1).toFloat(); p.color = Ui.alpha(accent, 0x88)
             c.drawRoundRect(px(1).toFloat() / 2, px(1).toFloat() / 2, w - px(1).toFloat() / 2, h - px(1).toFloat() / 2, r, r, p)
-            val pad = px(14).toFloat()
-            val ic = px(22)
-            icon.setBounds(pad.toInt(), ((h - ic) / 2).toInt(), pad.toInt() + ic, ((h + ic) / 2).toInt())
-            icon.setTint(accent); icon.draw(c)
-            val txtW = px(46).toFloat()
-            val x0 = pad + ic + px(12); val x1 = w - pad - txtW - px(8)
-            val bh = px(8).toFloat(); val cy = h / 2
+            // The number sits at the top of the pill.
             p.style = android.graphics.Paint.Style.FILL
+            p.color = if (shown > 100.5f) Ui.goldLight(context) else Color.WHITE
+            p.textSize = px(13).toFloat(); p.isFakeBoldText = true; p.textAlign = android.graphics.Paint.Align.CENTER
+            c.drawText(Math.round(shown).toString(), w / 2, px(22).toFloat(), p)
+            // The vertical track; the level rises from the bottom and falls back down.
+            val tx = w / 2; val tw = px(10).toFloat()
+            val y0 = px(36).toFloat(); val y1 = h - px(36).toFloat()
             p.color = 0x33FFFFFF
-            c.drawRoundRect(x0, cy - bh / 2, x1, cy + bh / 2, bh / 2, bh / 2, p)
-            val fw = (x1 - x0) * (shown / 300f).coerceIn(0f, 1f)
-            val grad = android.graphics.LinearGradient(x0, 0f, x1, 0f, accent, Ui.goldLight(context), android.graphics.Shader.TileMode.CLAMP)
+            c.drawRoundRect(tx - tw / 2, y0, tx + tw / 2, y1, tw / 2, tw / 2, p)
+            val fh = (y1 - y0) * (shown / 300f).coerceIn(0f, 1f)
+            val grad = android.graphics.LinearGradient(0f, y1, 0f, y0, accent, Ui.goldLight(context), android.graphics.Shader.TileMode.CLAMP)
             p.shader = grad
-            if (fw > 0f) c.drawRoundRect(x0, cy - bh / 2, x0 + fw, cy + bh / 2, bh / 2, bh / 2, p)
+            if (fh > 0f) c.drawRoundRect(tx - tw / 2, y1 - fh, tx + tw / 2, y1, tw / 2, tw / 2, p)
             p.shader = null
             // Marks at 100 (end of the normal volume) and the three boost steps.
             p.color = 0xAAFFFFFF.toInt(); p.strokeWidth = px(2).toFloat(); p.style = android.graphics.Paint.Style.STROKE
-            for (m in intArrayOf(100, 167, 233)) { val mx = x0 + (x1 - x0) * m / 300f; c.drawLine(mx, cy - bh, mx, cy + bh, p) }
+            for (m in intArrayOf(100, 167, 233)) { val my = y1 - (y1 - y0) * m / 300f; c.drawLine(tx - tw, my, tx + tw, my, p) }
             p.style = android.graphics.Paint.Style.FILL
-            p.color = if (shown > 100.5f) Ui.goldLight(context) else Color.WHITE
-            p.textSize = px(15).toFloat(); p.isFakeBoldText = true; p.textAlign = android.graphics.Paint.Align.RIGHT
-            c.drawText(Math.round(shown).toString(), w - pad, cy + px(5), p)
-            p.textAlign = android.graphics.Paint.Align.LEFT
-            // A soft glow at the head of the bar that flares on each step.
-            if (flash > 0.01f) {
-                p.style = android.graphics.Paint.Style.FILL
+            // A soft glow at the head of the fill that flares on each step.
+            if (flash > 0.01f && fh > 0f) {
                 p.color = Ui.alpha(Ui.goldLight(context), (0x99 * flash).toInt())
-                c.drawCircle(x0 + fw, cy, bh * (1.1f + 0.9f * flash), p)
+                c.drawCircle(tx, y1 - fh, tw * (1.1f + 0.9f * flash), p)
             }
+            val ic = px(18)
+            icon.setBounds((tx - ic / 2).toInt(), (h - px(30)).toInt(), (tx + ic / 2).toInt(), (h - px(30) + ic).toInt())
+            icon.setTint(accent); icon.draw(c)
             c.restore()
         }
+    }
+
+    /** A short vibration tick; the system haptic path is unreliable on many phones, so use the vibrator directly. */
+    private fun volTick() {
+        try {
+            val vib = getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator
+            if (android.os.Build.VERSION.SDK_INT >= 26) vib.vibrate(android.os.VibrationEffect.createOneShot(24, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            else @Suppress("DEPRECATION") vib.vibrate(24)
+        } catch (_: Exception) { }
     }
 
     private fun showVolume(pct: Int) {
@@ -1043,14 +1053,14 @@ class PlayerActivity : AppCompatActivity() {
         var v = volPill
         if (v == null) {
             v = VolPill(this)
-            root.addView(v, FrameLayout.LayoutParams(px(260), px(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(56) })
-            volPill = v; v.alpha = 0f; v.translationY = -px(14).toFloat()
+            root.addView(v, FrameLayout.LayoutParams(px(64), px(280), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = px(14) })
+            volPill = v; v.alpha = 0f; v.translationX = px(20).toFloat()
             v.shown = pct.toFloat()
         }
         v.bringToFront()
         v.animate().cancel()
         handler.removeCallbacks(hideVol)
-        v.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+        v.animate().alpha(1f).translationX(0f).setDuration(180).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
         v.animateTo(pct.toFloat())
         handler.postDelayed(hideVol, 1500)
     }
@@ -1073,9 +1083,7 @@ class PlayerActivity : AppCompatActivity() {
             val vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
             val pct = if (step > 0) boostPct[step] else Math.round(vol * 100f / max)
             // A small tick when the level lands on 100 or on one of the three boost steps.
-            if (pct != lastVolPct && (pct == 100 || pct == 167 || pct == 233 || pct == 300)) {
-                rootView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            }
+            if (pct != lastVolPct && (pct == 100 || pct == 167 || pct == 233 || pct == 300)) volTick()
             lastVolPct = pct
             showVolume(pct)
             volPill?.pulse(up)
@@ -1417,7 +1425,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): QVH {
                 val img = ImageView(this@PlayerActivity).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
-                    setBackgroundResource(R.drawable.tile_orange)
+                    background = Ui.tile(this@PlayerActivity)
                 }
                 val t = TextView(this@PlayerActivity).apply {
                     textSize = 15.5f; paint.isFakeBoldText = true; maxLines = 1
@@ -1563,7 +1571,7 @@ class PlayerActivity : AppCompatActivity() {
             setPadding(px(14), px(8), px(14), px(8))
         }
         // A thin seek bar with a small thumb.
-        fun trackBar(c: Int) = GradientDrawable().apply { cornerRadius = px(2).toFloat(); setColor(c); setSize(0, px(3)) }
+        fun trackBar(c: Int) = GradientDrawable().apply { cornerRadius = px(3).toFloat(); setColor(c); setSize(0, px(5)) }
         val seek = SeekBar(this).apply {
             max = 1000
             val ld = android.graphics.drawable.LayerDrawable(arrayOf(
@@ -1571,7 +1579,7 @@ class PlayerActivity : AppCompatActivity() {
                 android.graphics.drawable.ClipDrawable(trackBar(Ui.gold(this@PlayerActivity)), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
             ld.setId(0, android.R.id.background); ld.setId(1, android.R.id.progress)
             progressDrawable = ld
-            thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(px(12), px(12)) }
+            thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(px(2), Ui.gold(this@PlayerActivity)); setSize(px(16), px(16)) }
             splitTrack = false
             setPadding(px(8), px(2), px(8), px(2))
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -1694,7 +1702,6 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { showQueue() }
         }
         if (video) {
-            controls.addView(shuffleBtn, LinearLayout.LayoutParams(0, px(40), 1f))
             controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
             controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
             controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
@@ -1769,11 +1776,17 @@ class PlayerActivity : AppCompatActivity() {
                 play.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
             }
         })
+        var seekAnim: android.animation.ObjectAnimator? = null
         val t = object : Runnable {
             override fun run() {
                 val d = p.duration
                 if (d > 0 && !dragging) {
-                    seek.progress = (p.currentPosition * 1000 / d).toInt()
+                    // The bar glides between ticks instead of jumping every half second.
+                    val target = (p.currentPosition * 1000 / d).toInt()
+                    seekAnim?.cancel()
+                    seekAnim = android.animation.ObjectAnimator.ofInt(seek, "progress", seek.progress, target).apply {
+                        duration = 450; interpolator = android.view.animation.LinearInterpolator(); start()
+                    }
                     cur.text = clock(p.currentPosition)
                     rem.text = "-" + clock(d - p.currentPosition)
                 }

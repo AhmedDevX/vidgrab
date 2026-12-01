@@ -400,7 +400,6 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }) { if (pendIdx < pendFiles.size) addMoreRows() } else ScrollView(context)
         scroller.addView(list)
         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        if (hub) buildMiniPlayer(dp)
         render()
     }
 
@@ -1780,7 +1779,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             FileKind.IMAGE -> Triple(R.drawable.tile_green, R.drawable.ic_image, 0xFF8FA68A.toInt())
             FileKind.OTHER -> Triple(R.drawable.tile_purple, R.drawable.ic_file, 0xFF9A8AA8.toInt())
         }
-        val tile = FrameLayout(context).apply { setBackgroundResource(tileRes) }
+        val tile = FrameLayout(context).apply { background = if (tileRes == R.drawable.tile_orange) Ui.tile(context) else context.getDrawable(tileRes) }
         tile.addView(ImageView(context).apply {
             setImageResource(iconRes); setColorFilter(Ui.ink(context))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

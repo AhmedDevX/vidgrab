@@ -2,6 +2,17 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.19
+- Volume bar: it is now a vertical pill on the side of the player; the level rises and falls with each press, every press has a small bump and a glow, and the phone vibrates lightly at 100 and at each step above it (new VIBRATE permission; the old system haptic call did nothing on many phones).
+- Video player: the duplicate shuffle button is gone; the one mode button cycles in order, repeat all, repeat one, shuffle and play once.
+- Queue sheet: dragging a song down reorders it again; pulling the whole player down is paused while the queue is open.
+- Lyrics: the Edit lyrics button is at the top of the lyrics box, always visible without scrolling.
+- Mini-player: a bar above the bottom tab bar, on every page, while a song keeps playing; tap to reopen the player, long press to stop.
+- Colour wheel: quick-pick dots for black and dark shades.
+- Songs without cover art: the placeholder tile follows the picked colour.
+- Seek bar: slightly thicker with a theme-coloured ringed thumb, and it glides smoothly between updates instead of jumping every half second.
+- Buttons that kept the fixed sand colour (Search, Fetch info and the other outlined buttons) now follow the picked colour.
+
 ## v1.5.18
 - Song screen: swipe down and the whole screen follows your finger, then slides away to the page below (it springs back if you let go early). The screen is see-through for this.
 - Lyrics: Edit lyrics is now shown even when the song already has lyrics.

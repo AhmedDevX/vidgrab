@@ -627,4 +627,7 @@
     <string name="settings_player_notif">Player and notifications</string>
     <string name="wn_1518_6">Settings are shorter: related pages share one entry (Downloads, Look and language, Player and notifications, About and support). Custom colour themes now use a contrasting colour for buttons.</string>
     <string name="wn_1518_7">Volume keys in the player show the app\'s own volume bar in your theme colour: it moves with every press and vibrates lightly at 100 and at each of the three steps above it (167, 233 and 300).</string>
+    <string name="wn_1519_1">The volume bar is a vertical pill on the side of the player, and the phone vibrates lightly at 100 and at each step above it.</string>
+    <string name="wn_1519_2">A mini-player above the bottom bar on every page while a song plays. In the queue, dragging a song down reorders it again, and Edit lyrics is at the top of the lyrics.</string>
+    <string name="wn_1519_3">The video player has one mode button instead of two, the colour picker has black and dark picks, and buttons and song placeholders follow your colour.</string>
 </resources>
