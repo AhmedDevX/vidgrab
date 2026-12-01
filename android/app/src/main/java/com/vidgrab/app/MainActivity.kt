@@ -419,6 +419,7 @@ class MainActivity : AppCompatActivity() {
         Updater.checkOnOpen(this)
 
         findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
+        findViewById<Button>(R.id.whatsNewButton).setOnClickListener { WhatsNew.showAll(this) }
         findViewById<Button>(R.id.updateButton).let { ub -> ub.setOnClickListener { Updater.checkNow(this, ub) } }
         findViewById<Button>(R.id.githubButton).setOnClickListener { openInApp(GITHUB_URL, "com.github.android") }
         findViewById<Button>(R.id.facebookButton).setOnClickListener { openInApp(FACEBOOK_URL, "com.facebook.katana", "com.facebook.lite") }
@@ -846,8 +847,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateMiniBar() {
         val bar = miniBarView ?: return
         val p = PlaybackBridge.player ?: run { bar.visibility = View.GONE; return }
-        // The song bar is hidden while the in-app YouTube page is open.
-        if (lastNavIdx == 3) { bar.visibility = View.GONE; return }
+        // The song bar shows only on the Downloads page (1) and the Player page (2); Home, YouTube, Share and Settings hide it.
+        if (lastNavIdx != 1 && lastNavIdx != 2) { bar.visibility = View.GONE; return }
         bar.visibility = View.VISIBLE
         val title = PlaybackBridge.title
         if (miniBarTitle?.text?.toString() != title) {

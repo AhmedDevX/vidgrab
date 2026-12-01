@@ -874,7 +874,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="12dp"
-                                android:text="@string/help_title"
+                                android:text="@string/center_title"
                                 android:textAppearance="?attr/textAppearanceTitleMedium"
                                 android:textStyle="bold" />
                         </LinearLayout>
@@ -883,7 +883,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="@string/help_card_hint"
+                            android:text="@string/center_hint"
                             android:textAppearance="?attr/textAppearanceBodySmall" />
 
                         <Button
@@ -901,6 +901,14 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
                             android:text="@string/update_check" />
+
+                        <Button
+                            android:id="@+id/whatsNewButton"
+                            style="?attr/materialButtonOutlinedStyle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/center_whats_new" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 

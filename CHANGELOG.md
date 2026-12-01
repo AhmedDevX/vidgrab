@@ -2,6 +2,20 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.32
+
+- Lyrics page re-measured from the reference photo: header (cover, title, artist, play, progress), sheet top and corners, chevron, Lyrics title and its icons, text size, line spacing and margins now follow the photo's proportions on any screen; the auto-scroll switch is a small icon in the title row; the add/search buttons show only when a song has no lyrics
+
+## v1.5.31
+
+- Lyrics page redone to match the reference: small header on top, the lyrics sheet fills the rest of the screen (rounded at the top), a "Lyrics" title row with edit and remove buttons, bigger text that reads from the right for Arabic. Back or a tap on the header still returns to the cover
+
+## v1.5.30
+
+- The small song player shows only on the Downloads page and the Player page
+- Lyrics use the whole screen under the small header (no rounded box)
+- Settings: new Help center card with the guide, What's new and Check for updates together; the guide now covers every feature added since
+
 ## v1.5.29
 
 - Lyrics search page: selecting text by dragging no longer pulls the screen down and closes it; only a drag that starts on the page header moves the screen

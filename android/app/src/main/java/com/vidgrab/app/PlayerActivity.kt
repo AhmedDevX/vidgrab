@@ -819,58 +819,96 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(title, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
             .apply { setMargins(px(36), px(324), px(36), 0) })
 
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), px(10), px(16), px(10)) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, pu(60f)) }
         titleTv = title
         title.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
         // Lyrics view, laid out like the reference: a compact header (small cover, title, subtitle, thin progress,
         // play button) above a rounded-top sheet with a grabber, the words in the middle and two round actions below.
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            setPadding(px(16), px(6), px(16), px(6))
-        }
+        // Every size below is measured from the reference photo (575 px wide) and scaled by the screen width: pu(n) = n photo px.
+        val head = FrameLayout(this).apply { visibility = View.GONE }
         val miniCover = FrameLayout(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Ui.goldTop(this@PlayerActivity), Ui.goldDeeper(this@PlayerActivity))).apply { cornerRadius = px(12).toFloat() }
+                intArrayOf(Ui.goldTop(this@PlayerActivity), Ui.goldDeeper(this@PlayerActivity))).apply { cornerRadius = pu(25f).toFloat() }
             clipToOutline = true
             addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xCCFFFFFF.toInt()) },
-                FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER))
+                FrameLayout.LayoutParams(pu(40f), pu(40f), Gravity.CENTER))
         }
-        head.addView(miniCover, LinearLayout.LayoutParams(px(44), px(44)))
-        val headText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), 0, px(12), 0) }
+        head.addView(miniCover, FrameLayout.LayoutParams(pu(103f), pu(102f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(25f) })
         lyricHeadTitle = TextView(this).apply {
-            textSize = 16f; paint.isFakeBoldText = true; setTextColor(Color.WHITE); maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(25.3f).toFloat()); paint.isFakeBoldText = true; setTextColor(Color.WHITE); maxLines = 1
+            includeFontPadding = false; gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG; textAlignment = View.TEXT_ALIGNMENT_TEXT_START
         }
-        lyricHeadSub = TextView(this).apply { textSize = 11.5f; setTextColor(0x99FFFFFF.toInt()); maxLines = 1 }
-        headText.addView(lyricHeadTitle); headText.addView(lyricHeadSub)
+        head.addView(lyricHeadTitle, FrameLayout.LayoutParams(pu(303f), pu(38f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(153f) })
+        lyricHeadSub = TextView(this).apply {
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(17.7f).toFloat()); setTextColor(0xFFC1C2BC.toInt()); maxLines = 1
+            includeFontPadding = false; gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG; textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+        }
+        head.addView(lyricHeadSub, FrameLayout.LayoutParams(pu(303f), pu(24f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(153f); topMargin = pu(38f) })
         lyricHeadBar = GlowProgress(this)
-        headText.addView(lyricHeadBar, LinearLayout.LayoutParams(-1, px(3)).apply { topMargin = px(6) })
-        head.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(lyricHeadBar, FrameLayout.LayoutParams(pu(384f), pu(5f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(153f); topMargin = pu(84f) })
         lyricHeadPlay = ImageView(this).apply {
-            setImageResource(R.drawable.ic_pause); setColorFilter(Color.WHITE)
-            setPadding(px(9), px(9), px(9), px(9))
+            setImageResource(R.drawable.ic_pause); setColorFilter(0xFFEDE7DF.toInt())
             contentDescription = getString(R.string.player_fullscreen)
             setOnClickListener { val pl = player ?: return@setOnClickListener; if (pl.isPlaying) pl.pause() else pl.play() }
         }
-        head.addView(lyricHeadPlay, LinearLayout.LayoutParams(px(40), px(40)))
+        head.addView(lyricHeadPlay, FrameLayout.LayoutParams(pu(46f), pu(46f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(503f); topMargin = pu(4f) })
         // Lyrics view: this compact header sits on top (the top bar is hidden then) and tapping it goes back to the cover.
         lyricHead = head
         head.setOnClickListener { lyricsToggle() }
-        root.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = px(48) })
+        root.addView(head, FrameLayout.LayoutParams(-1, pu(102f), Gravity.TOP).apply { topMargin = ph(88f) })
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             background = GradientDrawable().apply {
-                cornerRadii = floatArrayOf(px(26).toFloat(), px(26).toFloat(), px(26).toFloat(), px(26).toFloat(), 0f, 0f, 0f, 0f)
+                cornerRadii = floatArrayOf(pu(36f).toFloat(), pu(36f).toFloat(), pu(36f).toFloat(), pu(36f).toFloat(), 0f, 0f, 0f, 0f)
                 setColor(0xE61E1712.toInt()); setStroke(px(1), 0x22FFFFFF)
             }
             setPadding(px(12), px(8), px(12), px(14))
         }
         // The small grabber at the top centre.
-        sheet.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = px(2).toFloat(); setColor(0x55FFFFFF) } },
-            LinearLayout.LayoutParams(px(40), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        // In the reference the grabber is a shallow chevron (57 x 12 photo px).
+        val chevron = object : View(this) {
+            private val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.ROUND; color = 0x44FFFFFF
+            }
+            override fun onDraw(c: android.graphics.Canvas) {
+                pt.strokeWidth = pu(4f).toFloat()
+                val w = width.toFloat(); val h = height.toFloat(); val m = pt.strokeWidth / 2
+                c.drawLine(m, m, w / 2, h - m, pt); c.drawLine(w / 2, h - m, w - m, m, pt)
+            }
+        }
+        sheet.addView(chevron, LinearLayout.LayoutParams(pu(57f), pu(13f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = pu(23f) })
+        // Title row: "Lyrics" on the left, edit and delete on the right.
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(TextView(this).apply {
+            text = getString(R.string.lyrics_btn); setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(31.4f).toFloat())
+            paint.isFakeBoldText = true; setTextColor(Color.WHITE); includeFontPadding = false
+            textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        fun titleIcon(res: Int, desc: Int, go: () -> Unit) = ImageView(this).apply {
+            setImageResource(res); setColorFilter(0xFFC4C5C0.toInt()); setPadding(0, 0, 0, 0)
+            contentDescription = getString(desc); setOnClickListener { go() }; Press.apply(this, true)
+        }
+        // Auto-scroll for plain lyrics: a small play icon, gold when on.
+        val autoBtn = titleIcon(R.drawable.ic_play, R.string.lyrics_autoscroll) {
+            val on = !prefs.getBoolean("lyrics_autoscroll", true)
+            prefs.edit().putBoolean("lyrics_autoscroll", on).apply()
+            lyricAutoBtn?.let { (it as ImageView).setColorFilter(if (on) Ui.gold(this) else 0x88FFFFFF.toInt()) }
+        }
+        lyricAutoBtn = autoBtn
+        titleRow.addView(autoBtn, LinearLayout.LayoutParams(pu(30f), pu(30f)).apply { marginEnd = pu(30f) })
+        titleRow.addView(titleIcon(R.drawable.ic_edit, R.string.lyrics_edit) { editLyricsHere(null) },
+            LinearLayout.LayoutParams(pu(34f), pu(34f)).apply { marginEnd = pu(34f) })
+        val trash = titleIcon(R.drawable.ic_trash, R.string.lyrics_delete) { confirmDeleteLyrics() }
+        lyricTrashBtn = trash
+        titleRow.addView(trash, LinearLayout.LayoutParams(pu(36f), pu(34f)).apply { marginEnd = -pu(5f) })
+        // Title row centre 304 photo px; the sheet top is at 214 and the chevron ends at about 250.
+        sheet.addView(titleRow, LinearLayout.LayoutParams(-1, pu(48f)).apply { topMargin = pu(30f) })
         val scroll = android.widget.ScrollView(this).apply {
             clipToOutline = true; addView(box)
             // Dragging the lyrics pauses the automatic follow for a few seconds so the reader is not pulled away.
@@ -889,7 +927,7 @@ class PlayerActivity : AppCompatActivity() {
         val middle = FrameLayout(this)
         middle.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         middle.addView(emptyBox, FrameLayout.LayoutParams(-1, -1))
-        sheet.addView(middle, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = px(6) })
+        sheet.addView(middle, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = pu(39f) })
         // Round actions at the bottom: add or edit (outlined) and search (filled).
         fun roundBtn(icon: Int, filled: Boolean, desc: Int, go: () -> Unit) = FrameLayout(this).apply {
             isClickable = true; isFocusable = true
@@ -908,6 +946,7 @@ class PlayerActivity : AppCompatActivity() {
         val addBtn = roundBtn(R.drawable.ic_note, false, R.string.lyrics_edit) { editLyricsHere(null) }
         val findBtn = roundBtn(R.drawable.ic_search, true, R.string.lyrics_search_btn) { searchLyricsWeb() }
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        lyricActions = actions
         actions.addView(addBtn, LinearLayout.LayoutParams(px(54), px(54)).apply { marginEnd = px(18) })
         actions.addView(findBtn, LinearLayout.LayoutParams(px(54), px(54)))
         sheet.addView(actions, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(10) })
@@ -936,6 +975,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var iconRowView: View? = null
+    /** One reference-photo pixel (the photo is 575 px wide) in real pixels on this screen. */
+    private fun pu(n: Float) = (n * resources.displayMetrics.widthPixels / 575f).toInt()
+    /** A vertical position in the photo, measured from the bottom of its status bar (about 70 photo px). */
+    private fun ph(y: Float) = pu(y - 70f)
+    private var lyricTrashBtn: View? = null
+    private var lyricAutoBtn: View? = null
+    private var lyricActions: View? = null
     private var lyricsOn = false
 
     /** Keeps the lyrics sheet (and heart / more, which sit on its bottom edge) above the real height of the controls panel. */
@@ -945,10 +991,18 @@ class PlayerActivity : AppCompatActivity() {
         if (panel.height <= 0) return
         // In lyrics view the big player is hidden and the sheet uses the whole page.
         val bottom = if (lyricsOn) px(20) else panel.height + px(28) + px(10)
+        // Lyrics view: the sheet runs edge to edge and down to the bottom of the screen (rounded only at the top).
         (sh.layoutParams as? FrameLayout.LayoutParams)?.let {
-            if (it.bottomMargin != bottom) { it.bottomMargin = bottom; sh.layoutParams = it }
+            val side = if (lyricsOn) 0 else px(14)
+            val sb = if (lyricsOn) 0 else bottom
+            val st = if (lyricsOn) ph(214f) else px(112)   // the reference's sheet top is at 214 photo px
+            if (it.bottomMargin != sb || it.leftMargin != side || it.rightMargin != side || it.topMargin != st) {
+                it.bottomMargin = sb; it.leftMargin = side; it.rightMargin = side; it.topMargin = st; sh.layoutParams = it
+            }
+            if (lyricsOn) sh.setPadding(pu(27f), 0, pu(27f), 0) else sh.setPadding(px(12), px(8), px(12), px(14))
         }
         val row = iconRowView ?: return
+        row.visibility = if (lyricsOn) View.GONE else View.VISIBLE   // the reference's lyrics page has no heart / more on it
         // Cover screen: the cover, the title and the heart / more row form one block, centred in the space above the controls.
         val rootH = rootView?.height ?: 0
         val cov = coverBox
@@ -1040,9 +1094,12 @@ class PlayerActivity : AppCompatActivity() {
             setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
             if (!big) {
                 // Pasted words arrive in any shape; the app presents them clean: steady font and open line spacing.
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                setLineSpacing(px(6).toFloat(), 1.25f)
-                setPadding(px(6), px(12), px(6), px(12))
+                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(26.9f).toFloat())
+                gravity = Gravity.START; textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+                setLineHeight(pu(65f))   // line pitch measured in the reference photo: 65 photo px
+                includeFontPadding = false
+                setPadding(0, 0, 0, 0)
             }
         }
         fun lyBtn(label: Int, icon: Int, primary: Boolean, go: () -> Unit) = LinearLayout(this).apply {
@@ -1061,15 +1118,16 @@ class PlayerActivity : AppCompatActivity() {
         box.removeAllViews()
         // The compact header repeats what is playing, so the lyrics panel reads on its own.
         lyricHeadTitle?.text = name
-        lyricHeadSub?.text = getString(R.string.app_name)
-        // Untimed words get a manual choice: a small toggle that scrolls them along with the song's progress.
-        if (text != null && lyricLines.isEmpty()) box.addView(
-            lyBtn(R.string.lyrics_autoscroll, R.drawable.ic_play, prefs.getBoolean("lyrics_autoscroll", true)) {
-                prefs.edit().putBoolean("lyrics_autoscroll", !prefs.getBoolean("lyrics_autoscroll", true)).apply()
-                val u = curUri()
-                showTrack(if (u.isNotEmpty()) Uri.parse(u) else null, curName())
-            }, LinearLayout.LayoutParams(-2, px(38)).apply { gravity = Gravity.CENTER_HORIZONTAL; setMargins(px(6), px(4), px(6), px(10)) })
+        lyricHeadSub?.text = AudioMeta.artistFromName(name) ?: getString(R.string.app_name)
+        // Untimed words: the auto-scroll icon in the title row is shown and tinted by its state.
+        lyricAutoBtn?.let {
+            it.visibility = if (text != null && lyricLines.isEmpty()) View.VISIBLE else View.GONE
+            (it as ImageView).setColorFilter(if (prefs.getBoolean("lyrics_autoscroll", true)) Ui.gold(this) else 0x88FFFFFF.toInt())
+        }
+        // With lyrics the sheet runs to the bottom of the screen like the reference; the round add / search buttons are for the empty state.
+        lyricActions?.visibility = if (text == null) View.VISIBLE else View.GONE
         // No words: the sheet shows the quiet empty state, with add and search as the round actions below.
+        lyricTrashBtn?.visibility = if (text == null) View.GONE else View.VISIBLE
         lyricEmpty?.visibility = if (text == null) View.VISIBLE else View.GONE
         lyricScroll?.visibility = if (text == null) View.GONE else View.VISIBLE
         lyricViews = if (text == null) {
@@ -1077,7 +1135,7 @@ class PlayerActivity : AppCompatActivity() {
         } else if (lyricLines.isNotEmpty()) {
             lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
         } else {
-            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
+            box.addView(lyricText(text.trim(), false).apply { setTextColor(0xFFE0DED8.toInt()) }); emptyList()
         }
         lyricIdx = -1
     }
@@ -1471,6 +1529,18 @@ class PlayerActivity : AppCompatActivity() {
     private fun lyricsKeyName(): String = curName()
 
     /** Add or edit this song's lyrics by typing or pasting; [prefill] is used for text taken from the clipboard. */
+    private fun confirmDeleteLyrics() {
+        val uri = curUri(); val name = lyricsKeyName()
+        val parts = GlassDialog.build(this, getString(R.string.lyrics_delete), getString(R.string.lyrics_delete_msg),
+            getString(android.R.string.ok), {
+                try { val f = Covers.lyricsFile(this, name); if (f.exists()) f.delete() } catch (_: Exception) {}
+                val still = try { uri.isNotEmpty() && Covers.lyricsText(this, Uri.parse(uri), name) != null } catch (_: Exception) { false }
+                Toast.makeText(this, if (still) R.string.lyrics_embedded else R.string.lyrics_deleted, Toast.LENGTH_SHORT).show()
+                showTrack(if (uri.isNotEmpty()) Uri.parse(uri) else null, curName())
+            }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.dialog.show()
+    }
+
     private fun editLyricsHere(prefill: String?) {
         val uri = curUri(); val name = lyricsKeyName()
         val field = android.widget.EditText(this).apply {

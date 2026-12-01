@@ -15,6 +15,9 @@ object WhatsNew {
 
     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
     private val entries = listOf(
+        Entry("1.5.32", listOf(R.string.wn_1532_1)),
+        Entry("1.5.31", listOf(R.string.wn_1531_1)),
+        Entry("1.5.30", listOf(R.string.wn_1530_1, R.string.wn_1530_2, R.string.wn_1530_3)),
         Entry("1.5.29", listOf(R.string.wn_1529_1, R.string.wn_1529_2, R.string.wn_1529_3)),
         Entry("1.5.27", listOf(R.string.wn_1527_1)),
         Entry("1.5.26", listOf(R.string.wn_1526_1, R.string.wn_1526_2, R.string.wn_1526_3, R.string.wn_1526_4, R.string.wn_1526_5)),
@@ -76,10 +79,17 @@ object WhatsNew {
         h.postDelayed(r, 800)
     }
 
+    /** Help center > What's new: the notes of every version, newest first, on demand. */
+    fun showAll(act: AppCompatActivity) = render(act, entries.take(8))
+
     private fun show(act: AppCompatActivity) {
         val list = pending(act)
         if (list.isEmpty()) return
         markSeen(act)   // once per version, even if the popup is dismissed by tapping outside
+        render(act, list)
+    }
+
+    private fun render(act: AppCompatActivity, list: List<Entry>) {
         val dp = act.resources.displayMetrics.density
         val parts = GlassDialog.build(act, act.getString(R.string.wn_title, current(act)), null,
             act.getString(R.string.wn_close), null, null, null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check)
