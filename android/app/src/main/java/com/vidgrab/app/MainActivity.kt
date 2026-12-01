@@ -372,13 +372,16 @@ class MainActivity : AppCompatActivity() {
 
         window.setBackgroundDrawable(Ui.background(this))
         QUALITIES.forEachIndexed { index, q ->
-            val row = QualityRow(this, q) { selectQuality(index) }
+            val row = QualityRow(this, q) { selectQuality(index); qualityDialog?.dismiss() }
             qualityGroup.addView(row.view)
             row.view.translationY = 36f
             row.view.animate().translationY(0f).setDuration(280).setStartDelay(index * 45L).start()
             qualityRows += row
         }
         selectQuality(0)
+        // The list of qualities no longer sits on the page: it opens in a picker after a link is read (page stays short).
+        qualityGroup.visibility = View.GONE
+        findViewById<View>(R.id.sizeNote)?.visibility = View.GONE
         findViewById<com.google.android.material.button.MaterialButton>(R.id.downloadButton).apply {
             backgroundTintList = null
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.goldTop(this@MainActivity), Ui.goldDeep(this@MainActivity))).apply { cornerRadius = 28 * resources.displayMetrics.density }
@@ -408,6 +411,7 @@ class MainActivity : AppCompatActivity() {
         setupSettingsMenu()
         styleUrlBar()
         buildHomeHero()
+        buildQualityRow()
         buildSubtitleRow()
         findViewById<TextView>(R.id.versionPill).text =
             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
@@ -679,6 +683,7 @@ class MainActivity : AppCompatActivity() {
     /** One entry point for the six main tabs, used by the bottom bar and by a finished page swipe. */
     private fun openTab(idx: Int, fromPager: Boolean = false) {
         pagerHost?.current = idx
+        miniBarView?.post { updateMiniBar() }
         when (idx) {
             0 -> showOnly(tabPages[0], 0, !fromPager)
             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
@@ -840,6 +845,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateMiniBar() {
         val bar = miniBarView ?: return
         val p = PlaybackBridge.player ?: run { bar.visibility = View.GONE; return }
+        // The song bar is hidden while the in-app YouTube page is open.
+        if (lastNavIdx == 3) { bar.visibility = View.GONE; return }
         bar.visibility = View.VISIBLE
         val title = PlaybackBridge.title
         if (miniBarTitle?.text?.toString() != title) {
@@ -1819,6 +1826,7 @@ class MainActivity : AppCompatActivity() {
                 playlistPicked = chosen
                 infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
                 parts.dialog.dismiss()
+                showQualityPicker()
             }
         }
         parts.body.addView(all, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
@@ -1962,6 +1970,7 @@ class MainActivity : AppCompatActivity() {
         playlistUrl = null
         playlistPicked = null
         applySizes(null, 0)
+        qualityCard?.visibility = View.GONE
         subInfo = null; subSel = null; refreshSubRow()
         if (isPlaylistUrl(url)) {
             loadPlaylist(url)
@@ -2013,6 +2022,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             infoText.text = result
+            if (!result.startsWith("Could not") && !result.startsWith("Engine failed")) showQualityPicker()
         }
     }
 
@@ -2031,6 +2041,74 @@ class MainActivity : AppCompatActivity() {
         selectedQuality = i
         qualityRows.forEachIndexed { k, r -> r.setSelected(k == i) }
         refreshSubRow()
+        refreshQualityRow()
+    }
+
+    private var qualityCard: View? = null
+    private var qualityValue: TextView? = null
+    private var qualityDialog: android.app.Dialog? = null
+
+    private fun refreshQualityRow() {
+        qualityValue?.text = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)].label + "  \u00b7  " + getString(R.string.subs_tap_change)
+    }
+
+    /** A glass row where the quality list used to be: shows the chosen quality, tap to open the picker again. */
+    private fun buildQualityRow() {
+        val parent = qualityGroup.parent as? LinearLayout ?: return
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        val card = com.google.android.material.card.MaterialCardView(this).apply {
+            radius = 22 * dp; isClickable = true; isFocusable = true; visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(8), 0, px(4)) }
+            setOnClickListener { showQualityPicker() }
+        }
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(px(18), px(14), px(18), px(14))
+        }
+        line.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_download); setColorFilter(Ui.gold(this@MainActivity))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(px(24), px(24)))
+        val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tx.addView(TextView(this).apply {
+            text = getString(R.string.quality_title); textSize = 16f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(this@MainActivity))
+        })
+        val value = TextView(this).apply { textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(2), 0, 0) }
+        tx.addView(value)
+        line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
+        card.addView(line)
+        parent.addView(card, parent.indexOfChild(qualityGroup))
+        qualityCard = card; qualityValue = value
+        refreshQualityRow()
+    }
+
+    /** Glass picker with the quality choices; choosing one closes it. The Download button then starts the download as before. */
+    private fun showQualityPicker() {
+        if (qualityDialog?.isShowing == true) return
+        val orig = qualityGroup.parent as? android.view.ViewGroup
+        val at = orig?.indexOfChild(qualityGroup) ?: -1
+        val parts = GlassDialog.build(this, getString(R.string.quality_pick), getString(R.string.size_note), null, null, null, null)
+        orig?.removeView(qualityGroup)
+        qualityGroup.visibility = View.VISIBLE
+        val maxH = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+        val sv = object : android.widget.ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
+            }
+        }.apply { isVerticalScrollBarEnabled = false; addView(qualityGroup) }
+        parts.body.addView(sv, LinearLayout.LayoutParams(-1, -2))
+        parts.dialog.setOnDismissListener {
+            sv.removeView(qualityGroup)
+            qualityGroup.visibility = View.GONE
+            if (orig != null) orig.addView(qualityGroup, at.coerceAtLeast(0))
+            qualityDialog = null
+            qualityCard?.visibility = View.VISIBLE
+            refreshQualityRow()
+        }
+        qualityDialog = parts.dialog
+        parts.dialog.show()
     }
 
     // ---------------------------------------------------------- auto-paste

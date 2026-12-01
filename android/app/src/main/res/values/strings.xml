@@ -697,7 +697,7 @@
     <string name="clean_perm_btn">Allow access</string>
     <string name="clean_scanning">Scanning the phone...</string>
     <string name="clean_scanning_dupes">Looking for duplicates...</string>
-    <string name="clean_hashing">Compared %1$d files...</string>
+    <string name="clean_hashing">Compared %1$d of %2$d files...</string>
     <string name="clean_none">Nothing found.</string>
     <string name="clean_large_note">Tick the files you want to delete. Files from other apps may need the system to confirm.</string>
     <string name="clean_dupes_found">%1$d groups of duplicates, about %2$s can be freed</string>
@@ -705,7 +705,6 @@
     <string name="clean_auto">Auto select</string>
     <string name="clean_delete">Delete</string>
     <string name="clean_delete_n">Delete %1$d (%2$s)</string>
-    <string name="clean_keep_one">Keep at least one copy of every file. Untick one in each group.</string>
     <string name="clean_confirm_title">Delete these files?</string>
     <string name="clean_confirm_msg">%1$d files, %2$s in total, will be deleted from the phone. This cannot be undone.</string>
     <string name="clean_not_deleted">Nothing was deleted</string>
@@ -719,4 +718,12 @@
     <string name="clean_open_storage">Phone storage settings</string>
     <string name="wn_1524_7">New Cleaner in Settings: find large files, delete duplicate copies (auto select keeps one of each) and clear WAGHA\'s cache.</string>
     <string name="wn_1524_8">Swiping between pages no longer opens the item under your finger.</string>
+    <string name="clean_warn_all">%1$d file(s) will be deleted in ALL their copies. Nothing will be left of them.</string>
+    <string name="quality_title">Quality</string>
+    <string name="quality_pick">Choose quality</string>
+    <string name="wn_1526_1">The lyrics page shows only the small header on top and gives the lyrics the whole screen.</string>
+    <string name="wn_1526_2">The song player is hidden while the YouTube tab is open.</string>
+    <string name="wn_1526_3">After you paste a link, qualities open in a picker, so the home page stays short.</string>
+    <string name="wn_1526_4">Cleaner: delete fixed, you can select every copy yourself, and the duplicate scan shows progress and is faster.</string>
+    <string name="wn_1526_5">Lyrics now follow the song as it plays, even when they are not timed. Drag them to read ahead; following pauses for a few seconds.</string>
 </resources>

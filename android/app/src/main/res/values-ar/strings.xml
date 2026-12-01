@@ -697,7 +697,7 @@
     <string name="clean_perm_btn">اسمح بالوصول</string>
     <string name="clean_scanning">بنفحص الموبايل...</string>
     <string name="clean_scanning_dupes">بندور على المكرر...</string>
-    <string name="clean_hashing">اتقارن %1$d ملف...</string>
+    <string name="clean_hashing">اتقارن %1$d من %2$d ملف...</string>
     <string name="clean_none">مفيش حاجة اتلقت.</string>
     <string name="clean_large_note">علّم على الملفات اللي عايز تمسحها. ملفات التطبيقات التانية ممكن النظام يطلب تأكيد.</string>
     <string name="clean_dupes_found">%1$d مجموعات مكررة، ممكن تتحرر حوالي %2$s</string>
@@ -705,7 +705,6 @@
     <string name="clean_auto">اختيار تلقائي</string>
     <string name="clean_delete">حذف</string>
     <string name="clean_delete_n">حذف %1$d (%2$s)</string>
-    <string name="clean_keep_one">سيب نسخة واحدة على الأقل من كل ملف. شيل العلامة من نسخة في كل مجموعة.</string>
     <string name="clean_confirm_title">تمسح الملفات دي؟</string>
     <string name="clean_confirm_msg">%1$d ملف، حجمهم %2$s، هيتمسحوا من الموبايل. مينفعش ترجعهم.</string>
     <string name="clean_not_deleted">مفيش حاجة اتمسحت</string>
@@ -719,4 +718,12 @@
     <string name="clean_open_storage">إعدادات التخزين</string>
     <string name="wn_1524_7">قسم تنظيف جديد في الإعدادات: دوّر على الملفات الكبيرة، امسح النسخ المكررة (الاختيار التلقائي بيسيب نسخة من كل ملف) وامسح كاش WAGHA.</string>
     <string name="wn_1524_8">السحب بين الصفحات مبقاش بيفتح العنصر اللي تحت صباعك.</string>
+    <string name="clean_warn_all">%1$d ملف هيتمسح بكل نسخه. مش هيفضل منه حاجة.</string>
+    <string name="quality_title">الجودة</string>
+    <string name="quality_pick">اختار الجودة</string>
+    <string name="wn_1526_1">صفحة الكلمات فيها الهيدر الصغير بس فوق، والكلمات واخدة الشاشة كلها.</string>
+    <string name="wn_1526_2">مشغل الأغنية بيختفي لما تفتح تبويب يوتيوب.</string>
+    <string name="wn_1526_3">بعد ما تلصق اللينك، الجودات بتفتح في قايمة اختيار، فالصفحة الرئيسية بتفضل قصيرة.</string>
+    <string name="wn_1526_4">التنظيف: الحذف اتصلح، وتقدر تختار كل النسخ بنفسك، وفحص المكرر بيعرض التقدم وأسرع.</string>
+    <string name="wn_1526_5">الكلمات بقت بتمشي مع الأغنية وهي شغالة حتى لو مش متوقتة. اسحبها عشان تقرا قدام، والمتابعة بتقف كام ثانية.</string>
 </resources>

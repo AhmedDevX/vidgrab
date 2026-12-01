@@ -855,7 +855,10 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { val pl = player ?: return@setOnClickListener; if (pl.isPlaying) pl.pause() else pl.play() }
         }
         head.addView(lyricHeadPlay, LinearLayout.LayoutParams(px(40), px(40)))
-        // The compact lyrics header was removed: the bottom player already shows what is playing, and the top bar keeps the title.
+        // Lyrics view: this compact header sits on top (the top bar is hidden then) and tapping it goes back to the cover.
+        lyricHead = head
+        head.setOnClickListener { lyricsToggle() }
+        root.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = px(48) })
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
@@ -868,7 +871,11 @@ class PlayerActivity : AppCompatActivity() {
         // The small grabber at the top centre.
         sheet.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = px(2).toFloat(); setColor(0x55FFFFFF) } },
             LinearLayout.LayoutParams(px(40), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        val scroll = android.widget.ScrollView(this).apply { clipToOutline = true; addView(box) }
+        val scroll = android.widget.ScrollView(this).apply {
+            clipToOutline = true; addView(box)
+            // Dragging the lyrics pauses the automatic follow for a few seconds so the reader is not pulled away.
+            setOnTouchListener { _, _ -> lyricTouchUntil = android.os.SystemClock.uptimeMillis() + 4000L; false }
+        }
         lyricScroll = scroll; lyricBox = box
         val emptyBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
@@ -936,7 +943,8 @@ class PlayerActivity : AppCompatActivity() {
         val panel = panelRef ?: return
         val sh = lyricSheetBox ?: return
         if (panel.height <= 0) return
-        val bottom = panel.height + px(28) + px(10)
+        // In lyrics view the big player is hidden and the sheet uses the whole page.
+        val bottom = if (lyricsOn) px(20) else panel.height + px(28) + px(10)
         (sh.layoutParams as? FrameLayout.LayoutParams)?.let {
             if (it.bottomMargin != bottom) { it.bottomMargin = bottom; sh.layoutParams = it }
         }
@@ -976,6 +984,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var lyricHead: View? = null
+    private var lyricsToggle: () -> Unit = {}
     private var lyricHeadTitle: TextView? = null
     private var lyricHeadSub: TextView? = null
     private var lyricHeadBar: GlowProgress? = null
@@ -1055,8 +1064,8 @@ class PlayerActivity : AppCompatActivity() {
         lyricHeadSub?.text = getString(R.string.app_name)
         // Untimed words get a manual choice: a small toggle that scrolls them along with the song's progress.
         if (text != null && lyricLines.isEmpty()) box.addView(
-            lyBtn(R.string.lyrics_autoscroll, R.drawable.ic_play, prefs.getBoolean("lyrics_autoscroll", false)) {
-                prefs.edit().putBoolean("lyrics_autoscroll", !prefs.getBoolean("lyrics_autoscroll", false)).apply()
+            lyBtn(R.string.lyrics_autoscroll, R.drawable.ic_play, prefs.getBoolean("lyrics_autoscroll", true)) {
+                prefs.edit().putBoolean("lyrics_autoscroll", !prefs.getBoolean("lyrics_autoscroll", true)).apply()
                 val u = curUri()
                 showTrack(if (u.isNotEmpty()) Uri.parse(u) else null, curName())
             }, LinearLayout.LayoutParams(-2, px(38)).apply { gravity = Gravity.CENTER_HORIZONTAL; setMargins(px(6), px(4), px(6), px(10)) })
@@ -1825,8 +1834,12 @@ class PlayerActivity : AppCompatActivity() {
 
     /** Approximate continuous scroll for untimed lyrics: the panel follows the song's progress.
      *  Off unless the toggle is on; timed (LRC) lyrics keep their own per-line sync. */
+    private var lyricTouchUntil = 0L
+    private fun lyricsPaused() = android.os.SystemClock.uptimeMillis() < lyricTouchUntil
+
     private fun autoScrollLyrics(posMs: Long, durMs: Long) {
-        if (!prefs.getBoolean("lyrics_autoscroll", false)) return
+        if (lyricsPaused()) return
+        if (!prefs.getBoolean("lyrics_autoscroll", true)) return
         val sc = lyricScroll ?: return
         if (sc.visibility != View.VISIBLE || lyricLines.isNotEmpty()) return
         val child = sc.getChildAt(0) ?: return
@@ -1848,7 +1861,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (idx >= 0) {
             val v = lyricViews[idx]
-            lyricScroll?.smoothScrollTo(0, (v.top - px(120)).coerceAtLeast(0))
+            if (!lyricsPaused()) lyricScroll?.smoothScrollTo(0, (v.top - px(120)).coerceAtLeast(0))
         }
     }
 
@@ -2031,6 +2044,9 @@ class PlayerActivity : AppCompatActivity() {
                     val show = sh.visibility != View.VISIBLE
                     coverBox?.visibility = if (show) View.GONE else View.VISIBLE
                     titleTv?.visibility = if (show) View.GONE else View.VISIBLE
+                    // Lyrics view shows only the small header on top: the top bar and the big player are hidden.
+                    top.visibility = if (show) View.GONE else View.VISIBLE
+                    panel.visibility = if (show) View.GONE else View.VISIBLE
                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
                     lyricIdx = -1
                     val headView = lyricHead
@@ -2054,6 +2070,7 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
             }
+            lyricsToggle = { pill.performClick() }
             val bottom = row()
             bottom.addView(View(this), LinearLayout.LayoutParams(px(44), px(44)))
             bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -2439,6 +2456,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onBackPressed() {
         if (lyricsSheet != null) { closeLyricsSheet(); return }
+        if (lyricsOn) { lyricsToggle(); return }
         if (queueSheet != null) { showQueue(); return }
         if (AppLock.locked()) { moveTaskToBack(true); return }
         super.onBackPressed()

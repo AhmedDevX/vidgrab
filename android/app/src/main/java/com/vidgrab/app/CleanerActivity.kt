@@ -52,7 +52,12 @@ class CleanerActivity : AppCompatActivity() {
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { go(mode) }
     private val deleteLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == RESULT_OK) afterDelete(pendingDelete) else Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show()
+        // Do not trust the result code alone: check which files are really gone.
+        val items = pendingDelete
+        pool.execute {
+            val done = items.filter { gone(it) }
+            ui.post { if (done.isNotEmpty()) afterDelete(done) else Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,7 +98,7 @@ class CleanerActivity : AppCompatActivity() {
 
     override fun onStart() { super.onStart(); AppLock.onStart(this) }
     override fun onStop() { super.onStop(); AppLock.onStop(this) }
-    override fun onDestroy() { super.onDestroy(); scanGen++; pool.shutdownNow() }
+    override fun onDestroy() { super.onDestroy(); scanGen++; pool.shutdownNow(); hashPool.shutdownNow() }
 
     private fun text(res: Int, sizeSp: Float = 14f, secondary: Boolean = true) = TextView(this).apply {
         setText(res); textSize = sizeSp
@@ -141,17 +146,26 @@ class CleanerActivity : AppCompatActivity() {
 
     // ---- scanning (background thread)
 
+    /** The MediaStore collection that really owns the file. A delete request needs this typed address; the generic
+     *  "files" address is not accepted for every kind of file. */
+    private fun typedUri(mediaType: Int, id: Long): Uri = ContentUris.withAppendedId(when (mediaType) {
+        MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        else -> MediaStore.Files.getContentUri("external")
+    }, id)
+
     private fun query(minSize: Long, order: String, limit: Int): List<Item> {
         val out = ArrayList<Item>()
         val files = MediaStore.Files.getContentUri("external")
         val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH)
+            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Files.FileColumns.MEDIA_TYPE)
         try {
             contentResolver.query(files, proj, "${MediaStore.MediaColumns.SIZE}>=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
                 arrayOf(minSize.toString()), order)?.use { c ->
                 while (c.moveToNext() && out.size < limit) {
                     val name = c.getString(1) ?: continue
-                    out += Item(ContentUris.withAppendedId(files, c.getLong(0)), name, c.getLong(2), c.getLong(3), c.getString(4) ?: "")
+                    out += Item(typedUri(c.getInt(5), c.getLong(0)), name, c.getLong(2), c.getLong(3), c.getString(4) ?: "")
                 }
             }
         } catch (_: Exception) {}
@@ -160,34 +174,50 @@ class CleanerActivity : AppCompatActivity() {
 
     private fun scan(m: Mode) {
         val gen = scanGen
+        content.removeAllViews()
+        val spin = android.widget.ProgressBar(this).apply { isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.gold(this@CleanerActivity)) }
         val busy = text(if (m == Mode.LARGE) R.string.clean_scanning else R.string.clean_scanning_dupes, 15f)
-        content.addView(busy)
+        content.addView(spin, LinearLayout.LayoutParams(px(44), px(44)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(30); bottomMargin = px(12) })
+        content.addView(busy.apply { gravity = Gravity.CENTER })
         pool.execute {
             if (m == Mode.LARGE) {
                 val list = query(20L * 1024 * 1024, "${MediaStore.MediaColumns.SIZE} DESC", 150)
                 ui.post { if (gen == scanGen) { shown = list; renderList() } }
             } else {
-                val found = findDuplicates { n -> ui.post { if (gen == scanGen) busy.text = getString(R.string.clean_hashing, n) } }
+                val found = findDuplicates { done, total -> ui.post { if (gen == scanGen) busy.text = getString(R.string.clean_hashing, done, total) } }
                 ui.post { if (gen == scanGen) { groups = found; renderGroups() } }
             }
         }
     }
 
-    /** Same size first (cheap), then a hash of the start and end, then a full hash only for the ones still equal. */
-    private fun findDuplicates(progress: (Int) -> Unit): List<Group> {
+    private val hashPool = Executors.newFixedThreadPool(4)
+
+    private fun <T, R> parallel(list: List<T>, tick: () -> Unit, f: (T) -> R): List<R> {
+        val futures = list.map { x -> hashPool.submit<R> { try { f(x) } finally { tick() } } }
+        return futures.map { it.get() }
+    }
+
+    /** Same size first (cheap), then a hash of the start, middle and end, then a full hash only for the ones still equal.
+     *  Hashing runs on four threads. [progress] gets (files checked, files to check). */
+    private fun findDuplicates(progress: (Int, Int) -> Unit): List<Group> {
         val all = query(100L * 1024, "${MediaStore.MediaColumns.SIZE} DESC", 30000)
-        val bySize = all.groupBy { it.size }.filter { it.value.size > 1 }
-        var done = 0
+        val cand = all.groupBy { it.size }.filter { it.value.size > 1 }.values.flatten()
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        val total = cand.size
+        progress(0, total)
+        val tick = { val n = done.incrementAndGet(); if (n % 5 == 0 || n == total) progress(n, total) }
+        val ph = parallel(cand, tick) { partialHash(it) }
+        val byPartial = cand.indices.filter { ph[it] != null }.groupBy { cand[it].size.toString() + ph[it] }.values.filter { it.size > 1 }
+        val need = byPartial.flatten().map { cand[it] }
+        val fh = HashMap<Uri, String?>()
+        val fulls = parallel(need, { }) { fullHash(it) }
+        need.forEachIndexed { i, it -> fh[it.uri] = fulls[i] }
         val result = ArrayList<Group>()
-        for ((sz, same) in bySize) {
-            if (Thread.currentThread().isInterrupted) break
-            val partial = same.groupBy { partialHash(it) }.filterKeys { it != null }.filter { it.value.size > 1 }
-            for ((_, p) in partial) {
-                val full = p.groupBy { fullHash(it) }.filterKeys { it != null }.filter { it.value.size > 1 }
-                for ((_, g) in full) result += Group(sz, g.sortedBy { it.added })
-            }
-            done += same.size
-            progress(done)
+        for (g in byPartial) {
+            val items = g.map { cand[it] }
+            items.filter { fh[it.uri] != null }.groupBy { fh[it.uri] }.values.filter { it.size > 1 }
+                .forEach { result += Group(it[0].size, it.sortedBy { x -> x.added }) }
         }
         return result.sortedByDescending { it.size * (it.items.size - 1) }.take(80)
     }
@@ -199,7 +229,16 @@ class CleanerActivity : AppCompatActivity() {
             ins.use {  s ->
                 val buf = ByteArray(64 * 1024)
                 val n = s.read(buf); if (n > 0) md.update(buf, 0, n)
-                if (it.size > 192 * 1024) { s.skip(it.size - 128 * 1024 - maxOf(n, 0)); val k = s.read(buf); if (k > 0) md.update(buf, 0, k) }
+                if (it.size > 192 * 1024) {
+                    // Middle and end of the file (a seek is cheap compared with reading it all).
+                    val mid = it.size / 2
+                    var skipped = n.toLong()
+                    while (skipped < mid) { val k = s.skip(mid - skipped); if (k <= 0) break; skipped += k }
+                    val m = s.read(buf); if (m > 0) { md.update(buf, 0, m); skipped += m }
+                    val endAt = it.size - 64 * 1024
+                    while (skipped < endAt) { val k = s.skip(endAt - skipped); if (k <= 0) break; skipped += k }
+                    val e = s.read(buf); if (e > 0) md.update(buf, 0, e)
+                }
             }
             md.digest().joinToString("") { b -> "%02x".format(b) }
         } catch (_: Exception) { null }
@@ -303,28 +342,35 @@ class CleanerActivity : AppCompatActivity() {
 
     private fun confirmDelete(items: List<Item>) {
         if (items.isEmpty()) return
-        // Safety net for duplicates: refuse to delete every copy of a file.
-        if (mode == Mode.DUPES && groups.any { g -> g.items.all { it.uri in selected } }) {
-            Toast.makeText(this, R.string.clean_keep_one, Toast.LENGTH_LONG).show(); return
-        }
-        GlassDialog.build(this, getString(R.string.clean_confirm_title),
-            getString(R.string.clean_confirm_msg, items.size, size(items.sumOf { it.size })),
+        // The choice is the user's. If every copy of some file is ticked, the dialog says so clearly.
+        val allCopies = if (mode == Mode.DUPES) groups.count { g -> g.items.all { it.uri in selected } } else 0
+        var msg = getString(R.string.clean_confirm_msg, items.size, size(items.sumOf { it.size }))
+        if (allCopies > 0) msg += "\n\n" + getString(R.string.clean_warn_all, allCopies)
+        GlassDialog.build(this, getString(R.string.clean_confirm_title), msg,
             getString(R.string.clean_delete), { doDelete(items) }, getString(android.R.string.cancel), null,
             positiveIcon = R.drawable.ic_trash).dialog.show()
     }
 
     private fun doDelete(items: List<Item>) {
         pendingDelete = items
+        // Files this app owns can be deleted directly; the rest go through the system's delete request (Android 11+).
+        val direct = items.filter { try { contentResolver.delete(it.uri, null, null) > 0 } catch (_: Exception) { false } }
+        val left = items.filter { it !in direct }
+        if (left.isEmpty()) { afterDelete(direct); return }
+        if (direct.isNotEmpty()) afterDelete(direct)
+        pendingDelete = left
         if (Build.VERSION.SDK_INT >= 30) {
             try {
-                val req = MediaStore.createDeleteRequest(contentResolver, items.map { it.uri })
+                val req = MediaStore.createDeleteRequest(contentResolver, left.map { it.uri })
                 deleteLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
-            } catch (_: Exception) { Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() }
-        } else {
-            val gone = items.filter { try { contentResolver.delete(it.uri, null, null) > 0 } catch (_: Exception) { false } }
-            if (gone.isEmpty()) Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() else afterDelete(gone)
-        }
+            } catch (_: Exception) { if (direct.isEmpty()) Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() }
+        } else if (direct.isEmpty()) Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show()
     }
+
+    /** True when the file is no longer in MediaStore: the real test of whether a delete worked. */
+    private fun gone(it: Item): Boolean = try {
+        contentResolver.query(it.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { c -> c.count == 0 } ?: true
+    } catch (_: Exception) { true }
 
     private fun afterDelete(done: List<Item>) {
         val gone = done.map { it.uri }.toSet()

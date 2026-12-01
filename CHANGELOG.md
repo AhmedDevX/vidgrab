@@ -2,6 +2,14 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.26
+
+- Lyrics view: only the small header on top (tap it or press Back to return to the cover); the big player at the bottom is hidden so the lyrics use the whole page
+- Lyrics follow the song while it plays: timed lyrics by their timestamps, plain lyrics by an estimate from playback progress; on by default, pauses for 4 seconds while you drag the lyrics
+- YouTube tab: the small song player is hidden while that page is open
+- Home: qualities are chosen in a glass picker that opens after the link is read, so the page stays short; a row shows the chosen quality and reopens the picker
+- Cleaner: delete now uses the file's own media address and checks which files are really gone; you can tick every copy of a file (the confirm dialog warns); duplicate scan shows a spinner with progress and hashes on four threads
+
 ## v1.5.24
 
 - Player page: cover, title and heart/more buttons are centred as one block above the controls (no big gap); in lyrics view the mini header is gone and the lyrics sheet sits below the title
