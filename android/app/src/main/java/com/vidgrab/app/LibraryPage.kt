@@ -50,17 +50,121 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var query: String = ""
     private var trashItems: List<LibItem> = emptyList()
     private var shownNow: List<LibItem> = emptyList()
-    private val activeCard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-    private val activeText = TextView(context)
-    private val activeBar = GlowProgress(context)
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
-    /** Live progress of the download that is running now (the app downloads one at a time; batches show [3/20]). */
-    fun showActive(s: ProgressBus.State) {
-        activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
-        activeBar.setTarget(s.percent)
-        activeBar.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
-        activeText.text = ProgressText.friendly(context, s)
+    // Downloads tab: the Running/Completed split. Running lists each active download with its own
+    // percent, bar and speed line; Completed is the file list. The hub (Player tab) keeps the plain list.
+    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress)
+    private val runRows = HashMap<Int, RunRow>()
+    private val runningRows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val runningBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+    private lateinit var segRunningBtn: Button
+    private lateinit var segCompletedBtn: Button
+    private var segRunning = false      // false = Completed view, true = Running view
+    private var listScroller: View? = null
+
+    private fun showingRunning() = !hub && segRunning
+
+    /** Applies the Running/Completed choice: shows the per-item download rows or the file list. */
+    private fun applySeg() {
+        if (hub) return
+        val dp = context.resources.displayMetrics.density
+        styleChip(segRunningBtn, segRunning, dp)
+        styleChip(segCompletedBtn, !segRunning, dp)
+        runningBox.visibility = if (segRunning) View.VISIBLE else View.GONE
+        listScroller?.visibility = if (segRunning) View.GONE else View.VISIBLE
+        if (segRunning) updateRunningRows(ProgressBus.items.value)
+        if (root.isShown) render()
+    }
+
+    /** One card per active download: title, live percent, its own bar and a speed/detail line. */
+    private fun updateRunningRows(items: List<ProgressBus.Item>) {
+        val dp = context.resources.displayMetrics.density
+        val ids = items.map { it.id }
+        val gone = runRows.keys.filter { it !in ids }
+        for (id in gone) { runRows[id]?.let { runningRows.removeView(it.box) }; runRows.remove(id) }
+        for (item in items) {
+            val row = runRows[item.id] ?: runRow(item, dp).also {
+                runRows[item.id] = it
+                runningRows.addView(it.box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * dp).toInt() })
+            }
+            // Truthful states: a phase word while preparing/merging/finishing, a real percent only when the
+            // total size is known, and "size unknown" with an indeterminate bar when it is not - never a fake 0%.
+            when {
+                item.phase != 1 -> {
+                    row.pct.textSize = 11.5f
+                    row.pct.text = context.getString(when (item.phase) {
+                        0 -> R.string.phase_preparing
+                        2 -> R.string.phase_merging
+                        3 -> R.string.phase_subtitles
+                        else -> R.string.phase_finishing
+                    })
+                    row.bar.setIndeterminate(true)
+                }
+                item.percent > 0f -> {
+                    row.pct.textSize = 13.5f
+                    row.pct.text = "${item.percent.toInt()}%"
+                    row.bar.setIndeterminate(false)
+                    row.bar.setTarget(item.percent)
+                }
+                else -> {
+                    row.pct.textSize = 11.5f
+                    row.pct.text = context.getString(R.string.dl_size_unknown)
+                    row.bar.setIndeterminate(true)
+                }
+            }
+            // The percent stays visible when the speed is missing; the detail line says so instead of vanishing.
+            var det = item.detail
+            if (item.phase == 1 && item.percent > 0f && det.isBlank()) det = context.getString(R.string.dl_speed_unknown)
+            row.detail.text = det
+            row.detail.visibility = if (det.isBlank()) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun runRow(item: ProgressBus.Item, dp: Float): RunRow {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
+                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+            }
+        }
+        val label = TextView(context).apply {
+            text = item.label; textSize = 14f; paint.isFakeBoldText = true
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(Ui.primaryText(context))
+        }
+        val pct = TextView(context).apply { textSize = 13.5f; paint.isFakeBoldText = true; setTextColor(Ui.goldDeep(context)) }
+        val detail = TextView(context).apply {
+            textSize = 12.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(Ui.secondaryText(context))
+        }
+        val bar = GlowProgress(context)
+        val top = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(pct)
+        }
+        box.addView(top)
+        box.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * dp).toInt() })
+        box.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
+        return RunRow(box, pct, detail, bar)
+    }
+
+    /** Refreshes the Running rows once a second and moves to Completed by itself when the queue drains. */
+    private val runningPoll = object : Runnable {
+        override fun run() {
+            if (!hub) {
+                val items = ProgressBus.items.value
+                if (segRunning) {
+                    updateRunningRows(items)
+                    // Queue drained: always move to Completed and reload the list, even after a manual tap.
+                    if (items.isEmpty()) { segRunning = false; applySeg(); refresh() }
+                }
+            }
+            ui.postDelayed(this, 1000)
+        }
     }
     private var showTrash = false
     // Multi-select: long-press a row to start, tap rows to add or remove.
@@ -277,6 +381,36 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             isHorizontalScrollBarEnabled = false
             addView(bar)
         }
+        if (!hub) {
+            // Downloads tab: two views. Running lists each active download with its own percent and speed;
+            // Completed is the file list. It opens on Running while downloads are active and moves to
+            // Completed by itself when the last one finishes.
+            fun segPill(res: Int, onClick: () -> Unit) = Button(context).apply {
+                isAllCaps = false
+                minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+                textSize = 13.5f; paint.isFakeBoldText = true
+                setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+                stateListAnimator = null
+                text = context.getString(res)
+                setOnClickListener { onClick() }
+            }
+            segRunningBtn = segPill(R.string.dl_running) { segRunning = true; applySeg() }
+            segCompletedBtn = segPill(R.string.dl_completed) { segRunning = false; applySeg() }
+            root.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt())
+                addView(segRunningBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (8 * dp).toInt() })
+                addView(segCompletedBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            })
+            runningBox.apply {
+                setPadding((16 * dp).toInt(), (4 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt())
+                addView(runningRows)
+                addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false, R.drawable.ic_close) {
+                    context.startService(Intent(context, DownloadService::class.java).setAction(DownloadService.ACTION_CANCEL))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * dp).toInt() })
+            }
+            root.addView(runningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         root.addView(typeBar)
         fun toolBtn(onClick: (View) -> Unit) = Button(context).apply {
             isAllCaps = false
@@ -368,26 +502,6 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
         })
-        activeCard.apply {
-            background = GradientDrawable().apply {
-                cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
-                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
-            }
-            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
-            addView(TextView(context).apply {
-                text = context.getString(R.string.lib_active); textSize = 14f; paint.isFakeBoldText = true
-                setTextColor(Ui.primaryText(context))
-            })
-            activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
-            addView(activeText)
-            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
-            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false, R.drawable.ic_close) {
-                context.startService(Intent(context, DownloadService::class.java)
-                    .setAction(DownloadService.ACTION_CANCEL))
-            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
-        }
-        root.addView(activeCard, LinearLayout.LayoutParams(-1, -2)
-            .apply { setMargins((16 * dp).toInt(), (6 * dp).toInt(), (16 * dp).toInt(), (2 * dp).toInt()) })
         empty.apply {
             text = context.getString(R.string.lib_empty)
             gravity = Gravity.CENTER
@@ -398,8 +512,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (hub) buildProgressCard(dp)
         // Player tab: a horizontal finger swipe on the page moves to the neighbouring page.
         val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }) { if (pendIdx < pendFiles.size) addMoreRows() } else ScrollView(context)
+        listScroller = scroller
         scroller.addView(list)
         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (!hub) ui.postDelayed(runningPoll, 1000)
         render()
     }
 
@@ -411,6 +527,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     /** Reads the file list off the main thread (the MediaStore query was blocking the UI), then redraws once.
      *  A page that is not on screen only stores the new list; it is drawn when its tab opens (which calls refresh again). */
     fun refresh() {
+        if (!hub) {
+            // Entering the Downloads tab opens Running while downloads are active, Completed otherwise.
+            segRunning = ProgressBus.items.value.isNotEmpty()
+            if (root.isShown) applySeg()
+        }
         val gen = ++refreshGen
         Thread {
             val its = try { query(context) } catch (_: Exception) { emptyList() }
@@ -703,7 +824,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         styleSpecial(plBtn, inPlaylists, dp, 0xFF58B8AC.toInt())
         topicBtn.text = "# " + context.getString(R.string.topics_title)
         styleSpecial(topicBtn, sort == Sort.TOPIC && !inPlaylists, dp, 0xFFA48BE0.toInt())
-        typeBar.visibility = if (showTrash) View.GONE else View.VISIBLE
+        typeBar.visibility = if (showTrash || showingRunning()) View.GONE else View.VISIBLE
         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
             Sort.NEWEST -> R.string.sort_newest; Sort.NAME -> R.string.sort_name
@@ -738,7 +859,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         shownNow = shown
         list.removeAllViews()
         empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else if (favOnly) R.string.lib_fav_empty else if (shortsOnly) R.string.lib_shorts_empty else R.string.lib_empty)
-        empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        empty.visibility = if (shown.isEmpty() && !showingRunning()) View.VISIBLE else View.GONE
         if (sort == Sort.TOPIC && !showTrash) { renderTopics(shown, dp, sub, primary); return }
         if ((sort == Sort.ARTIST || sort == Sort.ALBUM) && !showTrash) { renderGrouped(shown, dp, sub, primary); return }
         var lastKind: FileKind? = null
@@ -2095,6 +2216,11 @@ private class SwipeScroll(context: Context, private val dp: Float, private val o
         var dir = 0
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { x0 = ev.x; y0 = ev.y; t0 = ev.eventTime; tracking = true }
+            MotionEvent.ACTION_MOVE -> if (tracking) {
+                val mdx = ev.x - x0; val mdy = ev.y - y0
+                // The hub's own horizontal page swipe wins over the main-tab pager on the outer host.
+                if (Math.abs(mdx) > 24 * dp && Math.abs(mdx) > Math.abs(mdy)) parent?.requestDisallowInterceptTouchEvent(true)
+            }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
             MotionEvent.ACTION_UP -> if (tracking) {
                 tracking = false

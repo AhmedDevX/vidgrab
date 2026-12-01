@@ -630,6 +630,9 @@ class MainActivity : AppCompatActivity() {
     private fun refreshLibraries() { library?.refresh(); playerHub?.refresh() }
 
     private lateinit var allPages: List<View>
+    private lateinit var tabPages: List<View>
+    private var pagerHost: PagerHost? = null
+    private var pagerSettling = false
 
     /** XML buttons use the fixed theme colour; restyle them to the picked button colour (sand when no custom colour). */
     private fun restyleXmlButtons(v: View) {
@@ -643,14 +646,33 @@ class MainActivity : AppCompatActivity() {
     private var lastNavIdx = 0
 
     /** Tab and page switches slide sideways (direction follows the tab order) and fade in. */
-    private fun showOnly(page: View, idx: Int = -1) {
+    private fun showOnly(page: View, idx: Int = -1, animate: Boolean = true) {
         allPages.forEach { it.visibility = if (it === page) View.VISIBLE else View.GONE }
+        pagerHost?.swipeEnabled = idx >= 0
+        if (idx >= 0) lastNavIdx = idx
+        if (!animate) {
+            // The pager already moved the pages with the finger; just land them clean.
+            page.alpha = 1f; page.translationX = 0f; page.translationY = 0f
+            return
+        }
         val dp = resources.displayMetrics.density
         val dx = if (idx >= 0) (idx - lastNavIdx).coerceIn(-1, 1) * 44 * dp else 0f
-        if (idx >= 0) lastNavIdx = idx
         page.alpha = 0f; page.translationX = dx; page.translationY = if (idx >= 0) 0f else 12 * dp
         page.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(240)
             .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    /** One entry point for the six main tabs, used by the bottom bar and by a finished page swipe. */
+    private fun openTab(idx: Int, fromPager: Boolean = false) {
+        pagerHost?.current = idx
+        when (idx) {
+            0 -> showOnly(tabPages[0], 0, !fromPager)
+            1 -> { showOnly(tabPages[1], 1, !fromPager); library?.refresh() }
+            2 -> { showOnly(tabPages[2], 2, !fromPager); playerHub?.refresh() }
+            3 -> { showOnly(tabPages[3], 3, !fromPager); openYoutubeTab() }
+            4 -> showOnly(tabPages[4], 4, !fromPager)
+            else -> showOnly(tabPages[5], 5, !fromPager)
+        }
     }
 
     /** Share hub: two big buttons, Send and Receive. */
@@ -692,6 +714,8 @@ class MainActivity : AppCompatActivity() {
         val pagePlayer = findViewById<View>(R.id.pagePlayer)
         allPages = listOf(pageDownload, pageYoutube, pageLibrary, pagePlayer, findViewById(R.id.pageBrowse),
             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
+        // Bottom-bar order: Download, Downloads, Player, YouTube, Share, Settings.
+        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageYoutube, pageShare, pageSettings)
         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
         youtube = yt
         findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
@@ -716,18 +740,15 @@ class MainActivity : AppCompatActivity() {
             NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
             NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
-        )) { idx ->
-            when (idx) {
-                0 -> showOnly(pageDownload, 0)
-                1 -> { showOnly(pageLibrary, 1); library?.refresh() }
-                2 -> { showOnly(pagePlayer, 2); playerHub?.refresh() }
-                3 -> { showOnly(pageYoutube, 3); openYoutubeTab() }
-                4 -> showOnly(pageShare, 4)
-                else -> showOnly(pageSettings, 5)
-            }
-        }
+        )) { idx -> openTab(idx, fromPager = pagerSettling) }
         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
         navBar.select(0)
+        // Finger-following swipe between the six main pages; a finished swipe lands on the tab's
+        // normal entry through the bottom bar so highlight and page logic stay in one place.
+        pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
+            host.pages = tabPages
+            host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
+        }
         buildMiniBar()
     }
 
@@ -2121,7 +2142,6 @@ class MainActivity : AppCompatActivity() {
         }
         glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
         if (s.error != null) showErrorOnce(s.error)
-        library?.showActive(s)
         if (s.done) refreshLibraries()
     }
 

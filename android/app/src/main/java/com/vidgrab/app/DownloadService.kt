@@ -151,6 +151,7 @@ class DownloadService : Service() {
 
     private fun jobFinished(job: Job) {
         activeJobs.remove(job.id)
+        pushItems()
         File(cacheDir, "dl/${job.id}").deleteRecursively()
         if (idle()) {
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -173,6 +174,15 @@ class DownloadService : Service() {
         getString(R.string.dl_multi, activeJobs.size, synchronized(lock) { pending.size })
 
     /** The progress shown in the app: one download shows its own steps, several show a summary. */
+    /** One Running-view row per active download (percent + the detail line that carries the speed). */
+    private fun pushItems() {
+        val a = activeJobs.values.toList().sortedBy { it.id }
+        ProgressBus.postItems(a.map {
+            val lbl = it.batchLabel.trim()
+            ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, it.percent, it.detail, it.curPhase)
+        })
+    }
+
     private fun publish() {
         val a = activeJobs.values.toList()
         val waiting = synchronized(lock) { pending.size }
@@ -182,6 +192,7 @@ class DownloadService : Service() {
         } else {
             ProgressBus.post(ProgressBus.State(true, aggPercent(), multiLine(), phase = -1))
         }
+        pushItems()
     }
 
     private fun notifyProgress(job: Job, pct: Int, indeterminate: Boolean) {
@@ -215,9 +226,12 @@ class DownloadService : Service() {
     /** "12.3 MB / 27 MB  ·  1.2 MB/s  ·  00:12 left" from yt-dlp's progress line; empty when the line has no numbers. */
     private fun detailFrom(line: String): String? {
         val st = DlStats.parse(line) ?: return null
-        return listOfNotNull(
-            if (st.done != null && st.total != null) "${st.done} / ${st.total}" else null,
-            st.speed, st.eta?.let { getString(R.string.notif_left, it) }).joinToString("  \u00b7  ")
+        val bytes = if (st.done != null && st.total != null) "${st.done} / ${st.total}" else null
+        val s = listOfNotNull(
+            bytes,
+            st.speed ?: if (bytes != null) getString(R.string.dl_speed_unknown) else null,
+            st.eta?.let { getString(R.string.notif_left, it) }).joinToString("  \u00b7  ")
+        return s.ifBlank { null }
     }
 
     /** Plain direct file link: stream into the chosen folder (a PENDING Downloads entry stays invisible until

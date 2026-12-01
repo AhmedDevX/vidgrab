@@ -2,6 +2,15 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.20
+
+- Downloads split into Running and Completed views with two pills at the top
+- Running view: every active download on its own line with live percent and speed, plus a persistent Cancel button
+- Auto-follow: the tab opens on Running while downloads are active and always moves to Completed when the last one finishes
+- Truthful states: unknown size shows an indeterminate bar and real bytes/speed instead of a fake 0%, and a missing speed is labelled
+- Old aggregate progress card removed from the Downloads page: Running is the single place for live progress
+- Swipe sideways between the main pages with a finger-following animation
+
 ## v1.5.19
 - Volume bar: it is now a vertical pill on the side of the player; the level rises and falls with each press, every press has a small bump and a glow, and the phone vibrates lightly at 100 and at each step above it (new VIBRATE permission; the old system haptic call did nothing on many phones).
 - Video player: the duplicate shuffle button is gone; the one mode button cycles in order, repeat all, repeat one, shuffle and play once.

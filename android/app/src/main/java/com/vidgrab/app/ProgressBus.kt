@@ -18,8 +18,19 @@ object ProgressBus {
     private val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state
 
+    /** One row per active download, for the Running view: label, live percent and a detail line with the speed. */
+    data class Item(val id: Int, val label: String, val percent: Float, val detail: String, val phase: Int)
+
+    private val _items = MutableStateFlow<List<Item>>(emptyList())
+    val items: StateFlow<List<Item>> = _items
+
     fun post(s: State) {
         _state.value = s
+    }
+
+
+    fun postItems(list: List<Item>) {
+        _items.value = list
     }
 }
 

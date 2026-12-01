@@ -5,7 +5,8 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <FrameLayout
+    <com.vidgrab.app.PagerHost
+        android:id="@+id/mainHost"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
@@ -1086,7 +1087,7 @@
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
         </ScrollView>
-    </FrameLayout>
+    </com.vidgrab.app.PagerHost>
 
     <FrameLayout
         android:id="@+id/navHost"
