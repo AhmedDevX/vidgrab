@@ -2,6 +2,19 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.24
+
+- Player page: cover, title and heart/more buttons are centred as one block above the controls (no big gap); in lyrics view the mini header is gone and the lyrics sheet sits below the title
+- Video: reopening a video you left part-way asks "Continue" or "Start over"
+- Downloads filter: no count chips; small type buttons (three per row); large sort buttons that flip direction when pressed again (Name A-Z/Z-A, Size, Date, Type songs/videos first)
+- Playlist and Downloads lists: embedded covers are decoded at list size and cover loading runs at background priority
+- Video player redesigned to the reference: back pill with title, round three-dots button, pill row (audio only, speed, lock, rotate), seekbar with elapsed and total time, round previous / play / next. The 10-second buttons are gone (double-tap the sides still seeks). Floating window, scale, play mode, captions, audio track and add-to-playlist moved into the three-dots sheet
+- Smoother page transitions: GPU layers while pages slide, a softer curve, duration that follows the distance, and tab refresh work waits until the slide ends
+- Cleaner (Settings): large files, duplicate files (auto select keeps one copy of each) and phone boost (clears WAGHA's own cache); every delete asks first with count and size
+- Swiping between pages no longer opens the item under the finger (horizontal drags cancel the row's tap; touches during a page slide are ignored)
+- Song screen: the seek bar sits in a rounded glass container with a bigger gold-ringed thumb and a thicker track
+- Settings: the App lock card and the Dictionary are removed (the Vault still uses its own lock)
+
 ## v1.5.23
 
 - Video player: the 10-minute skip buttons are removed; the 10-second skip buttons stay

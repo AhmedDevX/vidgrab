@@ -670,8 +670,10 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         val dx = if (idx >= 0) (idx - lastNavIdx).coerceIn(-1, 1) * 44 * dp else 0f
         page.alpha = 0f; page.translationX = dx; page.translationY = if (idx >= 0) 0f else 12 * dp
-        page.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(240)
-            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        page.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        page.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(320)
+            .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+            .withEndAction { page.setLayerType(View.LAYER_TYPE_NONE, null) }.start()
     }
 
     /** One entry point for the six main tabs, used by the bottom bar and by a finished page swipe. */
@@ -679,12 +681,17 @@ class MainActivity : AppCompatActivity() {
         pagerHost?.current = idx
         when (idx) {
             0 -> showOnly(tabPages[0], 0, !fromPager)
-            1 -> { showOnly(tabPages[1], 1, !fromPager); library?.refresh() }
-            2 -> { showOnly(tabPages[2], 2, !fromPager); playerHub?.refresh() }
-            3 -> { showOnly(tabPages[3], 3, !fromPager); openYoutubeTab() }
+            1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
+            2 -> { showOnly(tabPages[2], 2, !fromPager); afterSlide(fromPager) { playerHub?.refresh() } }
+            3 -> { showOnly(tabPages[3], 3, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
             4 -> showOnly(tabPages[4], 4, !fromPager)
             else -> showOnly(tabPages[5], 5, !fromPager)
         }
+    }
+
+    /** Heavy tab work (list rebuilds, web page set-up) waits for the slide to finish so the motion stays smooth. */
+    private fun afterSlide(fromPager: Boolean, block: () -> Unit) {
+        if (fromPager) block() else window.decorView.postDelayed({ if (!isFinishing) block() }, 330)
     }
 
     /** Share hub: two big buttons, Send and Receive. */
@@ -1502,12 +1509,13 @@ class MainActivity : AppCompatActivity() {
         val groups = listOf(
             listOf(Row(emptyList(), R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
                 Row(listOf(6), R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
-                Row(emptyList(), R.string.dict_title, R.drawable.ic_search, R.drawable.tile_teal) { DictUi.show(this) },
                 Row(listOf(7, 8), R.string.settings_about, R.drawable.ic_heart, R.drawable.tile_pink)),
             listOf(Row(listOf(2, 3), R.string.settings_look, R.drawable.ic_palette, R.drawable.tile_pink),
                 Row(listOf(13, 4, 10, 11, 14), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
                 Row(listOf(5, 9), R.string.settings_player_notif, R.drawable.ic_play, R.drawable.tile_orange),
-                Row(listOf(12), R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green),
+                Row(emptyList(), R.string.clean_title, R.drawable.ic_trash, R.drawable.tile_orange) {
+                    startActivity(Intent(this, CleanerActivity::class.java))
+                },
                 Row(emptyList(), R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
                     startActivity(Intent(this, StatusActivity::class.java))
                 }))

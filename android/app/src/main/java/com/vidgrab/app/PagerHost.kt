@@ -33,7 +33,11 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
 
     private val rtl get() = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 
+    /** True while a page is sliding into place: touches in that moment are swallowed so a stray tap cannot open an item. */
+    private var settling = false
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (settling) return true
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x; downY = ev.y; dragging = false
@@ -60,6 +64,7 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (settling) return true
         if (!dragging) return false
         val w = width.toFloat()
         when (ev.actionMasked) {
@@ -82,9 +87,15 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
         return true
     }
 
+    private val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+
+    /** The two moving pages are drawn from a GPU layer while they slide, so a heavy page is not re-drawn every frame. */
+    private fun layer(v: View, on: Boolean) { v.setLayerType(if (on) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, null) }
+
     private fun place(dx: Float) {
         val w = width.toFloat()
         val next = pages[current + delta]
+        if (next.visibility != View.VISIBLE) { layer(pages[current], true); layer(next, true) }
         next.visibility = View.VISIBLE
         pages[current].translationX = dx
         next.translationX = phys * w + dx
@@ -92,22 +103,33 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
 
     private fun settle(target: Int) {
         dragging = false
+        settling = true
+        postDelayed({ settling = false }, 700)   // safety net if an animation is cancelled
         val w = width.toFloat()
         val cur = pages[current]
         val next = pages[current + delta]
-        if (target != current) {
-            cur.animate().translationX(-phys * w).setDuration(180).start()
-            next.animate().translationX(0f).setDuration(180).withEndAction {
+        // The time follows the distance still to travel, so a short flick and a long drag both end softly.
+        val goNext = target != current
+        val left = if (goNext) w - abs(cur.translationX) else abs(cur.translationX)
+        val dur = (200 + 180 * (left / w).coerceIn(0f, 1f)).toLong()
+        if (goNext) {
+            cur.animate().translationX(-phys * w).setDuration(dur).setInterpolator(ease).start()
+            next.animate().translationX(0f).setDuration(dur).setInterpolator(ease).withEndAction {
                 cur.visibility = View.GONE
                 cur.translationX = 0f
                 next.translationX = 0f
-                onSettle?.invoke(target)
+                layer(cur, false); layer(next, false)
+                settling = false
+                // The tab's own refresh work runs after the slide has finished, not in its last frame.
+                post { onSettle?.invoke(target) }
             }.start()
         } else {
-            cur.animate().translationX(0f).setDuration(180).start()
-            next.animate().translationX(phys * w).setDuration(180).withEndAction {
+            cur.animate().translationX(0f).setDuration(dur).setInterpolator(ease).start()
+            next.animate().translationX(phys * w).setDuration(dur).setInterpolator(ease).withEndAction {
                 next.visibility = View.GONE
                 next.translationX = 0f
+                layer(cur, false); layer(next, false)
+                settling = false
             }.start()
         }
     }

@@ -199,6 +199,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private lateinit var selRestoreOrTrash: Button
     private lateinit var selDeleteForever: Button
     private var sort = Sort.NEWEST
+    private var sortRev = false
     private var favOnly = false
     private var inPlaylists = false
     private var openPlaylist: String? = null
@@ -225,7 +226,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var miniArt: ImageView? = null
     private var miniRing: Ring? = null
     /** Cover and thumbnail loading for list rows: a small shared pool, so a library of thousands never starts thousands of threads. */
-    private val artPool = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val artPool = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
+        Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "art")
+    }
 
     /** Runs [job] once [v] is on screen. A row is built before it is added to the list, so checking "attached" at build time
      *  (as the loaders did) found it detached and skipped the picture almost every time. */
@@ -271,12 +274,20 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         private const val TRASH_PATH = "Download/.VidGrabTrash/"
 
         /** Pure sorting helper. TYPE groups videos, then audio, then images, then other, each A to Z. */
-        fun sorted(all: List<LibItem>, sort: Sort): List<LibItem> = when (sort) {
-            Sort.NEWEST -> all.sortedByDescending { it.addedSec }
+        /** Songs first by default, videos first on the second press. */
+        private fun typeRank(k: FileKind, rev: Boolean): Int = when (k) {
+            FileKind.AUDIO -> if (rev) 1 else 0
+            FileKind.VIDEO -> if (rev) 0 else 1
+            FileKind.IMAGE -> 2
+            FileKind.OTHER -> 3
+        }
+
+        fun sorted(all: List<LibItem>, sort: Sort, rev: Boolean = false): List<LibItem> = when (sort) {
+            Sort.NEWEST -> if (rev) all.sortedBy { it.addedSec } else all.sortedByDescending { it.addedSec }
             Sort.OLDEST -> all.sortedBy { it.addedSec }
-            Sort.NAME -> all.sortedBy { it.name.lowercase() }
-            Sort.SIZE -> all.sortedByDescending { it.size }
-            Sort.TYPE -> all.sortedWith(compareBy<LibItem> { it.kind.ordinal }.thenBy { it.name.lowercase() })
+            Sort.NAME -> if (rev) all.sortedByDescending { it.name.lowercase() } else all.sortedBy { it.name.lowercase() }
+            Sort.SIZE -> if (rev) all.sortedBy { it.size } else all.sortedByDescending { it.size }
+            Sort.TYPE -> all.sortedWith(compareBy<LibItem> { typeRank(it.kind, rev) }.thenBy { it.name.lowercase() })
             Sort.ARTIST, Sort.ALBUM, Sort.TOPIC -> all.sortedBy { it.name.lowercase() }
         }
 
@@ -944,7 +955,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         styleSpecial(topicBtn, sort == Sort.TOPIC && !inPlaylists, dp, 0xFFA48BE0.toInt())
         typeBar.visibility = if (showTrash || showingRunning()) View.GONE else View.VISIBLE
         hdrTrash.setColorFilter(if (showTrash) 0xFFD9695C.toInt() else Ui.primaryText(context))
-        hdrFilter.setColorFilter(if (filter != null || sort != Sort.NEWEST) Ui.gold(context) else Ui.primaryText(context))
+        hdrFilter.setColorFilter(if (filter != null || sort != Sort.NEWEST || sortRev) Ui.gold(context) else Ui.primaryText(context))
         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
             Sort.NEWEST -> R.string.sort_newest; Sort.OLDEST -> R.string.sort_oldest
@@ -975,7 +986,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             .filter { !favOnly || it.uri.toString() in favs }
             .filter { !shortsOnly || (it.kind == FileKind.VIDEO && VideoMeta.peek(context, it)) }
         val shown = sorted(source.filter {
-            query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort)
+            query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort, sortRev)
         shownNow = shown
         list.removeAllViews()
         empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else if (favOnly) R.string.lib_fav_empty else if (shortsOnly) R.string.lib_shorts_empty else R.string.lib_empty)
@@ -989,19 +1000,59 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private lateinit var hdrFilter: ImageView
     private lateinit var hdrTrash: ImageView
 
-    /** The filter icon's menu: which kind of file to list, then the order. */
+    /** The filter icon's dialog: small type buttons (three per row, no counts), then large sort buttons that flip direction when pressed again. */
     private fun showFilterMenu() {
+        val dp = context.resources.displayMetrics.density
+        val parts = GlassDialog.build(context, context.getString(R.string.lib_sort), null, null, null,
+            context.getString(android.R.string.ok), null, negativeIcon = R.drawable.ic_check)
+        val body = parts.body
         val kinds = listOf(R.string.lib_all to null, R.string.lib_video to FileKind.VIDEO, R.string.lib_audio to FileKind.AUDIO,
             R.string.lib_images to FileKind.IMAGE, R.string.lib_other to FileKind.OTHER)
-        val entries = mutableListOf<GlassMenu.Entry>()
-        for ((r, k) in kinds) entries += GlassMenu.Entry(R.drawable.ic_file,
-            context.getString(r) + " " + filter(items, k).size, false, filter == k) { filter = k; showTrash = false; render() }
-        val orders = listOf(R.string.sort_newest, R.string.sort_name, R.string.sort_size, R.string.sort_type, R.string.sort_oldest)
-        orders.forEachIndexed { i, r ->
-            entries += GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.lib_sort) + ": " + context.getString(r), false,
-                Sort.values()[i] == sort) { sort = Sort.values()[i]; render() }
+        val kindBtns = ArrayList<Pair<Button, FileKind?>>()
+        val sortBtns = ArrayList<Triple<Button, Sort, Pair<Int, Int>>>()
+        fun pill(text: String, tall: Boolean) = Button(context).apply {
+            isAllCaps = false; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            this.text = text; textSize = if (tall) 15f else 13f; paint.isFakeBoldText = true; stateListAnimator = null
+            setPadding((8 * dp).toInt(), ((if (tall) 12 else 7) * dp).toInt(), (8 * dp).toInt(), ((if (tall) 12 else 7) * dp).toInt())
         }
-        GlassMenu.show(context, context.getString(R.string.lib_sort), entries)
+        fun paint() {
+            for ((bt, k) in kindBtns) styleChip(bt, filter == k, dp)
+            for ((bt, so, labels) in sortBtns) {
+                styleChip(bt, sort == so, dp)
+                bt.text = context.getString(if (sort == so && sortRev) labels.second else labels.first)
+            }
+        }
+        kinds.chunked(3).forEach { rowKinds ->
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((i, kv) in rowKinds.withIndex()) {
+                val bt = pill(context.getString(kv.first), false).apply {
+                    setOnClickListener { filter = kv.second; showTrash = false; paint(); render() }
+                }
+                kindBtns += bt to kv.second
+                row.addView(bt, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = (6 * dp).toInt() })
+            }
+            // keep the last row's buttons the same width as the first row's
+            for (j in rowKinds.size until 3) row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = (6 * dp).toInt() })
+            body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (6 * dp).toInt() })
+        }
+        body.addView(View(context), LinearLayout.LayoutParams(-1, (8 * dp).toInt()))
+        val orders = listOf(
+            Triple(Sort.NEWEST, R.string.sort_newest, R.string.sort_oldest),
+            Triple(Sort.NAME, R.string.sort_name, R.string.sort_name_rev),
+            Triple(Sort.SIZE, R.string.sort_size, R.string.sort_size_rev),
+            Triple(Sort.TYPE, R.string.sort_type_audio, R.string.sort_type_video))
+        for ((so, r1, r2) in orders) {
+            val bt = pill("", true).apply {
+                setOnClickListener {
+                    if (sort == so) sortRev = !sortRev else { sort = so; sortRev = false }
+                    paint(); render()
+                }
+            }
+            sortBtns += Triple(bt, so, r1 to r2)
+            body.addView(bt, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
+        }
+        paint()
+        parts.dialog.show()
     }
 
     private fun sectionHeader(title: String, count: Int, key: String, dp: Float, primary: Int): View =
@@ -2498,6 +2549,16 @@ private class SwipeScroll(context: Context, private val dp: Float, private val o
     private var y0 = 0f
     private var t0 = 0L
     private var tracking = false
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+
+    /** A clearly horizontal drag is taken from the rows: the row under the finger gets a cancel, so a swipe never counts as a tap. */
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_MOVE && tracking) {
+            val mdx = ev.x - x0; val mdy = ev.y - y0
+            if (Math.abs(mdx) > touchSlop && Math.abs(mdx) > Math.abs(mdy)) return true
+        }
+        return super.onInterceptTouchEvent(ev)
+    }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         var dir = 0

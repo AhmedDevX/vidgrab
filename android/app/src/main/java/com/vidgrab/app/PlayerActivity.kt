@@ -89,10 +89,27 @@ class PlayerActivity : AppCompatActivity() {
         p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
             else MediaItem.fromUri(Uri.parse(queueUris[idx])))
         p.prepare()
-        // A video reopens at the exact spot it was left at.
-        if (kindNow == FileKind.VIDEO) savedPos(queueUris[idx]).takeIf { it > 3000L }?.let { p.seekTo(it) }
-        p.playWhenReady = true
+        beginPlayback(p, queueUris[idx])
         navRefresh()
+    }
+
+    private var resumeDialog: android.app.Dialog? = null
+
+    /** Starts playback. A video that was left part-way asks first: continue from that spot or start over. Songs just start. */
+    private fun beginPlayback(p: ExoPlayer, uri: String) {
+        val pos = if (kindNow == FileKind.VIDEO) savedPos(uri) else 0L
+        if (pos <= 5000L || isFinishing || isDestroyed) { p.playWhenReady = true; return }
+        p.playWhenReady = false
+        resumeDialog?.dismiss()
+        val parts = GlassDialog.build(this, getString(R.string.resume_title), getString(R.string.resume_msg, clock(pos)),
+            getString(R.string.resume_continue), { p.seekTo(pos); p.playWhenReady = true },
+            getString(R.string.resume_restart), {
+                try { prefs.edit().remove(posKey(uri)).apply() } catch (_: Exception) {}
+                p.seekTo(0); p.playWhenReady = true
+            },
+            cancelable = false, positiveIcon = R.drawable.ic_play, negativeIcon = R.drawable.ic_replay)
+        resumeDialog = parts.dialog
+        parts.dialog.show()
     }
 
     // ---- video resume: the last spot of each video, kept between openings (songs keep starting from the top)
@@ -406,8 +423,8 @@ class PlayerActivity : AppCompatActivity() {
             p.setMediaItem(if (kind == FileKind.VIDEO) SubFiles.mediaItem(this, uri, name) else MediaItem.fromUri(uri))
             p.prepare()
             val seekMs = intent.getLongExtra(EXTRA_SEEK_MS, 0)
-            if (seekMs > 0) p.seekTo(seekMs)
-            p.playWhenReady = true
+            if (seekMs > 0) { p.seekTo(seekMs); p.playWhenReady = true }
+            else beginPlayback(p, uri.toString())
         }
     }
 
@@ -455,10 +472,6 @@ class PlayerActivity : AppCompatActivity() {
             fr.setOnClickListener { parts.dialog.dismiss(); startFetch(p) }
             col.addView(fr)
         }
-        // Offline word dictionary (Arabic, Egyptian and English).
-        val dr = QualityPicker.glassRow(this, R.drawable.ic_search, getString(R.string.dict_title), getString(R.string.dict_hint_short))
-        dr.setOnClickListener { parts.dialog.dismiss(); DictUi.show(this) }
-        col.addView(dr)
         parts.body.addView(col)
         parts.dialog.show()
     }
@@ -729,7 +742,19 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun buildControls(root: FrameLayout, p: ExoPlayer, name: String, video: Boolean, pv: PlayerView?) {
-        val top = topBar(name)
+        val pill = topBar(name)
+        val top: View = if (video && pv != null) LinearLayout(this).apply {
+            // Reference layout: a pill with the back chevron and the title, and a separate round three-dots button.
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ImageView(this@PlayerActivity).apply {
+                setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE)
+                setPadding(px(14), px(14), px(14), px(14))
+                background = glass(28)
+                contentDescription = getString(R.string.video_more)
+                setOnClickListener { showVideoSheet(p) }
+            }, LinearLayout.LayoutParams(px(56), px(56)).apply { marginStart = px(10) })
+        } else pill
         root.addView(top, topBarParams())
         if (video && pv != null) {
             // "Audio only": the same file keeps playing, the picture is switched off and the audio look is shown.
@@ -749,34 +774,16 @@ class PlayerActivity : AppCompatActivity() {
                 textDirection = View.TEXT_DIRECTION_LTR
             }, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(px(28), px(390), px(28), 0) })
             root.addView(overlay, root.indexOfChild(pv) + 1, FrameLayout.LayoutParams(-1, -1))
-            val toggle = ImageView(this).apply {
-                setImageResource(R.drawable.ic_note); setColorFilter(Color.WHITE)
-                setPadding(px(10), px(10), px(10), px(10))
-                contentDescription = getString(R.string.player_audio_only)
-                setOnClickListener {
-                    audioOnlyMode = !audioOnlyMode
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnlyMode).build()
-                    overlay.visibility = if (audioOnlyMode) View.VISIBLE else View.GONE
-                    setColorFilter(if (audioOnlyMode) Ui.gold(this@PlayerActivity) else Color.WHITE)
-                    syncService()
-                }
+            audioOnlyAction = {
+                audioOnlyMode = !audioOnlyMode
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnlyMode).build()
+                overlay.visibility = if (audioOnlyMode) View.VISIBLE else View.GONE
+                audioOnlyBtn?.setColorFilter(if (audioOnlyMode) Ui.gold(this@PlayerActivity) else Color.WHITE)
+                syncService()
             }
-            (top as LinearLayout).addView(toggle, LinearLayout.LayoutParams(px(44), px(44)))
-            // Captions: the .srt saved next to the video shows by itself; CC lets the user switch or turn them off.
-            val cc = TextView(this).apply {
-                text = "CC"; textSize = 13f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
-                setTextColor(Color.WHITE); contentDescription = getString(R.string.player_captions)
-                setOnClickListener { showCaptionChooser(p) }
-            }
-            top.addView(cc, LinearLayout.LayoutParams(px(44), px(44)))
             pv.subtitleView?.setFractionalTextSize(0.055f)
             topRef = top
-            top.addView(TextView(this).apply {
-                text = getString(R.string.pip_label); textSize = 12f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
-                setTextColor(Color.WHITE); contentDescription = getString(R.string.pip_label)
-                setOnClickListener { enterPip() }
-            }, LinearLayout.LayoutParams(px(44), px(44)))
             p.addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                     val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
@@ -787,8 +794,6 @@ class PlayerActivity : AppCompatActivity() {
                             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
                             .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
                     }
-                    cc.setTextColor(if (text.any { it.isSelected }) Ui.gold(this@PlayerActivity) else Color.WHITE)
-                    cc.alpha = if (text.isEmpty()) 0.45f else 1f
                 }
             })
         }
@@ -816,6 +821,8 @@ class PlayerActivity : AppCompatActivity() {
 
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), px(10), px(16), px(10)) }
         titleTv = title
+        title.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
         // Lyrics view, laid out like the reference: a compact header (small cover, title, subtitle, thin progress,
         // play button) above a rounded-top sheet with a grabber, the words in the middle and two round actions below.
         val head = LinearLayout(this).apply {
@@ -848,8 +855,7 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { val pl = player ?: return@setOnClickListener; if (pl.isPlaying) pl.pause() else pl.play() }
         }
         head.addView(lyricHeadPlay, LinearLayout.LayoutParams(px(40), px(40)))
-        lyricHead = head
-        root.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = px(48) })
+        // The compact lyrics header was removed: the bottom player already shows what is playing, and the top bar keeps the title.
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
@@ -900,7 +906,7 @@ class PlayerActivity : AppCompatActivity() {
         sheet.addView(actions, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(10) })
         lyricSheetBox = sheet
         showTrack(intent.data, name)
-        root.addView(sheet, FrameLayout.LayoutParams(-1, -1).apply { setMargins(px(14), px(104), px(14), px(96)) })
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -1).apply { setMargins(px(14), px(112), px(14), px(96)) })
         val heart = ImageView(this).apply {
             setImageResource(R.drawable.ic_heart); setPadding(px(9), px(9), px(9), px(9))
             contentDescription = getString(R.string.fav_add)
@@ -935,13 +941,36 @@ class PlayerActivity : AppCompatActivity() {
             if (it.bottomMargin != bottom) { it.bottomMargin = bottom; sh.layoutParams = it }
         }
         val row = iconRowView ?: return
+        // Cover screen: the cover, the title and the heart / more row form one block, centred in the space above the controls.
+        val rootH = rootView?.height ?: 0
+        val cov = coverBox
+        val ttl = titleTv
+        var coverTm = 0; var titleTm = 0
+        if (!lyricsOn && cov != null && ttl != null && rootH > 0) {
+            val top = px(84)
+            val avail = rootH - bottom - top
+            val ch = (avail * 0.52f).toInt().coerceIn(px(224), px(300))
+            val th = maxOf(ttl.height, px(30))
+            val gap = px(18)
+            val lead = ((avail - (ch + gap + th)) / 2).coerceAtLeast(0)
+            coverTm = top + lead
+            titleTm = coverTm + ch + gap
+            (cov.layoutParams as? FrameLayout.LayoutParams)?.let {
+                if (it.height != ch || it.topMargin != coverTm) { it.height = ch; it.topMargin = coverTm; cov.layoutParams = it }
+            }
+            (ttl.layoutParams as? FrameLayout.LayoutParams)?.let {
+                val rm = px(36) + px(88)
+                if (it.topMargin != titleTm || it.rightMargin != rm) { it.topMargin = titleTm; it.rightMargin = rm; ttl.layoutParams = it }
+            }
+        }
         (row.layoutParams as? FrameLayout.LayoutParams)?.let {
             val lyr = lyricsOn
             val g = if (lyr) Gravity.END or Gravity.BOTTOM else Gravity.END or Gravity.TOP
             val bm = if (lyr) bottom + px(18) else 0
-            val tm = if (lyr) 0 else px(392)
-            if (it.gravity != g || it.bottomMargin != bm || it.topMargin != tm) {
-                it.gravity = g; it.bottomMargin = bm; it.topMargin = tm; row.layoutParams = it
+            val tm = if (lyr) 0 else (if (titleTm > 0) titleTm else px(392))
+            val me = if (lyr) px(28) else px(30)
+            if (it.gravity != g || it.bottomMargin != bm || it.topMargin != tm || it.marginEnd != me) {
+                it.gravity = g; it.bottomMargin = bm; it.topMargin = tm; it.marginEnd = me; row.layoutParams = it
             }
         }
     }
@@ -1826,11 +1855,15 @@ class PlayerActivity : AppCompatActivity() {
     private fun buildPanel(root: FrameLayout, p: ExoPlayer, video: Boolean, pv: PlayerView?, top: View) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (video) GradientDrawable().apply { cornerRadius = 30 * resources.displayMetrics.density; setColor(0xCC1A1512.toInt()); setStroke(px(1), 0x44FFFFFF) } else null
+            background = null
             setPadding(px(14), px(8), px(14), px(8))
         }
         // A thin seek bar with a small thumb.
-        fun trackBar(c: Int) = GradientDrawable().apply { cornerRadius = px(3).toFloat(); setColor(c); setSize(0, px(5)) }
+        fun trackBar(c: Int) = GradientDrawable().apply { cornerRadius = px(4).toFloat(); setColor(c); setSize(0, px(if (video) 5 else 7)) }
+        // Songs: the seek bar and times sit in one rounded glass container; the video bar stays bare like the reference.
+        val seekBox: LinearLayout = if (video) panel else LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = glass(22); setPadding(px(12), px(12), px(12), px(8))
+        }
         val seek = SeekBar(this).apply {
             max = 1000
             val ld = android.graphics.drawable.LayerDrawable(arrayOf(
@@ -1838,18 +1871,22 @@ class PlayerActivity : AppCompatActivity() {
                 android.graphics.drawable.ClipDrawable(trackBar(Ui.gold(this@PlayerActivity)), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
             ld.setId(0, android.R.id.background); ld.setId(1, android.R.id.progress)
             progressDrawable = ld
-            thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(px(2), Ui.gold(this@PlayerActivity)); setSize(px(16), px(16)) }
+            thumb = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(px(if (video) 2 else 3), Ui.gold(this@PlayerActivity))
+                val t = if (video) 16 else 20; setSize(px(t), px(t))
+            }
             splitTrack = false
             setPadding(px(8), px(2), px(8), px(2))
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        panel.addView(seek, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        seekBox.addView(seek, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         val times = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         val cur = TextView(this).apply { setTextColor(0xFFE9DDD0.toInt()); textSize = 11f; text = "0:00" }
-        val rem = TextView(this).apply { setTextColor(0xFFE9DDD0.toInt()); textSize = 11f; gravity = Gravity.END; text = "-0:00" }
+        val rem = TextView(this).apply { setTextColor(0xFFE9DDD0.toInt()); textSize = 11f; gravity = Gravity.END; text = if (video) "0:00" else "-0:00" }
         times.addView(cur, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         times.addView(rem, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        panel.addView(times)
+        seekBox.addView(times)
+        if (!video) panel.addView(seekBox, LinearLayout.LayoutParams(-1, -2))
 
         fun row() = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1867,31 +1904,12 @@ class PlayerActivity : AppCompatActivity() {
                 text = SPEEDS[speedIdx].toString().removeSuffix(".0") + "x"
             }
         }
-        fun skip(dir: Int, ms: Long, label: String): View {
-            val f = FrameLayout(this).apply {
-                isClickable = true
-                contentDescription = (if (dir > 0) "+" else "-") + label
-                setOnClickListener {
-                    val d = if (p.duration > 0) p.duration else Long.MAX_VALUE
-                    p.seekTo((p.currentPosition + dir * ms).coerceIn(0, d))
-                }
-            }
-            f.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_replay); setColorFilter(Color.WHITE)
-                scaleX = if (dir > 0) -1f else 1f
-            }, FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
-            f.addView(TextView(this).apply {
-                text = label; textSize = if (label.length > 2) 7f else 8f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
-            }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = px(2) })
-            return f
-        }
         val play = ImageView(this).apply {
             setImageResource(R.drawable.ic_pause)
             if (video) {
-                setColorFilter(Ui.ink(this@PlayerActivity))
-                setPadding(px(13), px(13), px(13), px(13))
-                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Ui.gold(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { shape = GradientDrawable.OVAL }
+                setColorFilter(Color.WHITE)
+                setPadding(px(16), px(16), px(16), px(16))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE61E1E1E.toInt()) }
             } else {
                 setColorFilter(Ui.ink(this@PlayerActivity))
                 setPadding(px(20), px(20), px(20), px(20))
@@ -1901,7 +1919,8 @@ class PlayerActivity : AppCompatActivity() {
         }
         fun navBtn(res: Int, desc: Int, pick: () -> Int): ImageView = ImageView(this).apply {
             setImageResource(res); setColorFilter(if (video) Color.WHITE else 0xFFD6CBC0.toInt())
-            setPadding(px(if (video) 7 else 10), px(if (video) 7 else 10), px(if (video) 7 else 10), px(if (video) 7 else 10))
+            setPadding(px(if (video) 16 else 10), px(if (video) 16 else 10), px(if (video) 16 else 10), px(if (video) 16 else 10))
+            if (video) background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE61E1E1E.toInt()) }
             contentDescription = getString(desc)
             setOnClickListener {
                 if (res == R.drawable.ic_prev && p.currentPosition > 3000) { p.seekTo(0); return@setOnClickListener }
@@ -1961,10 +1980,14 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { showQueue() }
         }
         if (video) {
-            controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
-            controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
-            controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
-            controls.addView(box, LinearLayout.LayoutParams(0, px(40), 1f))
+            // Reference: three round buttons, previous / play / next, spread evenly. Play mode moved into the three-dots sheet.
+            controls.setPadding(px(18), 0, px(18), 0)
+            controls.addView(prevBtn, LinearLayout.LayoutParams(px(60), px(60)))
+            controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            controls.addView(play, LinearLayout.LayoutParams(px(60), px(60)))
+            controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            controls.addView(nextBtn, LinearLayout.LayoutParams(px(60), px(60)))
+            Press.apply(play, true); Press.apply(prevBtn, true); Press.apply(nextBtn, true)
         } else {
             // Song: previous (left), play/pause (centre), next (right), nothing else.
             controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(56), 1f))
@@ -1974,21 +1997,30 @@ class PlayerActivity : AppCompatActivity() {
         modeRefresh = { refreshMode() }
         // Row 2: speed, 10 seconds back, 10 seconds forward, fullscreen. The close X that used to sit here is gone:
         // the enlarge button takes its place, and the device Back button leaves the video.
-        val full = ImageView(this).apply {
-            setImageResource(R.drawable.ic_expand); setColorFilter(Color.WHITE)
-            setPadding(px(9), px(9), px(9), px(9))
-            contentDescription = getString(R.string.player_fullscreen)
-            setOnClickListener { toggleFullscreen() }
-        }
         speedAction = { speed.performClick(); speed.text.toString() }
-        extra.addView(speed, LinearLayout.LayoutParams(0, px(40), 1f))
-        extra.addView(skip(-1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
-        extra.addView(skip(1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
-        extra.addView(full, LinearLayout.LayoutParams(0, px(40), 1f))
+        fun pillIcon(res: Int, desc: Int, go: () -> Unit) = ImageView(this).apply {
+            setImageResource(res); setColorFilter(Color.WHITE)
+            setPadding(px(10), px(10), px(10), px(10)); contentDescription = getString(desc)
+            setOnClickListener { go() }
+        }
+        if (video) {
+            // Reference: one rounded row with audio only (headphones), speed, lock and rotate.
+            extra.background = glass(26)
+            extra.setPadding(px(8), px(4), px(8), px(4))
+            val head = pillIcon(R.drawable.ic_headphones, R.string.player_audio_only) { audioOnlyAction() }
+            audioOnlyBtn = head
+            head.setColorFilter(if (audioOnlyMode) Ui.gold(this) else Color.WHITE)
+            extra.addView(head, LinearLayout.LayoutParams(0, px(44), 1f))
+            extra.addView(speed, LinearLayout.LayoutParams(0, px(44), 1f))
+            extra.addView(pillIcon(R.drawable.ic_lock, R.string.player_lock) { lockAction() }, LinearLayout.LayoutParams(0, px(44), 1f))
+            extra.addView(pillIcon(R.drawable.ic_rotate, R.string.player_fullscreen) { toggleFullscreen() }, LinearLayout.LayoutParams(0, px(44), 1f))
+        }
         refreshMode()
         panel.addView(controls, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
-        if (video) panel.addView(extra, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
-        else {
+        if (video) {
+            panel.addView(extra, 0, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(14) })
+            times.setPadding(px(6), 0, px(6), 0)
+        } else {
             // Same bottom row as the reference: sound (left), Lyrics pill (centre), shuffle switch (right).
             val pill = TextView(this).apply {
                 text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
@@ -1999,8 +2031,6 @@ class PlayerActivity : AppCompatActivity() {
                     val show = sh.visibility != View.VISIBLE
                     coverBox?.visibility = if (show) View.GONE else View.VISIBLE
                     titleTv?.visibility = if (show) View.GONE else View.VISIBLE
-                    // The compact lyrics header replaces the top bar; keeping both drew the title twice.
-                    top.visibility = if (show) View.GONE else View.VISIBLE
                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
                     lyricIdx = -1
                     val headView = lyricHead
@@ -2067,7 +2097,7 @@ class PlayerActivity : AppCompatActivity() {
                         duration = 450; interpolator = android.view.animation.LinearInterpolator(); start()
                     }
                     cur.text = clock(p.currentPosition)
-                    rem.text = "-" + clock(d - p.currentPosition)
+                    rem.text = if (video) clock(d) else "-" + clock(d - p.currentPosition)
                 }
                 updateLyrics(p.currentPosition)
                 autoScrollLyrics(p.currentPosition, p.duration)
@@ -2084,6 +2114,7 @@ class PlayerActivity : AppCompatActivity() {
         if (video && pv != null) {
             val hide = Runnable { if (p.isPlaying) { panel.visibility = View.GONE; top.visibility = View.GONE } }
             fun show() {
+                if (videoLocked) return
                 panel.visibility = View.VISIBLE; top.visibility = View.VISIBLE
                 handler.removeCallbacks(hide); handler.postDelayed(hide, 3500)
             }
@@ -2098,6 +2129,26 @@ class PlayerActivity : AppCompatActivity() {
                 root.addView(this, FrameLayout.LayoutParams(px(96), px(96), side or Gravity.CENTER_VERTICAL).apply {
                     marginStart = px(40); marginEnd = px(40)
                 })
+            }
+            // Lock: hides the controls and ignores touches until the small lock button is tapped.
+            val lockOv = ImageView(this).apply {
+                setImageResource(R.drawable.ic_lock); setColorFilter(Color.WHITE)
+                setPadding(px(14), px(14), px(14), px(14)); background = glass(26)
+                contentDescription = getString(R.string.player_unlock); visibility = View.GONE
+            }
+            root.addView(lockOv, FrameLayout.LayoutParams(px(52), px(52), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = px(20) })
+            val hideLockOv = Runnable { lockOv.visibility = View.GONE }
+            fun flashLock() { lockOv.visibility = View.VISIBLE; handler.removeCallbacks(hideLockOv); handler.postDelayed(hideLockOv, 2500) }
+            lockAction = {
+                videoLocked = true
+                handler.removeCallbacks(hide)
+                panel.visibility = View.GONE; top.visibility = View.GONE
+                flashLock()
+            }
+            lockOv.setOnClickListener {
+                videoLocked = false; handler.removeCallbacks(hideLockOv); lockOv.visibility = View.GONE
+                Toast.makeText(this, R.string.player_unlocked, Toast.LENGTH_SHORT).show()
+                show()
             }
             val leftInd = indicator(Gravity.START, "")
             val rightInd = indicator(Gravity.END, "")
@@ -2214,19 +2265,137 @@ class PlayerActivity : AppCompatActivity() {
                 }
             })
             pv.setOnTouchListener { v, ev ->
+                if (videoLocked) {
+                    if (ev.action == android.view.MotionEvent.ACTION_UP) flashLock()
+                    return@setOnTouchListener true
+                }
                 val handled = gestures.onTouchEvent(ev)
                 if (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL) { endHold(); if (gMode != 0) endGesture() }
                 if (ev.action == android.view.MotionEvent.ACTION_UP) v.performClick()
                 handled
             }
             p.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) show() else { panel.visibility = View.VISIBLE; top.visibility = View.VISIBLE } }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) show() else if (!videoLocked) { panel.visibility = View.VISIBLE; top.visibility = View.VISIBLE } }
             })
             show()
         }
     }
 
     private var topRef: View? = null
+    private var audioOnlyAction: () -> Unit = {}
+    private var audioOnlyBtn: ImageView? = null
+    private var lockAction: () -> Unit = {}
+    private var videoLocked = false
+
+
+    // ---- video three-dots sheet: everything that used to crowd the video screen
+
+    private fun showVideoSheet(p: ExoPlayer) {
+        val pv = playerView
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val r = px(26).toFloat()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(20), px(10), px(20), px(18))
+            background = GradientDrawable().apply { setColor(0xFF121212.toInt()); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+        }
+        sheet.addView(View(this).apply {
+            background = GradientDrawable().apply { cornerRadius = px(3).toFloat(); setColor(0xFF6A6A6A.toInt()) }
+        }, LinearLayout.LayoutParams(px(44), px(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(14) })
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = curName(); maxLines = 1; textSize = 17f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(10) })
+        head.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_share); setColorFilter(0xFFCCCCCC.toInt()); setPadding(px(8), px(8), px(8), px(8))
+            contentDescription = getString(R.string.menu_share)
+            setOnClickListener { dlg.dismiss(); shareCurrent() }
+        }, LinearLayout.LayoutParams(px(40), px(40)))
+        sheet.addView(head)
+        val h = p.videoFormat?.height ?: 0
+        val dur = if (p.duration > 0) clock(p.duration) else ""
+        sheet.addView(TextView(this).apply {
+            text = listOf(if (h > 0) "${h}P" else "", dur).filter { it.isNotEmpty() }.joinToString(" | ")
+            textSize = 13f; setTextColor(0xFF9A9A9A.toInt()); setPadding(0, px(8), 0, px(12))
+        })
+        fun divider() = sheet.addView(View(this).apply { setBackgroundColor(0xFF2A2A2A.toInt()) },
+            LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(2); bottomMargin = px(2) })
+        divider()
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun row(icon: Int, label: String, value: String?, go: () -> Unit) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, px(4), 0, px(4)); isClickable = true
+                setOnClickListener { dlg.dismiss(); go() }
+            }
+            line.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(0xFFCCCCCC.toInt()) }, LinearLayout.LayoutParams(px(24), px(24)))
+            line.addView(TextView(this).apply { text = label; textSize = 16f; setTextColor(Color.WHITE); maxLines = 1; gravity = Gravity.CENTER_VERTICAL },
+                LinearLayout.LayoutParams(0, px(52), 1f).apply { marginStart = px(22) })
+            if (value != null) line.addView(TextView(this).apply {
+                text = value; textSize = 14f; setTextColor(0xFF9A9A9A.toInt()); maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(150)
+            })
+            rows.addView(line, LinearLayout.LayoutParams(-1, px(56)))
+        }
+        // Floating window
+        row(R.drawable.ic_pip, getString(R.string.video_floating), null) { enterPip() }
+        // Scale adjust
+        val scales = listOf(
+            androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT to R.string.scale_original,
+            androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM to R.string.scale_fill,
+            androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL to R.string.scale_stretch,
+            androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH to R.string.scale_width)
+        val curScale = scales.firstOrNull { it.first == (pv?.resizeMode ?: 0) } ?: scales[0]
+        row(R.drawable.ic_scale, getString(R.string.scale_title), getString(curScale.second)) {
+            GlassMenu.show(this, getString(R.string.scale_title), scales.map { sc ->
+                GlassMenu.Entry(R.drawable.ic_scale, getString(sc.second), false, sc.first == curScale.first) { pv?.resizeMode = sc.first }
+            })
+        }
+        // Play mode
+        val modeNames = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once, R.string.mode_repeat_all)
+        row(R.drawable.ic_repeat, getString(R.string.mode_title), getString(modeNames[playMode()])) {
+            GlassMenu.show(this, getString(R.string.mode_title), modeNames.indices.map { m ->
+                GlassMenu.Entry(R.drawable.ic_repeat, getString(modeNames[m]), false, m == playMode()) { savePlayMode(m); modeRefresh() }
+            })
+        }
+        // Subtitles / CC
+        val texts = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
+        val onText = texts.firstOrNull { it.isSelected }
+        val ccValue = if (onText == null) getString(R.string.player_captions_off) else onText.getTrackFormat(0).let { f ->
+            f.label ?: f.language?.let { Subs.languageName(it) } ?: getString(R.string.player_captions_n, texts.indexOf(onText) + 1) }
+        row(R.drawable.ic_cc, getString(R.string.player_captions), ccValue) { showCaptionChooser(p) }
+        // Audio track
+        val auds = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.length > 0 }
+        fun audLabel(i: Int): String {
+            val lang = auds[i].getTrackFormat(0).language?.takeIf { it != "und" }
+            return getString(R.string.audio_track_n, i + 1) + (if (lang != null) " - [" + lang + "]" else "")
+        }
+        val selAud = auds.indexOfFirst { it.isSelected }
+        row(R.drawable.ic_audiotrack, getString(R.string.audio_track), if (auds.isEmpty()) getString(R.string.audio_track_none) else audLabel(maxOf(selAud, 0))) {
+            if (auds.size > 1) GlassMenu.show(this, getString(R.string.audio_track), auds.indices.map { i ->
+                GlassMenu.Entry(R.drawable.ic_audiotrack, audLabel(i), false, i == selAud) {
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setOverrideForType(androidx.media3.common.TrackSelectionOverride(auds[i].mediaTrackGroup, 0)).build()
+                }
+            }) else Toast.makeText(this, R.string.audio_track_none, Toast.LENGTH_SHORT).show()
+        }
+        rows.addView(View(this).apply { setBackgroundColor(0xFF2A2A2A.toInt()) },
+            LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(4); bottomMargin = px(4) })
+        // Add to playlist
+        row(R.drawable.ic_playlist_add, getString(R.string.pl_add_to), null) { addCurrentToPlaylist() }
+        sheet.addView(android.widget.ScrollView(this).apply { addView(rows) }, LinearLayout.LayoutParams(-1, -2))
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.35f)
+        }
+        dlg.show()
+    }
 
     private fun enterPip() {
         try {
@@ -2252,7 +2421,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) { panelRef?.visibility = View.GONE; topRef?.visibility = View.GONE }
-        else { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
+        else if (!videoLocked) { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
     }
 
     override fun onStart() {
@@ -2289,6 +2458,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try { resumeDialog?.dismiss() } catch (_: Exception) {}
         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
         PlaybackBridge.screenOpen = false
         closeLyricsSheet()

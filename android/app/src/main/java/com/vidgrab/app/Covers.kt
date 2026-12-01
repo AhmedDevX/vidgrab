@@ -67,7 +67,13 @@ object Covers {
                 val r = MediaMetadataRetriever()
                 try {
                     r.setDataSource(ctx, uri)
-                    r.embeddedPicture?.let { bmp = BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    r.embeddedPicture?.let {
+                        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(it, 0, it.size, o)
+                        var s = 1
+                        while (o.outWidth / (s * 2) >= maxPx) s *= 2
+                        bmp = BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inSampleSize = s })
+                    }
                 } finally { try { r.release() } catch (_: Exception) {} }
             }
         } catch (_: Exception) {}

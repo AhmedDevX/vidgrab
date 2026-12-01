@@ -5,6 +5,7 @@
     <!-- Optional: list the songs and videos already on the phone (Settings > Downloads). -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -168,6 +169,11 @@
 
         <activity
             android:name=".VaultActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VidGrab" />
+
+        <activity
+            android:name=".CleanerActivity"
             android:exported="false"
             android:theme="@style/Theme.VidGrab" />
 
