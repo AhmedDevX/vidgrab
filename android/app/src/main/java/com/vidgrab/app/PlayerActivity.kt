@@ -918,7 +918,32 @@ class PlayerActivity : AppCompatActivity() {
         iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
         iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
         root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(392); marginEnd = px(28) })
+        iconRowView = iconRow
         refreshHeart()
+    }
+
+    private var iconRowView: View? = null
+    private var lyricsOn = false
+
+    /** Keeps the lyrics sheet (and heart / more, which sit on its bottom edge) above the real height of the controls panel. */
+    private fun fitLyrics() {
+        val panel = panelRef ?: return
+        val sh = lyricSheetBox ?: return
+        if (panel.height <= 0) return
+        val bottom = panel.height + px(28) + px(10)
+        (sh.layoutParams as? FrameLayout.LayoutParams)?.let {
+            if (it.bottomMargin != bottom) { it.bottomMargin = bottom; sh.layoutParams = it }
+        }
+        val row = iconRowView ?: return
+        (row.layoutParams as? FrameLayout.LayoutParams)?.let {
+            val lyr = lyricsOn
+            val g = if (lyr) Gravity.END or Gravity.BOTTOM else Gravity.END or Gravity.TOP
+            val bm = if (lyr) bottom + px(18) else 0
+            val tm = if (lyr) 0 else px(392)
+            if (it.gravity != g || it.bottomMargin != bm || it.topMargin != tm) {
+                it.gravity = g; it.bottomMargin = bm; it.topMargin = tm; row.layoutParams = it
+            }
+        }
     }
 
     private var lyricHead: View? = null
@@ -1974,10 +1999,14 @@ class PlayerActivity : AppCompatActivity() {
                     val show = sh.visibility != View.VISIBLE
                     coverBox?.visibility = if (show) View.GONE else View.VISIBLE
                     titleTv?.visibility = if (show) View.GONE else View.VISIBLE
+                    // The compact lyrics header replaces the top bar; keeping both drew the title twice.
+                    top.visibility = if (show) View.GONE else View.VISIBLE
                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
                     lyricIdx = -1
                     val headView = lyricHead
                     headView?.animate()?.cancel(); sh.animate().cancel()
+                    lyricsOn = show
+                    fitLyrics()
                     if (show) {
                         headView?.visibility = View.VISIBLE
                         headView?.alpha = 0f; headView?.translationY = px(14).toFloat()
@@ -2010,6 +2039,7 @@ class PlayerActivity : AppCompatActivity() {
         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
             .apply { setMargins(px(14), 0, px(14), px(28)) })
         panelRef = panel
+        panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
         fitPanel()
 
         var dragging = false

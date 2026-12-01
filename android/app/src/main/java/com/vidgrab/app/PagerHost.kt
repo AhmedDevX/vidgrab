@@ -18,7 +18,10 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
     var pages: List<View> = emptyList()
     var current = 0
     var swipeEnabled = true
-    var onSettle: ((Int) -> Unit)? = null   // runs the tab's normal entry actions after the move
+    var onSettle: ((Int) -> Unit)? = null
+    /** Asked with (current page, finger side +1 = left / -1 = right): true when that page still has an inner page to move to,
+     *  so this host must leave the drag alone. Decided here from state, not from a flag the child sets mid-drag. */
+    var innerHandles: ((Int, Int) -> Boolean)? = null   // runs the tab's normal entry actions after the move
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -43,6 +46,7 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
                     if (abs(dx) > slop && abs(dx) > abs(dy) * 1.3f) {
                         val p = if (dx < 0) 1 else -1           // finger left reveals the page on the right
                         val d = if (rtl) -p else p
+                        if (innerHandles?.invoke(current, p) == true) return super.onInterceptTouchEvent(ev)
                         if (current + d in pages.indices) {
                             dragging = true; delta = d; phys = p
                             return true

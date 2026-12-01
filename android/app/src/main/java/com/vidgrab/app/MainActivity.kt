@@ -759,6 +759,7 @@ class MainActivity : AppCompatActivity() {
         // normal entry through the bottom bar so highlight and page logic stay in one place.
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
+            host.innerHandles = { idx, p -> idx == 2 && playerHub?.hubHasNeighbor(p) == true }
             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
         }
         buildMiniBar()
