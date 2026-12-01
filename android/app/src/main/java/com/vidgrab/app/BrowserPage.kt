@@ -70,7 +70,7 @@ class BrowserPage(
         val on = siteOn()
         shield.text = context.getString(
             if (on) R.string.shield_pill_on else R.string.shield_pill_off, blockedCount.get() + popupCount)
-        val tint = if (on) 0xFFD9BC90.toInt() else Ui.secondaryText(context)
+        val tint = if (on) Ui.gold(context) else Ui.secondaryText(context)
         shield.setTextColor(tint)
         shieldIcon.setColorFilter(tint)
         shield.isEnabled = h != null
@@ -122,7 +122,7 @@ class BrowserPage(
         }
         progress.apply {
             max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
+            progressTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
         }
         // ---- web area, rounded and clipped
@@ -140,9 +140,9 @@ class BrowserPage(
             background = Ui.background(context)
             setPadding(px(32), 0, px(32), px(60))
             addView(FrameLayout(context).apply {
-                setBackgroundResource(R.drawable.orb)
+                background = Ui.orb(context)
                 addView(ImageView(context).apply {
-                    setImageResource(R.drawable.ic_compass); setColorFilter(0xFF2A1F14.toInt())
+                    setImageResource(R.drawable.ic_compass); setColorFilter(Ui.ink(context))
                 }, FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
             }, LinearLayout.LayoutParams(px(84), px(84)))
             addView(TextView(context).apply {
@@ -187,7 +187,7 @@ class BrowserPage(
         val dl = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = 26 * dp }
+                intArrayOf(Ui.goldTop(context), Ui.goldDeep(context))).apply { cornerRadius = 26 * dp }
             setPadding(px(12), px(12), px(14), px(12))
             isClickable = true
             contentDescription = context.getString(R.string.download_this_page)
@@ -195,11 +195,11 @@ class BrowserPage(
                 val u = web.url
                 if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) onDownloadPage(u)
             }
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt()) },
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(context)) },
                 LinearLayout.LayoutParams(px(20), px(20)))
             addView(TextView(context).apply {
                 text = context.getString(R.string.download); textSize = 15f; paint.isFakeBoldText = true
-                setTextColor(0xFF2A1F14.toInt())
+                setTextColor(Ui.ink(context))
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
         }
         val controls = LinearLayout(context).apply {

@@ -158,9 +158,9 @@ object AppLock {
             setPadding(px(32), px(32), px(32), px(32))
         }
         col.addView(ImageView(act).apply {
-            setImageResource(R.drawable.ic_lock); setColorFilter(0xFF2A1F14.toInt())
+            setImageResource(R.drawable.ic_lock); setColorFilter(Ui.ink(act))
             setPadding(px(22), px(22), px(22), px(22))
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(act)) }
         }, LinearLayout.LayoutParams(px(88), px(88)))
         col.addView(TextView(act).apply {
             text = act.getString(R.string.lock_locked); textSize = 22f; paint.isFakeBoldText = true
@@ -177,10 +177,10 @@ object AppLock {
             text = label; isAllCaps = false; textSize = 16f; paint.isFakeBoldText = true
             minimumHeight = px(50)
             stateListAnimator = null
-            setTextColor(if (primary) 0xFF2A1F14.toInt() else Ui.primaryText(act))
+            setTextColor(if (primary) Ui.ink(act) else Ui.primaryText(act))
             background = GradientDrawable().apply {
                 cornerRadius = 28 * dp
-                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                if (primary) { colors = intArrayOf(Ui.goldLight(act), Ui.goldDeep(act)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
                 else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
             }
             setOnClickListener { onClick() }

@@ -33,14 +33,14 @@ object Notifs {
     }
 
     fun builder(context: Context): NotificationCompat.Builder =
-        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(0xFFB98F6A.toInt())
+        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(Ui.goldDeep(context))
 
     /** Download-progress notification. Android requires one for a background download, so when the
      *  user turns it off it is not removed, it just moves to the minimized, silent channel. */
     fun progressBuilder(context: Context): NotificationCompat.Builder {
         if (enabled(context, KEY_PROGRESS)) return builder(context)
         return NotificationCompat.Builder(context, QUIET_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(0xFFB98F6A.toInt())
+            .setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(Ui.goldDeep(context))
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setSilent(true)
     }

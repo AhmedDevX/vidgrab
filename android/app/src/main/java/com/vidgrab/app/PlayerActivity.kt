@@ -194,6 +194,19 @@ class PlayerActivity : AppCompatActivity() {
             .putBoolean("loop_all", m == MODE_ALL)
             .apply()
         shuffleLeft.clear()
+        // Shuffle really mixes the queue: the song playing now goes first, everything else in a fresh random order.
+        if (m == MODE_SHUFFLE) shuffleQueue()
+    }
+
+    private fun shuffleQueue() {
+        if (queueIdx !in queueUris.indices || queueUris.size < 2) return
+        val order = queueUris.indices.filter { it != queueIdx }.shuffled()
+        val u = ArrayList<String>(); val n = ArrayList<String>()
+        u.add(queueUris[queueIdx]); n.add(queueNames.getOrNull(queueIdx) ?: "")
+        for (i in order) { u.add(queueUris[i]); n.add(queueNames.getOrNull(i) ?: "") }
+        queueUris = u; queueNames = n; queueIdx = 0
+        syncQueue()
+        queueAdapter?.notifyDataSetChanged()
     }
 
     /** The next queue index for the current mode, or -1 to stop. */
@@ -204,8 +217,8 @@ class PlayerActivity : AppCompatActivity() {
             MODE_ALL -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else 0
             MODE_SHUFFLE -> {
                 if (queueUris.size < 2) return -1
-                if (shuffleLeft.isEmpty()) shuffleLeft.addAll((queueUris.indices).filter { it != queueIdx }.shuffled())
-                shuffleLeft.removeAt(0)
+                // The queue itself is already in random order: play it from top to bottom, then mix it again.
+                if (queueIdx + 1 < queueUris.size) queueIdx + 1 else { shuffleQueue(); 1 }
             }
             else -> -1
         }
@@ -232,6 +245,7 @@ class PlayerActivity : AppCompatActivity() {
         title = name
         val root = FrameLayout(this).apply { background = Ui.background(this@PlayerActivity) }
         setContentView(root)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
 
         if (kind == FileKind.IMAGE) {
             root.setBackgroundColor(Color.BLACK)
@@ -303,6 +317,8 @@ class PlayerActivity : AppCompatActivity() {
             PlaybackBridge.queueUris = queueUris
             PlaybackBridge.queueNames = queueNames
             PlaybackBridge.queueIdx = queueIdx
+            // Shuffle already on when a list is opened: mix it now (a reopen from the mini-player keeps its queue as it was).
+            if (playMode() == MODE_SHUFFLE && !intent.hasExtra(EXTRA_SEEK_MS)) shuffleQueue()
             // Repeat mode comes from the play mode (Settings > Player switches and the player's mode button).
             p.repeatMode = if (playMode() == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             navRefresh()
@@ -672,7 +688,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             overlay.addView(FrameLayout(this).apply {
                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
+                    intArrayOf(Ui.goldTop(this@PlayerActivity), Ui.goldDeeper(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { cornerRadius = px(40).toFloat() }
                 addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
                     FrameLayout.LayoutParams(px(110), px(110), Gravity.CENTER))
             }, FrameLayout.LayoutParams(px(220), px(220), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(150) })
@@ -692,7 +708,7 @@ class PlayerActivity : AppCompatActivity() {
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnlyMode).build()
                     overlay.visibility = if (audioOnlyMode) View.VISIBLE else View.GONE
-                    setColorFilter(if (audioOnlyMode) 0xFFD9BC90.toInt() else Color.WHITE)
+                    setColorFilter(if (audioOnlyMode) Ui.gold(this@PlayerActivity) else Color.WHITE)
                     syncService()
                 }
             }
@@ -721,7 +737,7 @@ class PlayerActivity : AppCompatActivity() {
                             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
                             .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
                     }
-                    cc.setTextColor(if (text.any { it.isSelected }) 0xFFD9BC90.toInt() else Color.WHITE)
+                    cc.setTextColor(if (text.any { it.isSelected }) Ui.gold(this@PlayerActivity) else Color.WHITE)
                     cc.alpha = if (text.isEmpty()) 0.45f else 1f
                 }
             })
@@ -734,14 +750,14 @@ class PlayerActivity : AppCompatActivity() {
         // Cover: our own artwork (rounded gradient tile with a note), no album-art extraction.
         val cover = FrameLayout(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
+                intArrayOf(Ui.goldTop(this@PlayerActivity), Ui.goldDeeper(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { cornerRadius = px(40).toFloat() }
         }
         coverBox = cover
         rootView = root
         root.addView(cover, FrameLayout.LayoutParams(-1, px(300), Gravity.TOP).apply { setMargins(px(36), px(84), px(36), 0) })
         val title = TextView(this).apply {
             text = name; textSize = 22f; paint.isFakeBoldText = true; gravity = Gravity.START
-            setTextColor(0xFFD9BC90.toInt()); maxLines = 2
+            setTextColor(Ui.gold(this@PlayerActivity)); maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_LTR
         }
@@ -822,22 +838,22 @@ class PlayerActivity : AppCompatActivity() {
             this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
             setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
         }
+        fun lyBtn(label: Int, icon: Int, primary: Boolean, go: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+            background = GradientDrawable().apply {
+                cornerRadius = px(26).toFloat()
+                if (primary) setColor(Ui.goldSoft(this@PlayerActivity)) else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+            }
+            val fg = if (primary) Ui.ink(this@PlayerActivity) else Color.WHITE
+            addView(ImageView(this@PlayerActivity).apply { setImageResource(icon); setColorFilter(fg) }, LinearLayout.LayoutParams(px(20), px(20)))
+            addView(TextView(this@PlayerActivity).apply { this.text = getString(label); textSize = 14f; paint.isFakeBoldText = true; setTextColor(fg) },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+            setOnClickListener { go() }
+            Press.apply(this)
+        }
         box.removeAllViews()
         lyricViews = if (text == null) {
             box.addView(lyricText(getString(R.string.lyrics_none), false))
-            fun lyBtn(label: Int, icon: Int, primary: Boolean, go: () -> Unit) = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
-                background = GradientDrawable().apply {
-                    cornerRadius = px(26).toFloat()
-                    if (primary) setColor(0xFFEDE3D6.toInt()) else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
-                }
-                val fg = if (primary) 0xFF2A1F14.toInt() else Color.WHITE
-                addView(ImageView(this@PlayerActivity).apply { setImageResource(icon); setColorFilter(fg) }, LinearLayout.LayoutParams(px(20), px(20)))
-                addView(TextView(this@PlayerActivity).apply { this.text = getString(label); textSize = 14f; paint.isFakeBoldText = true; setTextColor(fg) },
-                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
-                setOnClickListener { go() }
-                Press.apply(this)
-            }
             box.addView(lyBtn(R.string.lyrics_add_btn, R.drawable.ic_note, true) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(18); setMargins(px(20), px(18), px(20), 0) })
             box.addView(lyBtn(R.string.lyrics_search_btn, R.drawable.ic_search, false) { searchLyricsWeb() }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(12), px(20), 0) })
             emptyList()
@@ -846,13 +862,15 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
         }
+        // Lyrics that came with the song can be edited too.
+        if (text != null) box.addView(lyBtn(R.string.lyrics_edit, R.drawable.ic_note, false) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(24), px(20), px(24)) })
         lyricIdx = -1
     }
 
     // ---- sound: equalizer presets, bass boost, volume booster (Android audio effects on the player's session)
 
     /** Volume boost: with the phone volume already at maximum, one more press of the volume button raises a gain (up to 3 steps, about +9.5 dB). */
-    private val boostMb = intArrayOf(0, 300, 600, 950)
+    private val boostMb = intArrayOf(0, 440, 740, 950)   // gain for 167%, 233% and 300% of the amplitude (20*log10(1.67) = 4.4 dB ...)
 
     private fun applyEffects(p: ExoPlayer) {
         val sid = p.audioSessionId
@@ -866,19 +884,202 @@ class PlayerActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
+    // ---- swipe down on the song screen: the whole screen follows the finger, then slides away to the page below
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragDy = 0f
+    private var dragging = false
+    private var swipedAway = false
+    private var dragTracker: android.view.VelocityTracker? = null
+
+    private fun canStartDrag(): Boolean {
+        val sc = lyricScroll
+        if (sc != null && sc.visibility == View.VISIBLE && sc.scrollY > 0) {
+            val r = android.graphics.Rect()
+            if (sc.getGlobalVisibleRect(r) && r.contains(dragStartX.toInt(), dragStartY.toInt())) return false
+        }
+        return true
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (kindNow != FileKind.AUDIO) return super.dispatchTouchEvent(ev)
+        val dv = window.decorView
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                dragStartX = ev.rawX; dragStartY = ev.rawY; dragDy = 0f; dragging = false
+                dragTracker?.recycle(); dragTracker = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                dragTracker?.addMovement(ev)
+                val dy = ev.rawY - dragStartY; val dx = ev.rawX - dragStartX
+                val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                if (!dragging && dy > slop * 2 && dy > Math.abs(dx) * 1.5f && canStartDrag()) {
+                    dragging = true
+                    val c = android.view.MotionEvent.obtain(ev); c.action = android.view.MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(c); c.recycle()
+                }
+                if (dragging) {
+                    dragDy = dy.coerceAtLeast(0f)
+                    // The screen follows the finger and shrinks a little as it goes down.
+                    val f = (dragDy / dv.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    dv.pivotX = dv.width / 2f; dv.pivotY = 0f
+                    dv.translationY = dragDy
+                    dv.scaleX = 1f - 0.08f * f; dv.scaleY = 1f - 0.08f * f
+                    dv.alpha = 1f - 0.5f * f
+                    return true
+                }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
+                    dragging = false
+                    dragTracker?.addMovement(ev); dragTracker?.computeCurrentVelocity(1000)
+                    val vy = dragTracker?.yVelocity ?: 0f
+                    dragTracker?.recycle(); dragTracker = null
+                    val h = dv.height.toFloat().coerceAtLeast(1f)
+                    if (ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > h * 0.25f || vy > 1200f)) {
+                        // Carries on in the direction of the finger; a faster flick takes less time.
+                        swipedAway = true
+                        val ms = (260f - (vy / 40f)).coerceIn(140f, 260f).toLong()
+                        dv.animate().translationY(h).scaleX(0.9f).scaleY(0.9f).alpha(0f).setDuration(ms)
+                            .setInterpolator(android.view.animation.AccelerateInterpolator(1.3f)).withEndAction {
+                                finish(); overridePendingTransition(0, 0)
+                            }.start()
+                    } else {
+                        // Not far enough: springs back with a small bounce.
+                        dv.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(320)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+                    }
+                    return true
+                }
+                dragTracker?.recycle(); dragTracker = null
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    // ---- volume keys: the app's own animated volume bar instead of the system one.
+    // 0-100 is the phone's normal music volume. Above 100 are three extra steps (167, 233, 300), each a louder gain.
+    private val boostPct = intArrayOf(100, 167, 233, 300)
+    private var volPill: VolPill? = null
+    private var lastVolPct = -1
+    private val hideVol = Runnable {
+        volPill?.animate()?.alpha(0f)?.translationY(-px(14).toFloat())?.setDuration(220)?.start()
+    }
+
+    private inner class VolPill(ctx: android.content.Context) : View(ctx) {
+        var shown = 0f      // animated value, 0..300
+        var target = 0f
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val icon = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_volume)!!.mutate()
+        private var anim: android.animation.ValueAnimator? = null
+        var flash = 0f                  // 1 -> 0 on every key step: the visible bump
+        var flashUp = true
+        private var flashAnim: android.animation.ValueAnimator? = null
+        // A clear motion beat on every single volume key step (up or down), not just a smooth bar slide.
+        fun pulse(up: Boolean) {
+            flashUp = up
+            flashAnim?.cancel()
+            flashAnim = android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
+                duration = 240; interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { flash = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+        fun animateTo(v: Float) {
+            target = v
+            anim?.cancel()
+            anim = android.animation.ValueAnimator.ofFloat(shown, v).apply {
+                duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
+            val accent = Ui.themeAccent(context)
+            c.save()
+            val sc = 1f + 0.07f * flash
+            c.scale(sc, sc, w / 2f, h / 2f)
+            p.style = android.graphics.Paint.Style.FILL
+            p.color = 0xE61A1512.toInt()
+            c.drawRoundRect(0f, 0f, w, h, r, r, p)
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = px(1).toFloat(); p.color = Ui.alpha(accent, 0x88)
+            c.drawRoundRect(px(1).toFloat() / 2, px(1).toFloat() / 2, w - px(1).toFloat() / 2, h - px(1).toFloat() / 2, r, r, p)
+            val pad = px(14).toFloat()
+            val ic = px(22)
+            icon.setBounds(pad.toInt(), ((h - ic) / 2).toInt(), pad.toInt() + ic, ((h + ic) / 2).toInt())
+            icon.setTint(accent); icon.draw(c)
+            val txtW = px(46).toFloat()
+            val x0 = pad + ic + px(12); val x1 = w - pad - txtW - px(8)
+            val bh = px(8).toFloat(); val cy = h / 2
+            p.style = android.graphics.Paint.Style.FILL
+            p.color = 0x33FFFFFF
+            c.drawRoundRect(x0, cy - bh / 2, x1, cy + bh / 2, bh / 2, bh / 2, p)
+            val fw = (x1 - x0) * (shown / 300f).coerceIn(0f, 1f)
+            val grad = android.graphics.LinearGradient(x0, 0f, x1, 0f, accent, Ui.goldLight(context), android.graphics.Shader.TileMode.CLAMP)
+            p.shader = grad
+            if (fw > 0f) c.drawRoundRect(x0, cy - bh / 2, x0 + fw, cy + bh / 2, bh / 2, bh / 2, p)
+            p.shader = null
+            // Marks at 100 (end of the normal volume) and the three boost steps.
+            p.color = 0xAAFFFFFF.toInt(); p.strokeWidth = px(2).toFloat(); p.style = android.graphics.Paint.Style.STROKE
+            for (m in intArrayOf(100, 167, 233)) { val mx = x0 + (x1 - x0) * m / 300f; c.drawLine(mx, cy - bh, mx, cy + bh, p) }
+            p.style = android.graphics.Paint.Style.FILL
+            p.color = if (shown > 100.5f) Ui.goldLight(context) else Color.WHITE
+            p.textSize = px(15).toFloat(); p.isFakeBoldText = true; p.textAlign = android.graphics.Paint.Align.RIGHT
+            c.drawText(Math.round(shown).toString(), w - pad, cy + px(5), p)
+            p.textAlign = android.graphics.Paint.Align.LEFT
+            // A soft glow at the head of the bar that flares on each step.
+            if (flash > 0.01f) {
+                p.style = android.graphics.Paint.Style.FILL
+                p.color = Ui.alpha(Ui.goldLight(context), (0x99 * flash).toInt())
+                c.drawCircle(x0 + fw, cy, bh * (1.1f + 0.9f * flash), p)
+            }
+            c.restore()
+        }
+    }
+
+    private fun showVolume(pct: Int) {
+        val root = rootView ?: return
+        var v = volPill
+        if (v == null) {
+            v = VolPill(this)
+            root.addView(v, FrameLayout.LayoutParams(px(260), px(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(56) })
+            volPill = v; v.alpha = 0f; v.translationY = -px(14).toFloat()
+            v.shown = pct.toFloat()
+        }
+        v.bringToFront()
+        v.animate().cancel()
+        handler.removeCallbacks(hideVol)
+        v.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+        v.animateTo(pct.toFloat())
+        handler.postDelayed(hideVol, 1500)
+    }
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         val p = player
         if (p != null && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
             val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-            val step = prefs.getInt("boost_step", 0).coerceIn(0, 3)
-            val atMax = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) >= am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-            val next = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) (if (atMax) step + 1 else step) else step - 1
-            if (next != step && next in 0..3) {
-                prefs.edit().putInt("boost_step", next).apply(); applyEffects(p)
-                Toast.makeText(this, if (next == 0) getString(R.string.boost_off) else getString(R.string.boost_n, next), Toast.LENGTH_SHORT).show()
-                return true
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val up = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+            var step = prefs.getInt("boost_step", 0).coerceIn(0, 3)
+            if (up) {
+                if (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) >= max) { if (step < 3) step++ }
+                else am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
+            } else {
+                if (step > 0) step--
+                else am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
             }
-            if (next != step) return true   // already at the top of the boost
+            if (step != prefs.getInt("boost_step", 0)) { prefs.edit().putInt("boost_step", step).apply(); applyEffects(p) }
+            val vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val pct = if (step > 0) boostPct[step] else Math.round(vol * 100f / max)
+            // A small tick when the level lands on 100 or on one of the three boost steps.
+            if (pct != lastVolPct && (pct == 100 || pct == 167 || pct == 233 || pct == 300)) {
+                rootView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+            lastVolPct = pct
+            showVolume(pct)
+            volPill?.pulse(up)
+            return true
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -929,7 +1130,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private class VizView(ctx: android.content.Context, private val dp: Float) : View(ctx) {
         val mags = FloatArray(24)
-        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6D9BC90.toInt() }
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Ui.alpha(Ui.gold(ctx), 0xE6) }
         override fun onDraw(c: android.graphics.Canvas) {
             val n = mags.size
             val w = width.toFloat() / n
@@ -1004,7 +1205,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun refreshHeart() {
         val h = heartView ?: return
         val on = curUri().isNotEmpty() && Favs.has(this, Uri.parse(curUri()))
-        h.setColorFilter(if (on) 0xFFD9BC90.toInt() else Color.WHITE)
+        h.setColorFilter(if (on) Ui.gold(this@PlayerActivity) else Color.WHITE)
         h.alpha = if (on) 1f else 0.85f
         h.contentDescription = getString(if (on) R.string.fav_remove else R.string.fav_add)
     }
@@ -1181,7 +1382,12 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showQueue() {
         val root = rootView ?: return
-        queueSheet?.let { root.removeView(it); queueSheet = null; queueAdapter = null; return }
+        queueSheet?.let { s ->
+            queueSheet = null; queueAdapter = null
+            s.animate().translationY(px(360).toFloat()).alpha(0f).setDuration(200)
+                .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { root.removeView(s) }.start()
+            return
+        }
         if (queueUris.isEmpty()) { Toast.makeText(this, R.string.queue_none, Toast.LENGTH_LONG).show(); return }
         val r = px(28).toFloat()
         val sheet = LinearLayout(this).apply {
@@ -1219,7 +1425,7 @@ class PlayerActivity : AppCompatActivity() {
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
                 val handle = ImageView(this@PlayerActivity).apply {
-                    setImageResource(R.drawable.ic_order); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
+                    setImageResource(R.drawable.ic_handle); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
                 }
                 val row = LinearLayout(this@PlayerActivity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1236,8 +1442,8 @@ class PlayerActivity : AppCompatActivity() {
                 val nm = queueNames.getOrNull(pos) ?: ""
                 val cur = pos == queueIdx
                 h.t.text = (if (cur) "\u25B6  " else "") + nm.substringBeforeLast('.', nm)
-                h.t.setTextColor(if (cur) 0xFFD9BC90.toInt() else Color.WHITE)
-                h.row.setBackgroundColor(if (cur) 0x22D9BC90 else 0)
+                h.t.setTextColor(if (cur) Ui.gold(this@PlayerActivity) else Color.WHITE)
+                h.row.setBackgroundColor(if (cur) Ui.alpha(Ui.gold(this@PlayerActivity), 0x22) else 0)
                 h.img.tag = u
                 h.img.setImageDrawable(null)
                 artExec.execute {
@@ -1301,8 +1507,8 @@ class PlayerActivity : AppCompatActivity() {
             val m = playMode()
             for ((mode, v) in views) {
                 val on = m == mode
-                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) 0xFFD9BC90.toInt() else 0x22FFFFFF) }
-                val fg = if (on) 0xFF2A1F14.toInt() else Color.WHITE
+                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) Ui.gold(this@PlayerActivity) else 0x22FFFFFF) }
+                val fg = if (on) Ui.ink(this@PlayerActivity) else Color.WHITE
                 (v.getChildAt(0) as ImageView).setColorFilter(fg); (v.getChildAt(1) as TextView).setTextColor(fg)
             }
         }
@@ -1310,7 +1516,8 @@ class PlayerActivity : AppCompatActivity() {
             val v = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
                 setOnClickListener {
-                    val on = playMode() != mode
+                    // Shuffle is a fresh mix on every press, also when it is already on; the repeat buttons switch on and off.
+                    val on = mode == MODE_SHUFFLE || playMode() != mode
                     savePlayMode(if (on) mode else MODE_ORDER); paintBtns(); modeRefresh()
                     val nm = getString(if (on) lab else R.string.mode_order)
                     Toast.makeText(this@PlayerActivity, if (on) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
@@ -1327,6 +1534,8 @@ class PlayerActivity : AppCompatActivity() {
         sheet.addView(btns, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
         queueSheet = sheet
         root.addView(sheet, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(96) })
+        sheet.translationY = px(360).toFloat(); sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
         rv.scrollToPosition((queueIdx - 1).coerceAtLeast(0))
     }
 
@@ -1359,7 +1568,7 @@ class PlayerActivity : AppCompatActivity() {
             max = 1000
             val ld = android.graphics.drawable.LayerDrawable(arrayOf(
                 trackBar(0x55FFFFFF),
-                android.graphics.drawable.ClipDrawable(trackBar(0xFFD9BC90.toInt()), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
+                android.graphics.drawable.ClipDrawable(trackBar(Ui.gold(this@PlayerActivity)), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
             ld.setId(0, android.R.id.background); ld.setId(1, android.R.id.progress)
             progressDrawable = ld
             thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(px(12), px(12)) }
@@ -1412,14 +1621,14 @@ class PlayerActivity : AppCompatActivity() {
         val play = ImageView(this).apply {
             setImageResource(R.drawable.ic_pause)
             if (video) {
-                setColorFilter(0xFF2A1F14.toInt())
+                setColorFilter(Ui.ink(this@PlayerActivity))
                 setPadding(px(13), px(13), px(13), px(13))
                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+                    intArrayOf(Ui.gold(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { shape = GradientDrawable.OVAL }
             } else {
-                setColorFilter(0xFF2A1F14.toInt())
+                setColorFilter(Ui.ink(this@PlayerActivity))
                 setPadding(px(20), px(20), px(20), px(20))
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFEDE3D6.toInt()) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.goldSoft(this@PlayerActivity)) }
             }
             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
         }
@@ -1444,7 +1653,7 @@ class PlayerActivity : AppCompatActivity() {
         val cycle = intArrayOf(MODE_ORDER, MODE_ALL, MODE_REPEAT, MODE_SHUFFLE, MODE_ONCE)
         val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once, R.drawable.ic_repeat)
         val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once, R.string.mode_repeat_all)
-        val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
+        val icon = ImageView(this).apply { setColorFilter(Ui.gold(this@PlayerActivity)) }
         val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -1457,9 +1666,11 @@ class PlayerActivity : AppCompatActivity() {
             icon.setImageResource(icons[m]); label.setText(labels[m])
             box.contentDescription = getString(labels[m])
             val sh = m == MODE_SHUFFLE
-            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) 0xFFD9BC90.toInt() else 0xFFD6CBC0.toInt())
-            shuffleBtn.setColorFilter(if (sh) 0xFF2A1F14.toInt() else 0xCCFFFFFF.toInt())
-            shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) } else null
+            // The queue button shows the current mode: shuffle arrows, repeat, repeat one, play once, or plain in-order.
+            queueIconRef?.setImageResource(when (m) { MODE_SHUFFLE -> R.drawable.ic_queue_shuffle; MODE_ALL -> R.drawable.ic_queue_repeat; MODE_REPEAT -> R.drawable.ic_queue_repeat1; MODE_ONCE -> R.drawable.ic_queue_once; else -> R.drawable.ic_queue_order })
+            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) Ui.gold(this@PlayerActivity) else 0xFFD6CBC0.toInt())
+            shuffleBtn.setColorFilter(if (sh) Ui.ink(this@PlayerActivity) else 0xCCFFFFFF.toInt())
+            shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(this@PlayerActivity)) } else null
             shuffleBtn.contentDescription = getString(R.string.mode_shuffle) + (if (sh) ": " + getString(R.string.shuffle_on) else ": " + getString(R.string.shuffle_off))
             p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             navRefresh()
@@ -1478,7 +1689,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         // Row 1: shuffle (video) or repeat/mode (songs), previous, play/pause, next, repeat/mode (video) or queue (songs).
         val queueBtn = ImageView(this).apply {
-            setImageResource(R.drawable.ic_order); setColorFilter(Color.WHITE); setPadding(px(8), px(8), px(8), px(8))
+            setImageResource(R.drawable.ic_queue_order); setColorFilter(Color.WHITE); setPadding(px(8), px(8), px(8), px(8))
             contentDescription = getString(R.string.queue_title)
             setOnClickListener { showQueue() }
         }
@@ -1740,6 +1951,12 @@ class PlayerActivity : AppCompatActivity() {
         // Back on screen: the in-app controls take over from the notification.
         stopService(Intent(this, PlaybackService::class.java))
         AppLock.onStart(this)
+    }
+
+    override fun finish() {
+        super.finish()
+        // Closing with the arrow or the back key slides the screen down; a swipe has already moved it away.
+        if (!swipedAway) overridePendingTransition(R.anim.stay, R.anim.player_out)
     }
 
     override fun onBackPressed() {

@@ -2,6 +2,24 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.18
+- Song screen: swipe down and the whole screen follows your finger, then slides away to the page below (it springs back if you let go early). The screen is see-through for this.
+- Lyrics: Edit lyrics is now shown even when the song already has lyrics.
+- Volume keys: volume down was swallowed by the boost code when no boost was on. Fixed, the system volume changes as normal; the boost still works at maximum volume.
+- Downloads: the progress screen and notification refresh about 4 times a second instead of on every yt-dlp line, so the output reader is not slowed. No change to what is downloaded.
+- Buttons and accents in the player, library, dialogs and browser follow the colour picked on the colour wheel (the original gold when no custom colour is chosen).
+
+- Tapping a song in the Songs lists or inside a playlist starts a new queue: that song first, the other songs of that list (only the playlist when inside one) in random order.
+- Queue Shuffle mixes the real queue order (playing song first) on every press, also when shuffle is already on. In shuffle mode the queue plays top to bottom and is mixed again at the end. Manual reordering and swipe-to-remove are unchanged.
+- The queue button next to Lyrics is the queue icon with a badge for the mode: shuffle, repeat, repeat one, play once or in order. The queue handle is two lines.
+- Import and Export buttons are short rectangles, same width.
+- Motion: the song screen follows the finger down, shrinks a little and slides away (or springs back with a small bounce). The player slides up when opened and down when closed. The queue sheet slides in and out. Switching tabs slides the new page in from the side it lives on, and every dialog and menu pops in with a small scale and fade.
+
+- Custom colour themes: the background is the picked colour, buttons and accents use the opposite (complementary) colour so they stay clearly visible; text on them switches between dark and white by brightness. Black and grey picks keep the original gold.
+- Settings: 14 entries became 9. Download settings, Clipboard, Subtitles, Speed and Topic words are one Downloads page; Theme and Language are one page; Player and Notifications are one page; Made by Ahmed and Support are one page. Nothing was removed.
+
+- Volume keys in the player show the app's own animated volume bar (theme colour) instead of the system one. 0-100 is the normal phone volume; after 100 there are three more steps shown as 167, 233 and 300 (a louder software gain, +4.4, +7.4 and +9.5 dB). Volume down and normal volume work as before.
+
 ## v1.5.17
 - Selection bar: smaller buttons that all fit and stay visible (Select all, Share, Delete; Add to playlist, Favorites). Inside a playlist it also has Remove from this playlist (the files stay on the phone).
 - The Lyrics entry is gone from the three-dot menu on song rows. Lyrics are only in the song screen. The rest of that menu stays, except Set topic, which is removed everywhere (folders still sort by themselves).

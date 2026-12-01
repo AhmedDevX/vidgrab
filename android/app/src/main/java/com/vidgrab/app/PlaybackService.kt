@@ -216,7 +216,7 @@ class PlaybackService : Service() {
             .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .setColor(0xFFB98F6A.toInt())
+            .setColor(Ui.goldDeep(this))
             .setColorized(true)
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
                 .setMediaSession(ensureSession().sessionToken)

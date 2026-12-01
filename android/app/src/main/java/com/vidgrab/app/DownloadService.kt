@@ -356,15 +356,24 @@ class DownloadService : Service() {
             }
             job.curPhase = 0
             job.ytLog.setLength(0)
+            var lastUiAt = 0L
+            var lastUiPhase = -1
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
                 val pct = if (progress < 0) 0f else progress
                 // Raw yt-dlp lines are never shown: they only pick a friendly phase and feed the subtitle result.
                 if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
+                val phaseBefore = lastUiPhase
                 job.percent = pct
                 detailFrom(line)?.let { job.detail = it }
-                publish()
-                notifyProgress(job, pct.toInt(), false)
+                // yt-dlp prints many progress lines per second. Rebuilding the notification for each one (and posting to the
+                // screen) slows the reader that yt-dlp's output waits on, so the display is refreshed about 4 times a second.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastUiAt >= 250 || pct >= 100f || job.curPhase != phaseBefore) {
+                    lastUiAt = now; lastUiPhase = job.curPhase
+                    publish()
+                    notifyProgress(job, pct.toInt(), false)
+                }
             }
             // Format fallback chain: chosen selector -> yt-dlp default (no -f)
             // -> "best*" (any single stream). Only for "format not available".

@@ -34,7 +34,7 @@ object GlassDialog {
             setPadding((10 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (8 * dp).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 30 * dp
-                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                if (primary) { colors = intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
                 else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
             }
             val circle = FrameLayout(ctx).apply {
@@ -45,13 +45,13 @@ object GlassDialog {
             }
             circle.addView(ImageView(ctx).apply {
                 setImageResource(icon)
-                setColorFilter(if (primary) 0xFFE3C99F.toInt() else Color.WHITE)
+                setColorFilter(if (primary) Ui.goldLight(ctx) else Color.WHITE)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt(), Gravity.CENTER))
             addView(circle, LinearLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt()))
             addView(TextView(ctx).apply {
                 this.text = text; textSize = 15.5f; paint.isFakeBoldText = true
-                setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
+                setTextColor(if (primary) Ui.ink(ctx) else Color.WHITE)
                 setPadding((10 * dp).toInt(), 0, 0, 0)
             })
             setOnClickListener {
@@ -88,11 +88,11 @@ object GlassDialog {
         if (badge != null) {
             val b = FrameLayout(ctx).apply {
                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+                    intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx))).apply { shape = GradientDrawable.OVAL }
                 elevation = 8 * dp
             }
             b.addView(ImageView(ctx).apply {
-                setImageResource(badge); setColorFilter(0xFF2A1F14.toInt())
+                setImageResource(badge); setColorFilter(Ui.ink(ctx))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt(), Gravity.CENTER))
             card.addView(b, LinearLayout.LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))

@@ -63,6 +63,53 @@ object Ui {
             android.graphics.drawable.ColorDrawable(0xA6000000.toInt())))
     }
 
+
+    // ---- Button / accent colours that follow the colour wheel. With no custom colour they are the original sand and gold.
+    /** The button colour for a custom theme: the colour opposite the wheel pick (complementary hue), light and clear, so the
+     *  controls stand out from the tinted background instead of blending into it. Null for black and grey picks (the original gold is used). */
+    private fun custom(ctx: Context): Int? {
+        if (themeName(ctx) != "custom") return null
+        val c = customAccent(ctx) ?: return null
+        val hsv = FloatArray(3); Color.colorToHSV(c, hsv)
+        if (hsv[2] < 0.06f || hsv[1] < 0.12f) return null
+        return Color.HSVToColor(floatArrayOf((hsv[0] + 180f) % 360f, 0.55f, 0.92f))
+    }
+    private fun mixc(a: Int, b: Int, t: Float): Int = Color.rgb(
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
+    private fun lifted(c: Int): Int = c
+    /** Text and icon colour on a gold button: the original dark brown, or white if a custom button colour is dark. */
+    fun ink(ctx: Context): Int {
+        val c = custom(ctx) ?: return 0xFF2A1F14.toInt()
+        return if (androidx.core.graphics.ColorUtils.calculateLuminance(c) > 0.4) 0xFF1B1B1B.toInt() else Color.WHITE
+    }
+    /** The colour of the picked theme itself (blue for a blue theme), for things that should match the screen, like the volume overlay. */
+    fun themeAccent(ctx: Context): Int {
+        if (themeName(ctx) == "custom") {
+            val c = customAccent(ctx)
+            if (c != null) {
+                val hsv = FloatArray(3); Color.colorToHSV(c, hsv)
+                if (hsv[2] >= 0.06f && hsv[1] >= 0.12f) { if (hsv[2] < 0.7f) hsv[2] = 0.7f; return Color.HSVToColor(hsv) }
+            }
+        }
+        return 0xFFD9BC90.toInt()
+    }
+    fun gold(ctx: Context): Int = custom(ctx)?.let { lifted(it) } ?: 0xFFD9BC90.toInt()
+    fun goldTop(ctx: Context): Int = custom(ctx)?.let { lifted(it) } ?: 0xFFD8BC92.toInt()
+    fun goldLight(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.2f) } ?: 0xFFE3C99F.toInt()
+    fun goldDeep(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.25f) } ?: 0xFFB98F6A.toInt()
+    fun goldDeeper(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.45f) } ?: 0xFF8A6D4F.toInt()
+    fun alpha(c: Int, a: Int): Int = (c and 0x00FFFFFF) or (a shl 24)
+    fun orb(ctx: Context): Drawable {
+        val glow = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(alpha(goldTop(ctx), 0x55), alpha(goldTop(ctx), 0))).apply { shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = 90f * ctx.resources.displayMetrics.density }
+        val core = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(goldTop(ctx), goldDeep(ctx))).apply { shape = GradientDrawable.OVAL }
+        val d = (14 * ctx.resources.displayMetrics.density).toInt()
+        return LayerDrawable(arrayOf(glow, core)).apply { setLayerInset(1, d, d, d, d) }
+    }
+    fun goldSoft(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.75f) } ?: 0xFFEDE3D6.toInt()
+
+
     /** The accent picked on the colour wheel, or null when no custom colour is set. */
     fun customAccent(ctx: Context): Int? {
         val p = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)

@@ -114,9 +114,9 @@ class YouTubePage(
         val dp = context.resources.displayMetrics.density
         fun style(t: TextView, on: Boolean) {
             t.background = if (on) GradientDrawable().apply {
-                cornerRadius = 22 * dp; setColor(0xFFD8BC92.toInt())
+                cornerRadius = 22 * dp; setColor(Ui.goldTop(context))
             } else glass(22f, dp)
-            t.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+            t.setTextColor(if (on) Ui.ink(context) else Ui.primaryText(context))
         }
         style(homeTab, !showingSubs)
         style(subsTab, showingSubs)
@@ -144,14 +144,14 @@ class YouTubePage(
         }
         progress.apply {
             max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
+            progressTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
         }
 
         floatBtn.apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = 26 * dp }
+                intArrayOf(Ui.goldTop(context), Ui.goldDeep(context))).apply { cornerRadius = 26 * dp }
             setPadding(px(14), px(12), px(16), px(12))
             isClickable = true
             visibility = View.GONE
@@ -160,11 +160,11 @@ class YouTubePage(
                 if (id != null) onDownload("https://www.youtube.com/watch?v=$id")
             }
             addView(android.widget.ImageView(context).apply {
-                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
+                setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(context))
             }, LinearLayout.LayoutParams(px(20), px(20)))
             addView(TextView(context).apply {
                 text = context.getString(R.string.download); textSize = 15f; paint.isFakeBoldText = true
-                setTextColor(0xFF2A1F14.toInt())
+                setTextColor(Ui.ink(context))
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
         }
 
@@ -225,7 +225,7 @@ class YouTubePage(
                 updateFloat(url)
                 val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
                 if (host == "youtube.com" || host.endsWith(".youtube.com")) {
-                    view.evaluateJavascript(SCRIPT, null)
+                    view.evaluateJavascript(SCRIPT.replace("#D8BC92", String.format("#%06X", Ui.goldTop(context) and 0xFFFFFF)), null)
                 }
                 CookieManager.getInstance().flush()
             }

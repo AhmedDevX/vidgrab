@@ -312,7 +312,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             orientation = LinearLayout.VERTICAL
             setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 22 * dp; setColor(0xFF2A1F14.toInt()); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt())
+                cornerRadius = 22 * dp; setColor(0xFF2A1F14.toInt()); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context))
             }
             elevation = 10 * dp
             visibility = View.GONE
@@ -325,11 +325,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
             stateListAnimator = null
-            setTextColor(if (danger) Color.WHITE else 0xFF2A1F14.toInt())
+            setTextColor(if (danger) Color.WHITE else Ui.ink(context))
             background = GradientDrawable().apply {
                 cornerRadius = 16 * dp
                 if (danger) setColor(0xFFC4564A.toInt())
-                else { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                else { colors = intArrayOf(Ui.goldTop(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
             }
             setOnClickListener { onClick() }
         }
@@ -347,7 +347,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
             setTextColor(0xFFF1E3CC.toInt())
-            background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context)) }
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
             minimumHeight = (38 * dp).toInt()
         }
@@ -435,10 +435,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         b.alpha = 1f
         b.background = GradientDrawable().apply {
             cornerRadius = 20 * dp
-            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+            if (on) { colors = intArrayOf(Ui.goldTop(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
             else { setColor(context.getColor(R.color.card_fill)); setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke)) }
         }
-        b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+        b.setTextColor(if (on) Ui.ink(context) else Ui.primaryText(context))
     }
 
     /** Player tab page chips: one plain pill style, the open page filled. Videos carries a small play icon. */
@@ -447,11 +447,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         b.textSize = 15f
         b.background = GradientDrawable().apply {
             cornerRadius = 26 * dp
-            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+            if (on) { colors = intArrayOf(Ui.goldTop(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
             else setColor(context.getColor(R.color.card_fill))
         }
         b.setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
-        val fg = if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context)
+        val fg = if (on) Ui.ink(context) else Ui.primaryText(context)
         b.setTextColor(fg)
         if (video) {
             b.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
@@ -492,15 +492,17 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  taller card meant to sit next to a second one (weight 1 each). */
     private fun glassButton(dp: Float, icon: Int, title: Int, subtitle: Int, wide: Boolean, onClick: (() -> Unit)?): View {
         fun px(n: Int) = (n * dp).toInt()
+        // Import and Export are short rectangles: icon and title on one line, same width as before.
+        val compact = true
         val row = LinearLayout(context).apply {
-            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+            orientation = if (wide || compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = if (wide || compact) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
             isClickable = true; isFocusable = true
-            setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
+            if (compact) setPadding(px(12), px(8), px(12), px(8)) else setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
             background = GradientDrawable().apply {
-                cornerRadius = 28 * dp
+                cornerRadius = (if (compact) 14 else 28) * dp
                 colors = intArrayOf(0x33FFFFFF, 0x14FFFFFF); orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
+                setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldLight(context), 0x88))
             }
             elevation = 4 * dp
             setOnClickListener { onClick?.invoke() }
@@ -508,27 +510,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val circle = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                colors = intArrayOf(Ui.goldLight(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT
             }
         }
         circle.addView(ImageView(context).apply {
-            setImageResource(icon); setColorFilter(0xFF2A1F14.toInt())
+            setImageResource(icon); setColorFilter(Ui.ink(context))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(px(28), px(28), Gravity.CENTER))
-        row.addView(circle, LinearLayout.LayoutParams(px(56), px(56)))
+        }, FrameLayout.LayoutParams(px(if (compact) 18 else 28), px(if (compact) 18 else 28), Gravity.CENTER))
+        row.addView(circle, LinearLayout.LayoutParams(px(if (compact) 32 else 56), px(if (compact) 32 else 56)))
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if (wide) Gravity.START else Gravity.CENTER_HORIZONTAL
         }
         col.addView(TextView(context).apply {
-            text = context.getString(title); textSize = 18f; paint.isFakeBoldText = true
-            setTextColor(Ui.primaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
+            text = context.getString(title); textSize = if (compact) 14f else 18f; paint.isFakeBoldText = true
+            if (compact) { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+            setTextColor(Ui.primaryText(context)); gravity = if (wide || compact) Gravity.START else Gravity.CENTER
         })
-        col.addView(TextView(context).apply {
+        if (!compact) col.addView(TextView(context).apply {
             text = context.getString(subtitle); textSize = 12.5f
             setTextColor(Ui.secondaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
         })
-        if (wide) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(16) })
+        if (compact) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
+        else if (wide) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(16) })
         else row.addView(col, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
         return row
     }
@@ -547,8 +551,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             if (kindVideo) R.string.export_videos_sub else R.string.export_songs_sub, false) {
             beginExport(if (kindVideo) FileKind.VIDEO else FileKind.AUDIO)
         }
-        row.addView(imp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = px(5) })
-        row.addView(exp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = px(5) })
+        row.addView(imp, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(5) })
+        row.addView(exp, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(5) })
         row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(10), px(16), px(6)) }
         return row
     }
@@ -578,7 +582,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setPadding(px(18), px(14), px(18), px(14))
             background = GradientDrawable().apply {
                 cornerRadius = 26 * dp; setColor(context.getColor(R.color.card_fill))
-                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
+                setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldLight(context), 0x88))
             }
             visibility = View.GONE
         }
@@ -589,7 +593,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         val bar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD8BC92.toInt())
+            progressTintList = android.content.res.ColorStateList.valueOf(Ui.goldTop(context))
         }
         card.addView(t); card.addView(d, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) })
         card.addView(bar, LinearLayout.LayoutParams(-1, px(10)).apply { topMargin = px(10) })
@@ -623,7 +627,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setPadding(px(12), px(12), px(14), px(12))
         }
         val tile = FrameLayout(context).apply { setBackgroundResource(fallbackTile); clipToOutline = true }
-        tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
+        tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(context)) },
             FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
         val first = files.firstOrNull()
         if (first != null) artPool.execute {
@@ -673,7 +677,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             if (on) { setColor(accent) } else { setColor((accent and 0x00FFFFFF) or 0x26000000) }
             setStroke((1.5f * dp).toInt().coerceAtLeast(1), accent)
         }
-        b.setTextColor(if (on) 0xFF2A1F14.toInt() else accent)
+        b.setTextColor(if (on) Ui.ink(context) else accent)
     }
 
     private fun render() {
@@ -1171,14 +1175,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             if (art != null) coverImg.post { coverImg.setImageBitmap(art) }
         }.start()
         fun plBtn(text: String?, icon: Int, primary: Boolean, desc: String, onClick: () -> Unit): View {
-            val fg = if (primary) 0xFF2A1F14.toInt() else Color.WHITE
+            val fg = if (primary) Ui.ink(context) else Color.WHITE
             return LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                 isClickable = true; isFocusable = true; contentDescription = desc
                 setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
                 background = GradientDrawable().apply {
                     cornerRadius = 22 * dp
-                    if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                    if (primary) { colors = intArrayOf(Ui.goldLight(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
                     else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
                 }
                 addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
@@ -1235,7 +1239,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val v = super.getView(position, convertView, parent) as android.widget.CheckedTextView
                     v.setTextColor(Color.WHITE); v.maxLines = 2; v.textSize = 14f
-                    v.checkMarkTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
+                    v.checkMarkTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
                     return v
                 }
             }
@@ -1367,12 +1371,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(px(12), px(10), px(12), px(10))
             background = GradientDrawable().apply {
-                cornerRadius = 30 * dp; colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFC9A57A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                cornerRadius = 30 * dp; colors = intArrayOf(Ui.goldLight(context), 0xFFC9A57A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
             }
             visibility = View.GONE
         }
         val artBox = FrameLayout(context).apply { setBackgroundResource(R.drawable.tile_orange); clipToOutline = true }
-        artBox.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
+        artBox.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(context)) },
             FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
         val art = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
         artBox.addView(art, FrameLayout.LayoutParams(-1, -1))
@@ -1380,7 +1384,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val t = TextView(context).apply {
             textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFF2A1F14.toInt())
+            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.ink(context))
         }
         val a = TextView(context).apply {
             textSize = 12f; maxLines = 1; visibility = View.GONE
@@ -1389,7 +1393,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         col.addView(t); col.addView(a)
         bar.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
         fun ctrl(res: Int, onClick: () -> Unit) = ImageView(context).apply {
-            setImageResource(res); setColorFilter(0xFF2A1F14.toInt())
+            setImageResource(res); setColorFilter(Ui.ink(context))
             setPadding(px(8), px(8), px(8), px(8))
             setOnClickListener { onClick() }
         }
@@ -1399,7 +1403,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             updateMiniPlayer()
         }
         // Circular progress ring around play/pause. A long press on the bar stops playback (the notification also has Stop).
-        val ring = Ring(context, dp).apply { color = 0xFF2A1F14.toInt() }
+        val ring = Ring(context, dp).apply { color = Ui.ink(context) }
         val playBox = FrameLayout(context)
         playBox.addView(ring, FrameLayout.LayoutParams(-1, -1))
         playBox.addView(play, FrameLayout.LayoutParams(-1, -1))
@@ -1668,8 +1672,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             if (bmp != null) { thumbCache.put(key, bmp); ui.post { img.setImageBitmap(bmp) } }
         }
         val tick = ImageView(context).apply {
-            setImageResource(R.drawable.ic_check); setColorFilter(0xFF2A1F14.toInt()); setPadding(px(4), px(4), px(4), px(4))
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) }
+            setImageResource(R.drawable.ic_check); setColorFilter(Ui.ink(context)); setPadding(px(4), px(4), px(4), px(4))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(context)) }
             visibility = View.GONE
         }
         thumb.addView(tick, FrameLayout.LayoutParams(px(26), px(26), Gravity.TOP or Gravity.START).apply { setMargins(px(8), px(8), 0, 0) })
@@ -1736,7 +1740,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             Press.apply(this)
         }
-        row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(0xFFD9BC90.toInt()) }, LinearLayout.LayoutParams(px(26), px(26)))
+        row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(Ui.gold(context)) }, LinearLayout.LayoutParams(px(26), px(26)))
         row.addView(TextView(context).apply {
             text = context.getString(R.string.shuffle_all); textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
         }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(18) })
@@ -1778,7 +1782,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         val tile = FrameLayout(context).apply { setBackgroundResource(tileRes) }
         tile.addView(ImageView(context).apply {
-            setImageResource(iconRes); setColorFilter(0xFF2A1F14.toInt())
+            setImageResource(iconRes); setColorFilter(Ui.ink(context))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
         if (item.kind == FileKind.AUDIO) {
@@ -1809,7 +1813,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(context).apply {
             text = item.name; maxLines = 1; textSize = 15.5f; paint.isFakeBoldText = true
-            setTextColor(if (playingNow) 0xFFD9BC90.toInt() else Ui.primaryText(context))
+            setTextColor(if (playingNow) Ui.gold(context) else Ui.primaryText(context))
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             textDirection = View.TEXT_DIRECTION_LTR
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -1838,15 +1842,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // Selection mode: a round check mark instead of the menu button.
             more.setOnClickListener { toggleSelected(item) }
             more.setPadding(px(9), px(9), px(9), px(9))
-            more.setColorFilter(0xFF2A1F14.toInt())
+            more.setColorFilter(Ui.ink(context))
             // Selected: gold circle with a dark check mark and a gold card. Not selected: an empty ring.
             val paint: (Boolean) -> Unit = { on ->
                 more.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
+                    if (on) setColor(Ui.gold(context)) else { setColor(0x00000000); setStroke(px(1), sub) }
                 }
                 if (on) more.setImageResource(R.drawable.ic_check) else more.setImageDrawable(null)
-                if (on) { card.strokeColor = 0xFFD9BC90.toInt(); card.strokeWidth = px(2); card.setCardBackgroundColor(0x33D9BC90) }
+                if (on) { card.strokeColor = Ui.gold(context); card.strokeWidth = px(2); card.setCardBackgroundColor(Ui.alpha(Ui.gold(context), 0x33)) }
                 else { card.strokeColor = baseStroke; card.strokeWidth = baseStrokeW; card.setCardBackgroundColor(baseBg) }
             }
             paint(item.uri.toString() in selected)
@@ -1952,7 +1956,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             return
         }
         // Queue for "auto-play next": the videos in the order currently shown.
-        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))) shownNow.filter { v -> v.kind == it.kind } else emptyList()
+        // Songs: a fresh queue with the chosen song first and the other songs of this list (the open playlist, when inside one) in random order.
+        val queue = if (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))
+            listOf(it) + shownNow.filter { v -> v.kind == FileKind.AUDIO && v.uri != it.uri }.shuffled()
+        else if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == it.kind } else emptyList()
         context.startActivity(Intent(context, PlayerActivity::class.java)
             .setData(it.uri)
             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
@@ -1961,6 +1968,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             .putExtra(PlayerActivity.EXTRA_KIND, it.kind.name)
             .putExtra(PlayerActivity.EXTRA_NAME, it.name)
             .putExtra(PlayerActivity.EXTRA_MIME, it.mime))
+        (context as? android.app.Activity)?.overridePendingTransition(R.anim.player_in, R.anim.stay)
     }
 
     /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.

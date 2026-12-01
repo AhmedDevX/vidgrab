@@ -14,6 +14,12 @@
         <item name="textInputStyle">@style/Widget.VidGrab.Input</item>
     </style>
 
+    <!-- The song screen is see-through so a swipe down shows the page below while it slides away. -->
+    <style name="Theme.VidGrab.Player" parent="Theme.VidGrab">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+
     <!-- Glass: always-dark violet layered look, visibly distinct from Dark.
          No platform blur is claimed or required; the layering carries it. -->
     <style name="Theme.VidGrab.Glass" parent="Theme.Material3.Dark.NoActionBar">

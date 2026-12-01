@@ -19,7 +19,6 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
  *  and, once the link has been read, a Subtitles row. Reading the link starts when the picker opens,
  *  so the wait overlaps with choosing, and the download reuses the saved result. */
 object QualityPicker {
-    private const val ACCENT = 0xFFE3C99F.toInt()
     private const val SOFT = 0xFFD9CDBF.toInt()
 
     private fun label(act: Activity, q: Quality) = when (q.label) {
@@ -46,7 +45,7 @@ object QualityPicker {
                 }
             }
             circle.addView(ImageView(act).apply {
-                setImageResource(icon); setColorFilter(ACCENT)
+                setImageResource(icon); setColorFilter(Ui.goldLight(act))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
             addView(circle, LinearLayout.LayoutParams(px(42), px(42)))
@@ -66,7 +65,7 @@ object QualityPicker {
         val dp = act.resources.displayMetrics.density
         row.background = GradientDrawable().apply {
             cornerRadius = 26 * dp
-            if (selected) { setColor(0x33D9BC90); setStroke((1.8f * dp).toInt().coerceAtLeast(1), 0xFFD9BC90.toInt()) }
+            if (selected) { setColor(Ui.alpha(Ui.gold(act), 0x33)); setStroke((1.8f * dp).toInt().coerceAtLeast(1), Ui.gold(act)) }
             else { setColor(0x1AFFFFFF); setStroke((1f * dp).toInt().coerceAtLeast(1), 0x33FFFFFF) }
         }
     }

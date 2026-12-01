@@ -63,7 +63,7 @@ class GlowProgress(context: Context) : View(context) {
             rect.set(x.coerceAtLeast(0f), 0f, (x + bw).coerceAtMost(w), h)
             if (rect.width() <= 0f) return
             fill.shader = LinearGradient(x, 0f, x + bw, 0f,
-                intArrayOf(0x00D8BC92, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), 0x00B98F6A), null, Shader.TileMode.CLAMP)
+                intArrayOf(Ui.alpha(Ui.goldTop(context), 0), Ui.goldTop(context), Ui.goldDeep(context), Ui.alpha(Ui.goldDeep(context), 0)), null, Shader.TileMode.CLAMP)
             c.save()
             clip.reset(); clip.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW); c.clipPath(clip)
             c.drawRect(rect, fill)
@@ -72,7 +72,7 @@ class GlowProgress(context: Context) : View(context) {
         }
         val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
         if (fw <= 0f) return
-        fill.shader = LinearGradient(0f, 0f, fw, 0f, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, 0f, fw, 0f, Ui.goldTop(context), Ui.goldDeep(context), Shader.TileMode.CLAMP)
         rect.set(0f, 0f, fw, h)
         c.save()
         clip.reset(); clip.addRoundRect(rect, r, r, Path.Direction.CW); c.clipPath(clip)

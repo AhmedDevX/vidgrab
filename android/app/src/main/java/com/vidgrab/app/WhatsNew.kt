@@ -15,6 +15,7 @@ object WhatsNew {
 
     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
     private val entries = listOf(
+        Entry("1.5.18", listOf(R.string.wn_1518_1, R.string.wn_1518_2, R.string.wn_1518_3, R.string.wn_1518_4, R.string.wn_1518_5, R.string.wn_1518_6, R.string.wn_1518_7)),
         Entry("1.5.17", listOf(R.string.wn_1517_1, R.string.wn_1517_2, R.string.wn_1517_3)),
         Entry("1.5.16", listOf(R.string.wn_1516_1, R.string.wn_1514_1, R.string.wn_1514_2, R.string.wn_1514_3, R.string.wn_1514_4, R.string.wn_1515_1)),
         Entry("1.5.13", listOf(R.string.wn_1513_1, R.string.wn_1513_2, R.string.wn_1513_3)),
@@ -77,7 +78,7 @@ object WhatsNew {
         for (e in list) {
             if (list.size > 1) col.addView(TextView(act).apply {
                 text = act.getString(R.string.wn_version, e.version); textSize = 15f; paint.isFakeBoldText = true
-                setTextColor(0xFFE3C99F.toInt()); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
+                setTextColor(Ui.goldLight(act)); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
             })
             for (id in e.items) col.addView(TextView(act).apply {
                 text = "\u2022  " + act.getString(id); textSize = 14.5f; setTextColor(0xFFD9CDBF.toInt())

@@ -369,8 +369,8 @@ class MainActivity : AppCompatActivity() {
         selectQuality(0)
         findViewById<com.google.android.material.button.MaterialButton>(R.id.downloadButton).apply {
             backgroundTintList = null
-            setBackgroundResource(R.drawable.btn_gradient)
-            setTextColor(0xFF2A1F14.toInt())
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.goldTop(this@MainActivity), Ui.goldDeep(this@MainActivity))).apply { cornerRadius = 28 * resources.displayMetrics.density }
+            setTextColor(Ui.ink(this@MainActivity))
         }
 
         setupSearch()
@@ -507,7 +507,7 @@ class MainActivity : AppCompatActivity() {
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
-        if (settingsSub != null) { closeSettingsSub(); return }
+        if (settingsSubs.isNotEmpty()) { closeSettingsSub(); return }
         super.onBackPressed()
     }
 
@@ -630,10 +630,17 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var allPages: List<View>
 
-    private fun showOnly(page: View) {
+    private var lastNavIdx = 0
+
+    /** Tab and page switches slide sideways (direction follows the tab order) and fade in. */
+    private fun showOnly(page: View, idx: Int = -1) {
         allPages.forEach { it.visibility = if (it === page) View.VISIBLE else View.GONE }
-        page.alpha = 0f
-        page.animate().alpha(1f).setDuration(180).start()
+        val dp = resources.displayMetrics.density
+        val dx = if (idx >= 0) (idx - lastNavIdx).coerceIn(-1, 1) * 44 * dp else 0f
+        if (idx >= 0) lastNavIdx = idx
+        page.alpha = 0f; page.translationX = dx; page.translationY = if (idx >= 0) 0f else 12 * dp
+        page.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(240)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
 
     /** Share hub: two big buttons, Send and Receive. */
@@ -701,12 +708,12 @@ class MainActivity : AppCompatActivity() {
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
         )) { idx ->
             when (idx) {
-                0 -> showOnly(pageDownload)
-                1 -> { showOnly(pageLibrary); library?.refresh() }
-                2 -> { showOnly(pagePlayer); playerHub?.refresh() }
-                3 -> { showOnly(pageYoutube); openYoutubeTab() }
-                4 -> showOnly(pageShare)
-                else -> showOnly(pageSettings)
+                0 -> showOnly(pageDownload, 0)
+                1 -> { showOnly(pageLibrary, 1); library?.refresh() }
+                2 -> { showOnly(pagePlayer, 2); playerHub?.refresh() }
+                3 -> { showOnly(pageYoutube, 3); openYoutubeTab() }
+                4 -> showOnly(pageShare, 4)
+                else -> showOnly(pageSettings, 5)
             }
         }
         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
@@ -777,14 +784,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- Settings as a menu of grouped glass cards; each row opens its own sub-page ----
-    private var settingsSub: View? = null
+    private var settingsSubs: List<View> = emptyList()
     private var settingsMenu: View? = null
     private var settingsHeader: View? = null
     private var settingsTitleViews: List<View> = emptyList()
 
     private fun closeSettingsSub() {
-        settingsSub?.visibility = View.GONE
-        settingsSub = null
+        settingsSubs.forEach { it.visibility = View.GONE }
+        settingsSubs = emptyList()
         settingsHeader?.visibility = View.GONE
         settingsMenu?.visibility = View.VISIBLE
         settingsTitleViews.forEach { it.visibility = View.VISIBLE }
@@ -849,7 +856,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(px(18), px(14), px(18), px(14))
         }
         line.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_file); setColorFilter(0xFFD9BC90.toInt())
+            setImageResource(R.drawable.ic_file); setColorFilter(Ui.gold(this@MainActivity))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(px(24), px(24)))
         val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1308,26 +1315,31 @@ class MainActivity : AppCompatActivity() {
             buildDownloadsCard(col) + buildTopicsCard(col)
         cards.forEach { it.visibility = View.GONE }
         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
-        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
+        class Row(val cards: List<Int>, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
+        // Related pages share one entry; each page inside gets a small heading.
+        val cardTitles = mapOf(2 to R.string.theme, 3 to R.string.language, 4 to R.string.autopaste_title, 5 to R.string.player_title,
+            7 to R.string.more_title, 8 to R.string.support_title, 9 to R.string.notif_title, 10 to R.string.subs_title,
+            11 to R.string.speed_title, 13 to R.string.dlset_title, 14 to R.string.topic_words_title)
+        val labels = HashMap<Int, TextView>()
+        for (grp in listOf(listOf(2, 3), listOf(13, 4, 10, 11, 14), listOf(5, 9), listOf(7, 8))) for (c in grp) {
+            val lab = TextView(this).apply {
+                text = getString(cardTitles.getValue(c)); textSize = 15f; paint.isFakeBoldText = true
+                setTextColor(Ui.gold(this@MainActivity)); setPadding(px(6), px(14), px(6), px(2)); visibility = View.GONE
+            }
+            col.addView(lab, col.indexOfChild(cards[c - 2])); labels[c] = lab
+        }
         val groups = listOf(
-            listOf(Row(-1, R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
-                Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
-                Row(-1, R.string.dict_title, R.drawable.ic_search, R.drawable.tile_teal) { DictUi.show(this) },
-                Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
-                Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
-            listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),
-                Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
-            listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
-                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange),
-                Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue),
-                Row(10, R.string.subs_title, R.drawable.ic_file, R.drawable.tile_teal),
-                Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow),
-                Row(12, R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green)),
-            listOf(Row(13, R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
-                Row(-1, R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
+            listOf(Row(emptyList(), R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
+                Row(listOf(6), R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+                Row(emptyList(), R.string.dict_title, R.drawable.ic_search, R.drawable.tile_teal) { DictUi.show(this) },
+                Row(listOf(7, 8), R.string.settings_about, R.drawable.ic_heart, R.drawable.tile_pink)),
+            listOf(Row(listOf(2, 3), R.string.settings_look, R.drawable.ic_palette, R.drawable.tile_pink),
+                Row(listOf(13, 4, 10, 11, 14), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+                Row(listOf(5, 9), R.string.settings_player_notif, R.drawable.ic_play, R.drawable.tile_orange),
+                Row(listOf(12), R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green),
+                Row(emptyList(), R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
                     startActivity(Intent(this, StatusActivity::class.java))
-                },
-                Row(14, R.string.topic_words_title, R.drawable.ic_compass, R.drawable.tile_purple)))
+                }))
         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         // back header, shown only inside a sub-page
@@ -1365,19 +1377,22 @@ class MainActivity : AppCompatActivity() {
                     foreground = getDrawable(out.resourceId)
                     setOnClickListener {
                         r.action?.let { run -> run(); return@setOnClickListener }
-                        val target = cards[r.card - 2]
                         settingsMenu?.visibility = View.GONE
                         settingsTitleViews.forEach { it.visibility = View.GONE }
                         headerTitle.text = getString(r.title)
                         header.visibility = View.VISIBLE
-                        target.visibility = View.VISIBLE
-                        settingsSub = target
+                        val shown = ArrayList<View>()
+                        for (c in r.cards) {
+                            if (r.cards.size > 1) labels[c]?.let { it.visibility = View.VISIBLE; shown.add(it) }
+                            cards[c - 2].visibility = View.VISIBLE; shown.add(cards[c - 2])
+                        }
+                        settingsSubs = shown
                         scroll.scrollTo(0, 0)
                     }
                 }
                 val tile = FrameLayout(this).apply { setBackgroundResource(r.tile) }
                 tile.addView(ImageView(this).apply {
-                    setImageResource(r.icon); setColorFilter(0xFF2A1F14.toInt())
+                    setImageResource(r.icon); setColorFilter(Ui.ink(this@MainActivity))
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, FrameLayout.LayoutParams(px(22), px(22), android.view.Gravity.CENTER))
                 line.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))
@@ -1421,7 +1436,7 @@ class MainActivity : AppCompatActivity() {
             isClickable = true; isFocusable = true
             contentDescription = getString(R.string.download)
             addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
+                setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(this@MainActivity))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(px(72), px(72), android.view.Gravity.CENTER))
             setOnClickListener {
@@ -1720,7 +1735,7 @@ class MainActivity : AppCompatActivity() {
             }
             card.addView(TextView(this).apply {
                 this.text = head; textSize = 13.5f; paint.isFakeBoldText = true; letterSpacing = 0.04f
-                setTextColor(0xFFE3C99F.toInt())
+                setTextColor(Ui.goldLight(this@MainActivity))
             })
             if (text.isNotEmpty()) card.addView(TextView(this).apply {
                 this.text = text; textSize = 14f; setTextColor(0xFFD9CDBF.toInt()); setLineSpacing(0f, 1.12f)
@@ -2037,8 +2052,8 @@ class MainActivity : AppCompatActivity() {
     /** Selected pill in the app's sand accent with dark text, not the
      *  default violet Material tint. */
     private fun tintSendMode() {
-        val sand = 0xFFD9BC90.toInt()
-        val ink = 0xFF2A1F14.toInt()
+        val sand = Ui.gold(this)
+        val ink = Ui.ink(this@MainActivity)
         for (i in 0 until sendModeGroup.childCount) {
             val b = sendModeGroup.getChildAt(i) as? com.google.android.material.button.MaterialButton
                 ?: continue

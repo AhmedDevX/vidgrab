@@ -15,7 +15,7 @@ import com.google.android.material.card.MaterialCardView
 class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
     val view: MaterialCardView
     private val size: TextView
-    private val accent = 0xFFD9BC90.toInt()
+    private val accent get() = Ui.gold(ctx)
 
     init {
         val dp = ctx.resources.displayMetrics.density
@@ -39,13 +39,13 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(0x33FFFFFF)
-                setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x66B98F6A)
+                setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldDeep(ctx), 0x66))
             }
             elevation = 2 * dp
         }
         tile.addView(ImageView(ctx).apply {
             setImageResource(if (q.audioOnly) R.drawable.ic_note else R.drawable.ic_play)
-            setColorFilter(0xFFB98F6A.toInt())
+            setColorFilter(Ui.goldDeep(ctx))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER))
         row.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))

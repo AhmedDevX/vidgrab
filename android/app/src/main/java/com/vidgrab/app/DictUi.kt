@@ -65,7 +65,7 @@ object DictUi {
                 }
                 line.addView(TextView(ctx).apply {
                     text = r.display + if (r.egyptian) "  " + ctx.getString(R.string.dict_egyptian) else ""
-                    textSize = 15f; paint.isFakeBoldText = true; setTextColor(0xFFE3C99F.toInt())
+                    textSize = 15f; paint.isFakeBoldText = true; setTextColor(Ui.goldLight(ctx))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 line.addView(TextView(ctx).apply {
                     text = r.gloss; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.END
