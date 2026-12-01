@@ -54,14 +54,22 @@ object Updater {
         }
     }
 
-    /** Null on any failure (no internet, rate limit, bad JSON): the check is silent. */
-    private fun fetchLatest(): Release? = try {
+    /** Result of one check: a release, or an error kind (OFFLINE, RATE_LIMIT, OTHER). */
+    class Fetch(val rel: Release?, val err: Int)
+    const val ERR_NONE = 0
+    const val ERR_OFFLINE = 1
+    const val ERR_RATE = 2
+    const val ERR_OTHER = 3
+
+    private fun fetchLatest(): Fetch = try {
         val c = (URL(API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000; readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "VidGrab-app")
         }
-        if (c.responseCode != 200) null else {
+        val code = c.responseCode
+        if (code == 403 || code == 429) Fetch(null, ERR_RATE)
+        else if (code != 200) Fetch(null, ERR_OTHER) else {
             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val suffix = apkSuffix(Build.SUPPORTED_ABIS)
             var url: String? = null; var size = 0L
@@ -70,9 +78,52 @@ object Updater {
                 val a = assets.getJSONObject(i)
                 if (a.optString("name").endsWith(suffix)) { url = a.optString("browser_download_url"); size = a.optLong("size") }
             }
-            Release(j.optString("tag_name"), j.optString("html_url"), url, size)
+            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size), ERR_NONE)
         }
-    } catch (_: Exception) { null }
+    } catch (_: java.net.UnknownHostException) { Fetch(null, ERR_OFFLINE)
+    } catch (_: java.net.SocketTimeoutException) { Fetch(null, ERR_OFFLINE)
+    } catch (_: java.net.ConnectException) { Fetch(null, ERR_OFFLINE)
+    } catch (_: Exception) { Fetch(null, ERR_OTHER) }
+
+    private fun currentVersion(act: AppCompatActivity) =
+        try { act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+
+    private fun offer(act: AppCompatActivity, rel: Release, current: String) {
+        GlassDialog.build(
+            act, act.getString(R.string.update_title),
+            act.getString(R.string.update_message, rel.tag, "v$current"),
+            act.getString(R.string.update_btn), { startUpdate(act, rel) },
+            act.getString(R.string.update_later), null,
+            badge = R.drawable.ic_download,
+        ).dialog.show()
+    }
+
+    /** Settings > Check for updates: always answers (newer version, latest version, or what went wrong). */
+    fun checkNow(act: AppCompatActivity, button: TextView?) {
+        val old = button?.text
+        button?.isEnabled = false; button?.text = act.getString(R.string.update_checking)
+        act.lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) { fetchLatest() }
+            button?.isEnabled = true; button?.text = old
+            if (act.isFinishing || act.isDestroyed) return@launch
+            val current = currentVersion(act)
+            val rel = f.rel
+            if (rel == null || rel.tag.isEmpty()) {
+                val msg = when (f.err) {
+                    ERR_OFFLINE -> R.string.update_err_offline
+                    ERR_RATE -> R.string.update_err_rate
+                    else -> R.string.update_err_other
+                }
+                GlassDialog.build(act, act.getString(R.string.update_check_title), act.getString(msg),
+                    act.getString(R.string.help_close), null, null, null, badge = R.drawable.ic_download).dialog.show()
+            } else if (isNewer(rel.tag, current)) {
+                offer(act, rel, current)
+            } else {
+                GlassDialog.build(act, act.getString(R.string.update_check_title), act.getString(R.string.update_latest, "v$current"),
+                    act.getString(R.string.help_close), null, null, null, badge = R.drawable.ic_check).dialog.show()
+            }
+        }
+    }
 
     /** Call once from MainActivity.onCreate. Runs once per app process. */
     fun checkOnOpen(act: AppCompatActivity) {
@@ -80,17 +131,11 @@ object Updater {
         if (checked) return
         checked = true
         act.lifecycleScope.launch {
-            val rel = withContext(Dispatchers.IO) { fetchLatest() } ?: return@launch
-            val current = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+            val rel = withContext(Dispatchers.IO) { fetchLatest() }.rel ?: return@launch
+            val current = currentVersion(act)
             if (rel.tag.isEmpty() || !isNewer(rel.tag, current)) return@launch
             if (act.isFinishing || act.isDestroyed) return@launch
-            GlassDialog.build(
-                act, act.getString(R.string.update_title),
-                act.getString(R.string.update_message, rel.tag, "v$current"),
-                act.getString(R.string.update_btn), { startUpdate(act, rel) },
-                act.getString(R.string.update_later), null,
-                badge = R.drawable.ic_download,
-            ).dialog.show()
+            offer(act, rel, current)
         }
     }
 

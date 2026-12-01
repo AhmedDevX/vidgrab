@@ -55,6 +55,11 @@ object Playlists {
         p(c).edit().putString(KEY, a.toString()).apply()
     }
 
+    fun count(c: Context): Int {
+        val raw = p(c).getString(KEY, null) ?: return 0
+        return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
+    }
+
     fun create(c: Context, name: String): Boolean {
         val n = name.trim()
         val all = load(c)

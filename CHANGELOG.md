@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.29
+
+- Lyrics search page: selecting text by dragging no longer pulls the screen down and closes it; only a drag that starts on the page header moves the screen
+- Player tab lighter: covers are cached by memory size and files without a cover are remembered (no more re-opening them on every redraw), queue rows keep their pictures when the highlight moves, stale cover jobs are dropped after a redraw, and the library chips and mini player do less work on each redraw
+- Player: collapsing the full player while a song is paused now only minimizes it to the mini-player; the song and queue stay loaded (before, a paused song was closed)
+
+## v1.5.27
+
+- Settings: new Check for updates button (Help and FAQ card). It reads the latest GitHub release, offers to download and install a newer one, says so when you are on the latest version, and shows a clear message when offline or when GitHub limits requests
+
 ## v1.5.26
 
 - Lyrics view: only the small header on top (tap it or press Back to return to the cover); the big player at the bottom is hidden so the lyrics use the whole page

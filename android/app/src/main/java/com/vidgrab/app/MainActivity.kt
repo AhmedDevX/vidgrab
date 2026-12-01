@@ -419,6 +419,7 @@ class MainActivity : AppCompatActivity() {
         Updater.checkOnOpen(this)
 
         findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
+        findViewById<Button>(R.id.updateButton).let { ub -> ub.setOnClickListener { Updater.checkNow(this, ub) } }
         findViewById<Button>(R.id.githubButton).setOnClickListener { openInApp(GITHUB_URL, "com.github.android") }
         findViewById<Button>(R.id.facebookButton).setOnClickListener { openInApp(FACEBOOK_URL, "com.facebook.katana", "com.facebook.lite") }
         findViewById<Button>(R.id.whatsappButton).setOnClickListener { openInApp(WHATSAPP_URL, "com.whatsapp", "com.whatsapp.w4b") }

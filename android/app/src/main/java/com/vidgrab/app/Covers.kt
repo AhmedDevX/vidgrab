@@ -14,7 +14,13 @@ import java.security.MessageDigest
 object Covers {
     class Line(val ms: Long, val text: String)
 
-    private val cache = LruCache<String, Bitmap>(40)
+    // Sized by memory (about 1/12 of the app heap) instead of a fixed 40 pictures, so long lists keep their covers.
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 12).toInt().coerceIn(4 shl 20, 48 shl 20)) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    /** Files with no picture at all: remembered so a list does not re-open them on every redraw. */
+    private val noCover = java.util.Collections.synchronizedSet(HashSet<String>())
+    fun cached(name: String, maxPx: Int): Bitmap? = cache.get("$name@$maxPx")
     private val sidecarExt = setOf("jpg", "jpeg", "png", "webp", "lrc", "vtt", "srt", "ass", "json", "description", "part")
 
     fun isSidecar(f: File) = f.extension.lowercase() in sidecarExt
@@ -23,6 +29,7 @@ object Covers {
         MessageDigest.getInstance("SHA-1").digest(name.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun dir(ctx: Context, sub: String) = File(ctx.filesDir, sub).apply { mkdirs() }
+    fun forget(name: String) { noCover.removeAll { it.startsWith("$name@") } }
     fun coverFile(ctx: Context, name: String) = File(dir(ctx, "covers"), key(name) + ".jpg")
     fun lyricsFile(ctx: Context, name: String) = File(dir(ctx, "lyrics"), key(name) + ".txt")
 
@@ -41,7 +48,7 @@ object Covers {
             val files = tmpDir.listFiles()?.filter { it.name.startsWith(base) && it != audio } ?: return
             files.firstOrNull { it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp") }?.let {
                 val bmp = BitmapFactory.decodeFile(it.absolutePath)
-                if (bmp != null) coverFile(ctx, savedName).outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, o) }
+                if (bmp != null) { coverFile(ctx, savedName).outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, o) }; forget(savedName) }
             }
             files.firstOrNull { it.extension.lowercase() == "lrc" }?.let {
                 it.copyTo(lyricsFile(ctx, savedName), overwrite = true)
@@ -53,6 +60,7 @@ object Covers {
     fun loadCover(ctx: Context, uri: Uri, name: String, maxPx: Int): Bitmap? {
         val ck = "$name@$maxPx"
         cache.get(ck)?.let { return it }
+        if (ck in noCover) return null
         var bmp: Bitmap? = null
         try {
             val f = coverFile(ctx, name)
@@ -77,7 +85,7 @@ object Covers {
                 } finally { try { r.release() } catch (_: Exception) {} }
             }
         } catch (_: Exception) {}
-        bmp?.let { cache.put(ck, it) }
+        if (bmp != null) cache.put(ck, bmp!!) else noCover.add(ck)
         return bmp
     }
 

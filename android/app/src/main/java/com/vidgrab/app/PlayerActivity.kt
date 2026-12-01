@@ -1110,6 +1110,13 @@ class PlayerActivity : AppCompatActivity() {
     private fun canStartDrag(): Boolean {
         // While the queue sheet is open a downward pull belongs to the song rows, not to the screen.
         if (queueSheet != null) return false
+        // The lyrics search page: dragging inside it (selecting text, scrolling the page) never moves the screen.
+        // Only a drag that starts on its header strip (title, hint) can still pull the screen down.
+        lyricsSheet?.let { sh ->
+            val r = android.graphics.Rect()
+            if (!sh.getGlobalVisibleRect(r)) return false
+            return dragStartY < r.top + px(76) && r.contains(dragStartX.toInt(), dragStartY.toInt())
+        }
         val sc = lyricScroll
         if (sc != null && sc.visibility == View.VISIBLE && sc.scrollY > 0) {
             val r = android.graphics.Rect()
@@ -1737,11 +1744,16 @@ class PlayerActivity : AppCompatActivity() {
                 h.t.text = (if (cur) "\u25B6  " else "") + nm.substringBeforeLast('.', nm)
                 h.t.setTextColor(if (cur) Ui.gold(this@PlayerActivity) else Color.WHITE)
                 h.row.setBackgroundColor(if (cur) Ui.alpha(Ui.gold(this@PlayerActivity), 0x22) else 0)
+                if (h.img.tag == u && h.img.drawable != null) {
+                    // Same song as before (a highlight refresh): keep the picture, no new decode.
+                } else {
                 h.img.tag = u
-                h.img.setImageDrawable(null)
-                artExec.execute {
+                val hit = Covers.cached(nm, 160)
+                if (hit != null) h.img.setImageBitmap(hit) else h.img.setImageDrawable(null)
+                if (hit == null) artExec.execute {
                     val bmp = try { Covers.loadCover(this@PlayerActivity, Uri.parse(u), nm, 160) } catch (_: Exception) { null }
                     if (bmp != null) runOnUiThread { if (h.img.tag == u) h.img.setImageBitmap(bmp) }
+                }
                 }
                 h.row.setOnClickListener { val i = h.bindingAdapterPosition; if (i >= 0) playAt(i, true) }
                 h.row.setOnLongClickListener {
@@ -2486,7 +2498,8 @@ class PlayerActivity : AppCompatActivity() {
         playerView?.player = null
         // Music (and audio-only video) keeps playing when the screen closes: the mini-player in the Player tab
         // and the background notification take over. Video stops with the screen as before.
-        val keepPlaying = backgroundAudio() && player?.isPlaying == true
+        // A paused song stays loaded too: collapsing the full player only minimizes it to the mini-player.
+        val keepPlaying = backgroundAudio() && player != null
         if (!keepPlaying) {
             stopService(Intent(this, PlaybackService::class.java))
             PlaybackBridge.player = null

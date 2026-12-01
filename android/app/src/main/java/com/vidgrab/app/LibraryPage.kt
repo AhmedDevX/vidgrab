@@ -232,7 +232,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     /** Runs [job] once [v] is on screen. A row is built before it is added to the list, so checking "attached" at build time
      *  (as the loaders did) found it detached and skipped the picture almost every time. */
-    private fun loadArt(v: View, job: () -> Unit) = whenAttached(v) { artPool.execute(job) }
+    private var renderGen = 0
+    private fun loadArt(v: View, job: () -> Unit) {
+        val g = renderGen
+        // A job queued for a row that a later redraw already threw away is skipped, so scrolling and redraws never pile up work.
+        whenAttached(v) { artPool.execute { if (g == renderGen) job() } }
+    }
 
     private fun whenAttached(v: View, job: () -> Unit) {
         if (v.isAttachedToWindow) { job(); return }
@@ -931,6 +936,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     private fun render() {
         rowRefs.clear(); pendFiles = emptyList(); pendIdx = 0; pendGrid = false; pendFlat = false
+        renderGen++
         val dp = context.resources.displayMetrics.density
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
         val sub = MaterialColors.getColor(context,
@@ -947,9 +953,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         shortBtn.text = context.getString(R.string.lib_shorts) + " " + items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }
         styleChip(shortBtn, shortsOnly && !inPlaylists, dp)
-        favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + items.count { Favs.has(context, it.uri) }
+        val favSet = Favs.all(context)
+        favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + items.count { it.uri.toString() in favSet }
         styleSpecial(favBtn, favOnly && !inPlaylists, dp, 0xFFE0A84A.toInt())
-        plBtn.text = context.getString(R.string.lib_playlists) + " " + Playlists.load(context).size
+        plBtn.text = context.getString(R.string.lib_playlists) + " " + Playlists.count(context)
         styleSpecial(plBtn, inPlaylists, dp, 0xFF58B8AC.toInt())
         topicBtn.text = "# " + context.getString(R.string.topics_title)
         styleSpecial(topicBtn, sort == Sort.TOPIC && !inPlaylists, dp, 0xFFA48BE0.toInt())
@@ -974,7 +981,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selMore.visibility = if (showTrash) View.GONE else View.VISIBLE
         selRemovePl.visibility = View.GONE
         if (inPlaylists && !showTrash) { renderPlaylists(dp, sub, primary); return }
-        val favs = if (favOnly) Favs.all(context) else emptySet()
+        val favs = if (favOnly) favSet else emptySet()
         if (shortsOnly && !showTrash && !shortsLoading) {
             val vids = items.filter { it.kind == FileKind.VIDEO && !VideoMeta.cached(it) }
             if (vids.isNotEmpty()) {
@@ -1716,6 +1723,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         ui.postDelayed(miniRunnable, 1000)
     }
 
+    private var miniWasPlaying: Boolean? = null
     private fun updateMiniPlayer() {
         val bar = miniBar ?: return
         val p = PlaybackBridge.player ?: run { bar.visibility = View.GONE; return }
@@ -1737,9 +1745,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         val dur = try { p.duration } catch (_: Exception) { 0L }
         miniRing?.fraction = if (dur > 0) (p.currentPosition.toFloat() / dur).coerceIn(0f, 1f) else 0f
-        miniPlay?.setImageResource(if (p.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        val playing = p.isPlaying
+        if (playing != miniWasPlaying) { miniWasPlaying = playing; miniPlay?.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play) }
         val shOn = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("play_shuffle", false)
-        miniShuffle?.alpha = if (shOn) 1f else 0.45f
+        val sa = if (shOn) 1f else 0.45f
+        if (miniShuffle?.alpha != sa) miniShuffle?.alpha = sa
     }
 
     private fun toggleMiniShuffle() {
