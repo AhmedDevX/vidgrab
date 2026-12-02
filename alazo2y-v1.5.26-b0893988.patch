@@ -1,0 +1,541 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 682f1b4..9e895f5 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,14 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.26
++
++- Lyrics view: only the small header on top (tap it or press Back to return to the cover); the big player at the bottom is hidden so the lyrics use the whole page
++- Lyrics follow the song while it plays: timed lyrics by their timestamps, plain lyrics by an estimate from playback progress; on by default, pauses for 4 seconds while you drag the lyrics
++- YouTube tab: the small song player is hidden while that page is open
++- Home: qualities are chosen in a glass picker that opens after the link is read, so the page stays short; a row shows the chosen quality and reopens the picker
++- Cleaner: delete now uses the file's own media address and checks which files are really gone; you can tick every copy of a file (the confirm dialog warns); duplicate scan shows a spinner with progress and hashes on four threads
++
+ ## v1.5.24
+ 
+ - Player page: cover, title and heart/more buttons are centred as one block above the controls (no big gap); in lyrics view the mini header is gone and the lyrics sheet sits below the title
+diff --git a/android/app/src/main/java/com/vidgrab/app/CleanerActivity.kt b/android/app/src/main/java/com/vidgrab/app/CleanerActivity.kt
+index 8a1ab6a..777e75e 100644
+--- a/android/app/src/main/java/com/vidgrab/app/CleanerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/CleanerActivity.kt
+@@ -52,7 +52,12 @@ class CleanerActivity : AppCompatActivity() {
+ 
+     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { go(mode) }
+     private val deleteLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+-        if (r.resultCode == RESULT_OK) afterDelete(pendingDelete) else Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show()
++        // Do not trust the result code alone: check which files are really gone.
++        val items = pendingDelete
++        pool.execute {
++            val done = items.filter { gone(it) }
++            ui.post { if (done.isNotEmpty()) afterDelete(done) else Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() }
++        }
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+@@ -93,7 +98,7 @@ class CleanerActivity : AppCompatActivity() {
+ 
+     override fun onStart() { super.onStart(); AppLock.onStart(this) }
+     override fun onStop() { super.onStop(); AppLock.onStop(this) }
+-    override fun onDestroy() { super.onDestroy(); scanGen++; pool.shutdownNow() }
++    override fun onDestroy() { super.onDestroy(); scanGen++; pool.shutdownNow(); hashPool.shutdownNow() }
+ 
+     private fun text(res: Int, sizeSp: Float = 14f, secondary: Boolean = true) = TextView(this).apply {
+         setText(res); textSize = sizeSp
+@@ -141,17 +146,26 @@ class CleanerActivity : AppCompatActivity() {
+ 
+     // ---- scanning (background thread)
+ 
++    /** The MediaStore collection that really owns the file. A delete request needs this typed address; the generic
++     *  "files" address is not accepted for every kind of file. */
++    private fun typedUri(mediaType: Int, id: Long): Uri = ContentUris.withAppendedId(when (mediaType) {
++        MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
++        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
++        MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
++        else -> MediaStore.Files.getContentUri("external")
++    }, id)
++
+     private fun query(minSize: Long, order: String, limit: Int): List<Item> {
+         val out = ArrayList<Item>()
+         val files = MediaStore.Files.getContentUri("external")
+         val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+-            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH)
++            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Files.FileColumns.MEDIA_TYPE)
+         try {
+             contentResolver.query(files, proj, "${MediaStore.MediaColumns.SIZE}>=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
+                 arrayOf(minSize.toString()), order)?.use { c ->
+                 while (c.moveToNext() && out.size < limit) {
+                     val name = c.getString(1) ?: continue
+-                    out += Item(ContentUris.withAppendedId(files, c.getLong(0)), name, c.getLong(2), c.getLong(3), c.getString(4) ?: "")
++                    out += Item(typedUri(c.getInt(5), c.getLong(0)), name, c.getLong(2), c.getLong(3), c.getString(4) ?: "")
+                 }
+             }
+         } catch (_: Exception) {}
+@@ -160,34 +174,50 @@ class CleanerActivity : AppCompatActivity() {
+ 
+     private fun scan(m: Mode) {
+         val gen = scanGen
++        content.removeAllViews()
++        val spin = android.widget.ProgressBar(this).apply { isIndeterminate = true
++            indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.gold(this@CleanerActivity)) }
+         val busy = text(if (m == Mode.LARGE) R.string.clean_scanning else R.string.clean_scanning_dupes, 15f)
+-        content.addView(busy)
++        content.addView(spin, LinearLayout.LayoutParams(px(44), px(44)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(30); bottomMargin = px(12) })
++        content.addView(busy.apply { gravity = Gravity.CENTER })
+         pool.execute {
+             if (m == Mode.LARGE) {
+                 val list = query(20L * 1024 * 1024, "${MediaStore.MediaColumns.SIZE} DESC", 150)
+                 ui.post { if (gen == scanGen) { shown = list; renderList() } }
+             } else {
+-                val found = findDuplicates { n -> ui.post { if (gen == scanGen) busy.text = getString(R.string.clean_hashing, n) } }
++                val found = findDuplicates { done, total -> ui.post { if (gen == scanGen) busy.text = getString(R.string.clean_hashing, done, total) } }
+                 ui.post { if (gen == scanGen) { groups = found; renderGroups() } }
+             }
+         }
+     }
+ 
+-    /** Same size first (cheap), then a hash of the start and end, then a full hash only for the ones still equal. */
+-    private fun findDuplicates(progress: (Int) -> Unit): List<Group> {
++    private val hashPool = Executors.newFixedThreadPool(4)
++
++    private fun <T, R> parallel(list: List<T>, tick: () -> Unit, f: (T) -> R): List<R> {
++        val futures = list.map { x -> hashPool.submit<R> { try { f(x) } finally { tick() } } }
++        return futures.map { it.get() }
++    }
++
++    /** Same size first (cheap), then a hash of the start, middle and end, then a full hash only for the ones still equal.
++     *  Hashing runs on four threads. [progress] gets (files checked, files to check). */
++    private fun findDuplicates(progress: (Int, Int) -> Unit): List<Group> {
+         val all = query(100L * 1024, "${MediaStore.MediaColumns.SIZE} DESC", 30000)
+-        val bySize = all.groupBy { it.size }.filter { it.value.size > 1 }
+-        var done = 0
++        val cand = all.groupBy { it.size }.filter { it.value.size > 1 }.values.flatten()
++        val done = java.util.concurrent.atomic.AtomicInteger()
++        val total = cand.size
++        progress(0, total)
++        val tick = { val n = done.incrementAndGet(); if (n % 5 == 0 || n == total) progress(n, total) }
++        val ph = parallel(cand, tick) { partialHash(it) }
++        val byPartial = cand.indices.filter { ph[it] != null }.groupBy { cand[it].size.toString() + ph[it] }.values.filter { it.size > 1 }
++        val need = byPartial.flatten().map { cand[it] }
++        val fh = HashMap<Uri, String?>()
++        val fulls = parallel(need, { }) { fullHash(it) }
++        need.forEachIndexed { i, it -> fh[it.uri] = fulls[i] }
+         val result = ArrayList<Group>()
+-        for ((sz, same) in bySize) {
+-            if (Thread.currentThread().isInterrupted) break
+-            val partial = same.groupBy { partialHash(it) }.filterKeys { it != null }.filter { it.value.size > 1 }
+-            for ((_, p) in partial) {
+-                val full = p.groupBy { fullHash(it) }.filterKeys { it != null }.filter { it.value.size > 1 }
+-                for ((_, g) in full) result += Group(sz, g.sortedBy { it.added })
+-            }
+-            done += same.size
+-            progress(done)
++        for (g in byPartial) {
++            val items = g.map { cand[it] }
++            items.filter { fh[it.uri] != null }.groupBy { fh[it.uri] }.values.filter { it.size > 1 }
++                .forEach { result += Group(it[0].size, it.sortedBy { x -> x.added }) }
+         }
+         return result.sortedByDescending { it.size * (it.items.size - 1) }.take(80)
+     }
+@@ -199,7 +229,16 @@ class CleanerActivity : AppCompatActivity() {
+             ins.use {  s ->
+                 val buf = ByteArray(64 * 1024)
+                 val n = s.read(buf); if (n > 0) md.update(buf, 0, n)
+-                if (it.size > 192 * 1024) { s.skip(it.size - 128 * 1024 - maxOf(n, 0)); val k = s.read(buf); if (k > 0) md.update(buf, 0, k) }
++                if (it.size > 192 * 1024) {
++                    // Middle and end of the file (a seek is cheap compared with reading it all).
++                    val mid = it.size / 2
++                    var skipped = n.toLong()
++                    while (skipped < mid) { val k = s.skip(mid - skipped); if (k <= 0) break; skipped += k }
++                    val m = s.read(buf); if (m > 0) { md.update(buf, 0, m); skipped += m }
++                    val endAt = it.size - 64 * 1024
++                    while (skipped < endAt) { val k = s.skip(endAt - skipped); if (k <= 0) break; skipped += k }
++                    val e = s.read(buf); if (e > 0) md.update(buf, 0, e)
++                }
+             }
+             md.digest().joinToString("") { b -> "%02x".format(b) }
+         } catch (_: Exception) { null }
+@@ -303,29 +342,36 @@ class CleanerActivity : AppCompatActivity() {
+ 
+     private fun confirmDelete(items: List<Item>) {
+         if (items.isEmpty()) return
+-        // Safety net for duplicates: refuse to delete every copy of a file.
+-        if (mode == Mode.DUPES && groups.any { g -> g.items.all { it.uri in selected } }) {
+-            Toast.makeText(this, R.string.clean_keep_one, Toast.LENGTH_LONG).show(); return
+-        }
+-        GlassDialog.build(this, getString(R.string.clean_confirm_title),
+-            getString(R.string.clean_confirm_msg, items.size, size(items.sumOf { it.size })),
++        // The choice is the user's. If every copy of some file is ticked, the dialog says so clearly.
++        val allCopies = if (mode == Mode.DUPES) groups.count { g -> g.items.all { it.uri in selected } } else 0
++        var msg = getString(R.string.clean_confirm_msg, items.size, size(items.sumOf { it.size }))
++        if (allCopies > 0) msg += "\n\n" + getString(R.string.clean_warn_all, allCopies)
++        GlassDialog.build(this, getString(R.string.clean_confirm_title), msg,
+             getString(R.string.clean_delete), { doDelete(items) }, getString(android.R.string.cancel), null,
+             positiveIcon = R.drawable.ic_trash).dialog.show()
+     }
+ 
+     private fun doDelete(items: List<Item>) {
+         pendingDelete = items
++        // Files this app owns can be deleted directly; the rest go through the system's delete request (Android 11+).
++        val direct = items.filter { try { contentResolver.delete(it.uri, null, null) > 0 } catch (_: Exception) { false } }
++        val left = items.filter { it !in direct }
++        if (left.isEmpty()) { afterDelete(direct); return }
++        if (direct.isNotEmpty()) afterDelete(direct)
++        pendingDelete = left
+         if (Build.VERSION.SDK_INT >= 30) {
+             try {
+-                val req = MediaStore.createDeleteRequest(contentResolver, items.map { it.uri })
++                val req = MediaStore.createDeleteRequest(contentResolver, left.map { it.uri })
+                 deleteLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
+-            } catch (_: Exception) { Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() }
+-        } else {
+-            val gone = items.filter { try { contentResolver.delete(it.uri, null, null) > 0 } catch (_: Exception) { false } }
+-            if (gone.isEmpty()) Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() else afterDelete(gone)
+-        }
++            } catch (_: Exception) { if (direct.isEmpty()) Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show() }
++        } else if (direct.isEmpty()) Toast.makeText(this, R.string.clean_not_deleted, Toast.LENGTH_LONG).show()
+     }
+ 
++    /** True when the file is no longer in MediaStore: the real test of whether a delete worked. */
++    private fun gone(it: Item): Boolean = try {
++        contentResolver.query(it.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { c -> c.count == 0 } ?: true
++    } catch (_: Exception) { true }
++
+     private fun afterDelete(done: List<Item>) {
+         val gone = done.map { it.uri }.toSet()
+         val freed = done.sumOf { it.size }
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 9afae7a..ef37ac3 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -372,13 +372,16 @@ class MainActivity : AppCompatActivity() {
+ 
+         window.setBackgroundDrawable(Ui.background(this))
+         QUALITIES.forEachIndexed { index, q ->
+-            val row = QualityRow(this, q) { selectQuality(index) }
++            val row = QualityRow(this, q) { selectQuality(index); qualityDialog?.dismiss() }
+             qualityGroup.addView(row.view)
+             row.view.translationY = 36f
+             row.view.animate().translationY(0f).setDuration(280).setStartDelay(index * 45L).start()
+             qualityRows += row
+         }
+         selectQuality(0)
++        // The list of qualities no longer sits on the page: it opens in a picker after a link is read (page stays short).
++        qualityGroup.visibility = View.GONE
++        findViewById<View>(R.id.sizeNote)?.visibility = View.GONE
+         findViewById<com.google.android.material.button.MaterialButton>(R.id.downloadButton).apply {
+             backgroundTintList = null
+             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.goldTop(this@MainActivity), Ui.goldDeep(this@MainActivity))).apply { cornerRadius = 28 * resources.displayMetrics.density }
+@@ -408,6 +411,7 @@ class MainActivity : AppCompatActivity() {
+         setupSettingsMenu()
+         styleUrlBar()
+         buildHomeHero()
++        buildQualityRow()
+         buildSubtitleRow()
+         findViewById<TextView>(R.id.versionPill).text =
+             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+@@ -679,6 +683,7 @@ class MainActivity : AppCompatActivity() {
+     /** One entry point for the six main tabs, used by the bottom bar and by a finished page swipe. */
+     private fun openTab(idx: Int, fromPager: Boolean = false) {
+         pagerHost?.current = idx
++        miniBarView?.post { updateMiniBar() }
+         when (idx) {
+             0 -> showOnly(tabPages[0], 0, !fromPager)
+             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
+@@ -840,6 +845,8 @@ class MainActivity : AppCompatActivity() {
+     private fun updateMiniBar() {
+         val bar = miniBarView ?: return
+         val p = PlaybackBridge.player ?: run { bar.visibility = View.GONE; return }
++        // The song bar is hidden while the in-app YouTube page is open.
++        if (lastNavIdx == 3) { bar.visibility = View.GONE; return }
+         bar.visibility = View.VISIBLE
+         val title = PlaybackBridge.title
+         if (miniBarTitle?.text?.toString() != title) {
+@@ -1819,6 +1826,7 @@ class MainActivity : AppCompatActivity() {
+                 playlistPicked = chosen
+                 infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
+                 parts.dialog.dismiss()
++                showQualityPicker()
+             }
+         }
+         parts.body.addView(all, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+@@ -1962,6 +1970,7 @@ class MainActivity : AppCompatActivity() {
+         playlistUrl = null
+         playlistPicked = null
+         applySizes(null, 0)
++        qualityCard?.visibility = View.GONE
+         subInfo = null; subSel = null; refreshSubRow()
+         if (isPlaylistUrl(url)) {
+             loadPlaylist(url)
+@@ -2013,6 +2022,7 @@ class MainActivity : AppCompatActivity() {
+                 }
+             }
+             infoText.text = result
++            if (!result.startsWith("Could not") && !result.startsWith("Engine failed")) showQualityPicker()
+         }
+     }
+ 
+@@ -2031,6 +2041,74 @@ class MainActivity : AppCompatActivity() {
+         selectedQuality = i
+         qualityRows.forEachIndexed { k, r -> r.setSelected(k == i) }
+         refreshSubRow()
++        refreshQualityRow()
++    }
++
++    private var qualityCard: View? = null
++    private var qualityValue: TextView? = null
++    private var qualityDialog: android.app.Dialog? = null
++
++    private fun refreshQualityRow() {
++        qualityValue?.text = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)].label + "  \u00b7  " + getString(R.string.subs_tap_change)
++    }
++
++    /** A glass row where the quality list used to be: shows the chosen quality, tap to open the picker again. */
++    private fun buildQualityRow() {
++        val parent = qualityGroup.parent as? LinearLayout ?: return
++        val dp = resources.displayMetrics.density
++        fun px(n: Int) = (n * dp).toInt()
++        val card = com.google.android.material.card.MaterialCardView(this).apply {
++            radius = 22 * dp; isClickable = true; isFocusable = true; visibility = View.GONE
++            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(8), 0, px(4)) }
++            setOnClickListener { showQualityPicker() }
++        }
++        val line = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
++            setPadding(px(18), px(14), px(18), px(14))
++        }
++        line.addView(ImageView(this).apply {
++            setImageResource(R.drawable.ic_download); setColorFilter(Ui.gold(this@MainActivity))
++            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++        }, LinearLayout.LayoutParams(px(24), px(24)))
++        val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        tx.addView(TextView(this).apply {
++            text = getString(R.string.quality_title); textSize = 16f; paint.isFakeBoldText = true
++            setTextColor(Ui.primaryText(this@MainActivity))
++        })
++        val value = TextView(this).apply { textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(2), 0, 0) }
++        tx.addView(value)
++        line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
++        card.addView(line)
++        parent.addView(card, parent.indexOfChild(qualityGroup))
++        qualityCard = card; qualityValue = value
++        refreshQualityRow()
++    }
++
++    /** Glass picker with the quality choices; choosing one closes it. The Download button then starts the download as before. */
++    private fun showQualityPicker() {
++        if (qualityDialog?.isShowing == true) return
++        val orig = qualityGroup.parent as? android.view.ViewGroup
++        val at = orig?.indexOfChild(qualityGroup) ?: -1
++        val parts = GlassDialog.build(this, getString(R.string.quality_pick), getString(R.string.size_note), null, null, null, null)
++        orig?.removeView(qualityGroup)
++        qualityGroup.visibility = View.VISIBLE
++        val maxH = (resources.displayMetrics.heightPixels * 0.62f).toInt()
++        val sv = object : android.widget.ScrollView(this) {
++            override fun onMeasure(w: Int, h: Int) {
++                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
++            }
++        }.apply { isVerticalScrollBarEnabled = false; addView(qualityGroup) }
++        parts.body.addView(sv, LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.setOnDismissListener {
++            sv.removeView(qualityGroup)
++            qualityGroup.visibility = View.GONE
++            if (orig != null) orig.addView(qualityGroup, at.coerceAtLeast(0))
++            qualityDialog = null
++            qualityCard?.visibility = View.VISIBLE
++            refreshQualityRow()
++        }
++        qualityDialog = parts.dialog
++        parts.dialog.show()
+     }
+ 
+     // ---------------------------------------------------------- auto-paste
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 5f296d2..1669649 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -855,7 +855,10 @@ class PlayerActivity : AppCompatActivity() {
+             setOnClickListener { val pl = player ?: return@setOnClickListener; if (pl.isPlaying) pl.pause() else pl.play() }
+         }
+         head.addView(lyricHeadPlay, LinearLayout.LayoutParams(px(40), px(40)))
+-        // The compact lyrics header was removed: the bottom player already shows what is playing, and the top bar keeps the title.
++        // Lyrics view: this compact header sits on top (the top bar is hidden then) and tapping it goes back to the cover.
++        lyricHead = head
++        head.setOnClickListener { lyricsToggle() }
++        root.addView(head, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = px(48) })
+ 
+         val sheet = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL; visibility = View.GONE
+@@ -868,7 +871,11 @@ class PlayerActivity : AppCompatActivity() {
+         // The small grabber at the top centre.
+         sheet.addView(View(this).apply { background = GradientDrawable().apply { cornerRadius = px(2).toFloat(); setColor(0x55FFFFFF) } },
+             LinearLayout.LayoutParams(px(40), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+-        val scroll = android.widget.ScrollView(this).apply { clipToOutline = true; addView(box) }
++        val scroll = android.widget.ScrollView(this).apply {
++            clipToOutline = true; addView(box)
++            // Dragging the lyrics pauses the automatic follow for a few seconds so the reader is not pulled away.
++            setOnTouchListener { _, _ -> lyricTouchUntil = android.os.SystemClock.uptimeMillis() + 4000L; false }
++        }
+         lyricScroll = scroll; lyricBox = box
+         val emptyBox = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
+@@ -936,7 +943,8 @@ class PlayerActivity : AppCompatActivity() {
+         val panel = panelRef ?: return
+         val sh = lyricSheetBox ?: return
+         if (panel.height <= 0) return
+-        val bottom = panel.height + px(28) + px(10)
++        // In lyrics view the big player is hidden and the sheet uses the whole page.
++        val bottom = if (lyricsOn) px(20) else panel.height + px(28) + px(10)
+         (sh.layoutParams as? FrameLayout.LayoutParams)?.let {
+             if (it.bottomMargin != bottom) { it.bottomMargin = bottom; sh.layoutParams = it }
+         }
+@@ -976,6 +984,7 @@ class PlayerActivity : AppCompatActivity() {
+     }
+ 
+     private var lyricHead: View? = null
++    private var lyricsToggle: () -> Unit = {}
+     private var lyricHeadTitle: TextView? = null
+     private var lyricHeadSub: TextView? = null
+     private var lyricHeadBar: GlowProgress? = null
+@@ -1055,8 +1064,8 @@ class PlayerActivity : AppCompatActivity() {
+         lyricHeadSub?.text = getString(R.string.app_name)
+         // Untimed words get a manual choice: a small toggle that scrolls them along with the song's progress.
+         if (text != null && lyricLines.isEmpty()) box.addView(
+-            lyBtn(R.string.lyrics_autoscroll, R.drawable.ic_play, prefs.getBoolean("lyrics_autoscroll", false)) {
+-                prefs.edit().putBoolean("lyrics_autoscroll", !prefs.getBoolean("lyrics_autoscroll", false)).apply()
++            lyBtn(R.string.lyrics_autoscroll, R.drawable.ic_play, prefs.getBoolean("lyrics_autoscroll", true)) {
++                prefs.edit().putBoolean("lyrics_autoscroll", !prefs.getBoolean("lyrics_autoscroll", true)).apply()
+                 val u = curUri()
+                 showTrack(if (u.isNotEmpty()) Uri.parse(u) else null, curName())
+             }, LinearLayout.LayoutParams(-2, px(38)).apply { gravity = Gravity.CENTER_HORIZONTAL; setMargins(px(6), px(4), px(6), px(10)) })
+@@ -1825,8 +1834,12 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     /** Approximate continuous scroll for untimed lyrics: the panel follows the song's progress.
+      *  Off unless the toggle is on; timed (LRC) lyrics keep their own per-line sync. */
++    private var lyricTouchUntil = 0L
++    private fun lyricsPaused() = android.os.SystemClock.uptimeMillis() < lyricTouchUntil
++
+     private fun autoScrollLyrics(posMs: Long, durMs: Long) {
+-        if (!prefs.getBoolean("lyrics_autoscroll", false)) return
++        if (lyricsPaused()) return
++        if (!prefs.getBoolean("lyrics_autoscroll", true)) return
+         val sc = lyricScroll ?: return
+         if (sc.visibility != View.VISIBLE || lyricLines.isNotEmpty()) return
+         val child = sc.getChildAt(0) ?: return
+@@ -1848,7 +1861,7 @@ class PlayerActivity : AppCompatActivity() {
+         }
+         if (idx >= 0) {
+             val v = lyricViews[idx]
+-            lyricScroll?.smoothScrollTo(0, (v.top - px(120)).coerceAtLeast(0))
++            if (!lyricsPaused()) lyricScroll?.smoothScrollTo(0, (v.top - px(120)).coerceAtLeast(0))
+         }
+     }
+ 
+@@ -2031,6 +2044,9 @@ class PlayerActivity : AppCompatActivity() {
+                     val show = sh.visibility != View.VISIBLE
+                     coverBox?.visibility = if (show) View.GONE else View.VISIBLE
+                     titleTv?.visibility = if (show) View.GONE else View.VISIBLE
++                    // Lyrics view shows only the small header on top: the top bar and the big player are hidden.
++                    top.visibility = if (show) View.GONE else View.VISIBLE
++                    panel.visibility = if (show) View.GONE else View.VISIBLE
+                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
+                     lyricIdx = -1
+                     val headView = lyricHead
+@@ -2054,6 +2070,7 @@ class PlayerActivity : AppCompatActivity() {
+                     }
+                 }
+             }
++            lyricsToggle = { pill.performClick() }
+             val bottom = row()
+             bottom.addView(View(this), LinearLayout.LayoutParams(px(44), px(44)))
+             bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+@@ -2439,6 +2456,7 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     override fun onBackPressed() {
+         if (lyricsSheet != null) { closeLyricsSheet(); return }
++        if (lyricsOn) { lyricsToggle(); return }
+         if (queueSheet != null) { showQueue(); return }
+         if (AppLock.locked()) { moveTaskToBack(true); return }
+         super.onBackPressed()
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 3eee8ef..d044b31 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.26", listOf(R.string.wn_1526_1, R.string.wn_1526_2, R.string.wn_1526_3, R.string.wn_1526_4, R.string.wn_1526_5)),
+         Entry("1.5.24", listOf(R.string.wn_1524_1, R.string.wn_1524_2, R.string.wn_1524_3, R.string.wn_1524_4, R.string.wn_1524_5, R.string.wn_1524_6, R.string.wn_1524_7, R.string.wn_1524_8)),
+         Entry("1.5.23", listOf(R.string.wn_1523_1, R.string.wn_1523_2, R.string.wn_1523_3, R.string.wn_1523_4, R.string.wn_1523_5, R.string.wn_1523_6, R.string.wn_1523_7, R.string.wn_1523_8)),
+         Entry("1.5.22", listOf(R.string.wn_1522_1, R.string.wn_1522_2)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index ead5044..d15226d 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -697,7 +697,7 @@
+     <string name="clean_perm_btn">اسمح بالوصول</string>
+     <string name="clean_scanning">بنفحص الموبايل...</string>
+     <string name="clean_scanning_dupes">بندور على المكرر...</string>
+-    <string name="clean_hashing">اتقارن %1$d ملف...</string>
++    <string name="clean_hashing">اتقارن %1$d من %2$d ملف...</string>
+     <string name="clean_none">مفيش حاجة اتلقت.</string>
+     <string name="clean_large_note">علّم على الملفات اللي عايز تمسحها. ملفات التطبيقات التانية ممكن النظام يطلب تأكيد.</string>
+     <string name="clean_dupes_found">%1$d مجموعات مكررة، ممكن تتحرر حوالي %2$s</string>
+@@ -705,7 +705,6 @@
+     <string name="clean_auto">اختيار تلقائي</string>
+     <string name="clean_delete">حذف</string>
+     <string name="clean_delete_n">حذف %1$d (%2$s)</string>
+-    <string name="clean_keep_one">سيب نسخة واحدة على الأقل من كل ملف. شيل العلامة من نسخة في كل مجموعة.</string>
+     <string name="clean_confirm_title">تمسح الملفات دي؟</string>
+     <string name="clean_confirm_msg">%1$d ملف، حجمهم %2$s، هيتمسحوا من الموبايل. مينفعش ترجعهم.</string>
+     <string name="clean_not_deleted">مفيش حاجة اتمسحت</string>
+@@ -719,4 +718,12 @@
+     <string name="clean_open_storage">إعدادات التخزين</string>
+     <string name="wn_1524_7">قسم تنظيف جديد في الإعدادات: دوّر على الملفات الكبيرة، امسح النسخ المكررة (الاختيار التلقائي بيسيب نسخة من كل ملف) وامسح كاش WAGHA.</string>
+     <string name="wn_1524_8">السحب بين الصفحات مبقاش بيفتح العنصر اللي تحت صباعك.</string>
++    <string name="clean_warn_all">%1$d ملف هيتمسح بكل نسخه. مش هيفضل منه حاجة.</string>
++    <string name="quality_title">الجودة</string>
++    <string name="quality_pick">اختار الجودة</string>
++    <string name="wn_1526_1">صفحة الكلمات فيها الهيدر الصغير بس فوق، والكلمات واخدة الشاشة كلها.</string>
++    <string name="wn_1526_2">مشغل الأغنية بيختفي لما تفتح تبويب يوتيوب.</string>
++    <string name="wn_1526_3">بعد ما تلصق اللينك، الجودات بتفتح في قايمة اختيار، فالصفحة الرئيسية بتفضل قصيرة.</string>
++    <string name="wn_1526_4">التنظيف: الحذف اتصلح، وتقدر تختار كل النسخ بنفسك، وفحص المكرر بيعرض التقدم وأسرع.</string>
++    <string name="wn_1526_5">الكلمات بقت بتمشي مع الأغنية وهي شغالة حتى لو مش متوقتة. اسحبها عشان تقرا قدام، والمتابعة بتقف كام ثانية.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 6784edc..4fcaa4d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -697,7 +697,7 @@
+     <string name="clean_perm_btn">Allow access</string>
+     <string name="clean_scanning">Scanning the phone...</string>
+     <string name="clean_scanning_dupes">Looking for duplicates...</string>
+-    <string name="clean_hashing">Compared %1$d files...</string>
++    <string name="clean_hashing">Compared %1$d of %2$d files...</string>
+     <string name="clean_none">Nothing found.</string>
+     <string name="clean_large_note">Tick the files you want to delete. Files from other apps may need the system to confirm.</string>
+     <string name="clean_dupes_found">%1$d groups of duplicates, about %2$s can be freed</string>
+@@ -705,7 +705,6 @@
+     <string name="clean_auto">Auto select</string>
+     <string name="clean_delete">Delete</string>
+     <string name="clean_delete_n">Delete %1$d (%2$s)</string>
+-    <string name="clean_keep_one">Keep at least one copy of every file. Untick one in each group.</string>
+     <string name="clean_confirm_title">Delete these files?</string>
+     <string name="clean_confirm_msg">%1$d files, %2$s in total, will be deleted from the phone. This cannot be undone.</string>
+     <string name="clean_not_deleted">Nothing was deleted</string>
+@@ -719,4 +718,12 @@
+     <string name="clean_open_storage">Phone storage settings</string>
+     <string name="wn_1524_7">New Cleaner in Settings: find large files, delete duplicate copies (auto select keeps one of each) and clear WAGHA\'s cache.</string>
+     <string name="wn_1524_8">Swiping between pages no longer opens the item under your finger.</string>
++    <string name="clean_warn_all">%1$d file(s) will be deleted in ALL their copies. Nothing will be left of them.</string>
++    <string name="quality_title">Quality</string>
++    <string name="quality_pick">Choose quality</string>
++    <string name="wn_1526_1">The lyrics page shows only the small header on top and gives the lyrics the whole screen.</string>
++    <string name="wn_1526_2">The song player is hidden while the YouTube tab is open.</string>
++    <string name="wn_1526_3">After you paste a link, qualities open in a picker, so the home page stays short.</string>
++    <string name="wn_1526_4">Cleaner: delete fixed, you can select every copy yourself, and the duplicate scan shows progress and is faster.</string>
++    <string name="wn_1526_5">Lyrics now follow the song as it plays, even when they are not timed. Drag them to read ahead; following pauses for a few seconds.</string>
+ </resources>

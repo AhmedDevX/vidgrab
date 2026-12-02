@@ -1,0 +1,1316 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6bceda4..537fb1a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,13 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.12
++- Song screen: heart and three-dot menu (favorite, add to playlist, share, topic, sleep timer, equalizer, visualizer, fade), repeat modes (in order, repeat all, repeat one, shuffle, once), previous and next, stop, and back or forward 10 seconds and 10 minutes.
++- Queue sheet: tap to play, drag the handle to reorder, swipe left to remove, hold a row for play next, move to end or remove.
++- Sound: equalizer with 10 presets and bass boost, volume booster up to 300%, sleep timer, music visualizer (asks for the microphone permission, does not record) and fade out/in between songs (not gapless).
++- Video: swipe gestures (left half brightness, right half volume, sideways to seek) and Picture-in-Picture.
++- Fixes: playlists kept playing only one song once the player screen was closed; the song screen kept the first song's cover, title and lyrics after skipping; the cover is no longer read on the UI thread.
++
+ ## v1.5.11
+ - The app name is VidGrab again (فيدجراب in Arabic): launcher label, screens, help, notifications and What's new. Nothing else changed: package id, Download/VidGrab folder, saved data and the repo URL were never renamed, so updates install over the current app.
+ - Selection bar: new buttons Add to playlist (existing or new), Add to favorites and Set topic (classification folder) act on all selected files at once, next to Share, Delete and Select all.
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 92b498b..2485336 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -5,6 +5,7 @@
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+@@ -156,6 +157,7 @@
+         <activity
+             android:name=".PlayerActivity"
+             android:exported="false"
++            android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.VidGrab"
+             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 3cb156c..34bc530 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -1099,13 +1099,37 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             isClickable = true
+             setOnClickListener { openPlaylist = null; render() }
+         })
+-        val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+-        if (songs.isNotEmpty()) bar.addView(GlassDialog.button(context, context.getString(R.string.pl_play), true, R.drawable.ic_play) { open(songs[0]) },
+-            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+-        bar.addView(GlassDialog.button(context, context.getString(R.string.pl_share), true, R.drawable.ic_share) { exportPlaylist(cur.name, songs) },
+-            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * dp).toInt() })
+-        bar.addView(GlassDialog.button(context, context.getString(R.string.pl_delete), true, R.drawable.ic_close) { confirmDeletePlaylist(cur.name) })
+-        list.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt()) })
++        // One tidy row of fixed-height buttons: Play all, Share, and a small round delete button.
++        fun plBtn(text: String?, icon: Int, primary: Boolean, danger: Boolean, desc: String, onClick: () -> Unit): View {
++            val fg = if (primary) 0xFF2A1F14.toInt() else if (danger) 0xFFE58A7F.toInt() else Color.WHITE
++            return LinearLayout(context).apply {
++                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
++                isClickable = true; isFocusable = true; contentDescription = desc
++                setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
++                background = GradientDrawable().apply {
++                    cornerRadius = 22 * dp
++                    if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                    else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), if (danger) 0x99E58A7F.toInt() else 0x55FFFFFF) }
++                }
++                addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
++                    LinearLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt()))
++                if (text != null) addView(TextView(context).apply {
++                    this.text = text; textSize = 13.5f; paint.isFakeBoldText = true; maxLines = 1
++                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(fg)
++                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
++                setOnClickListener { onClick() }
++            }
++        }
++        val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++        val h = (44 * dp).toInt()
++        val gap = (8 * dp).toInt()
++        if (songs.isNotEmpty()) bar.addView(plBtn(context.getString(R.string.pl_play), R.drawable.ic_play, true, false, context.getString(R.string.pl_play)) { open(songs[0]) },
++            LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
++        bar.addView(plBtn(context.getString(R.string.pl_share), R.drawable.ic_share, false, false, context.getString(R.string.pl_share)) { exportPlaylist(cur.name, songs) },
++            LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
++        bar.addView(plBtn(null, R.drawable.ic_close, false, true, context.getString(R.string.pl_delete)) { confirmDeletePlaylist(cur.name) },
++            LinearLayout.LayoutParams(h, h))
++        list.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt()) })
+         if (songs.isEmpty()) list.addView(TextView(context).apply {
+             text = context.getString(R.string.pl_empty_one); gravity = Gravity.CENTER; setTextColor(sub)
+             setPadding((24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt(), 0)
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+index 462598c..3a510a0 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+@@ -25,6 +25,64 @@ object PlaybackBridge {
+     @Volatile var queueUris: List<String> = emptyList()
+     @Volatile var queueNames: List<String> = emptyList()
+     @Volatile var queueIdx: Int = -1
++    /** True while the full player screen is open; it then handles "next song" itself. */
++    @Volatile var screenOpen: Boolean = false
++
++    @Volatile var eq: android.media.audiofx.Equalizer? = null
++    @Volatile var bass: android.media.audiofx.BassBoost? = null
++    @Volatile var loud: android.media.audiofx.LoudnessEnhancer? = null
++    fun releaseEffects() {
++        try { eq?.release() } catch (_: Exception) {}
++        try { bass?.release() } catch (_: Exception) {}
++        try { loud?.release() } catch (_: Exception) {}
++        eq = null; bass = null; loud = null
++    }
++
++    private val sleepHandler = Handler(Looper.getMainLooper())
++    private var sleepRun: Runnable? = null
++    @Volatile var sleepEndsAt: Long = 0L
++
++    /** Pauses the music after [minutes] (0 = cancel). Lives here so it still fires when the player screen is closed. */
++    fun setSleep(minutes: Int) {
++        sleepRun?.let { sleepHandler.removeCallbacks(it) }
++        sleepRun = null; sleepEndsAt = 0L
++        if (minutes <= 0) return
++        sleepEndsAt = System.currentTimeMillis() + minutes * 60_000L
++        val r = Runnable { try { player?.pause() } catch (_: Exception) {}; sleepEndsAt = 0L }
++        sleepRun = r
++        sleepHandler.postDelayed(r, minutes * 60_000L)
++    }
++}
++
++/** Which song comes next, for the background service (the player screen has the same rules). Modes follow the
++ *  player's switches: repeat one, in order, shuffle, play once, repeat all. */
++object PlayQueue {
++    private val left = mutableListOf<Int>()
++    private var leftFor: List<String>? = null
++
++    fun mode(c: android.content.Context): Int {
++        val p = c.getSharedPreferences("vidgrab_settings", android.content.Context.MODE_PRIVATE)
++        return when {
++            p.getBoolean("loop_video", false) -> 0
++            !p.getBoolean("autoplay_next", true) -> 3
++            p.getBoolean("play_shuffle", false) -> 2
++            p.getBoolean("loop_all", false) -> 4
++            else -> 1
++        }
++    }
++
++    /** Next index, or -1 to stop. [manual] = the user pressed Next (so Play once still moves on). */
++    fun next(c: android.content.Context, idx: Int, queue: List<String>, manual: Boolean): Int {
++        if (idx < 0 || queue.isEmpty()) return -1
++        val m = mode(c)
++        if (m == 2) {
++            if (queue.size < 2) return -1
++            if (leftFor !== queue || left.isEmpty()) { leftFor = queue; left.clear(); left.addAll(queue.indices.filter { it != idx }.shuffled()) }
++            return left.removeAt(0)
++        }
++        if (idx + 1 < queue.size) return if (m == 3 && !manual) -1 else idx + 1
++        return if (m == 4) 0 else -1
++    }
+ }
+ 
+ /** Keeps audio playing when the app is off screen or the phone is locked, and shows a media notification with
+@@ -46,7 +104,15 @@ class PlaybackService : Service() {
+     @Volatile private var artFor: String = ""
+     private val listener = object : Player.Listener {
+         override fun onIsPlayingChanged(isPlaying: Boolean) = refresh()
+-        override fun onPlaybackStateChanged(state: Int) = refresh()
++        override fun onPlaybackStateChanged(state: Int) {
++            refresh()
++            // The player screen is closed and the song ended: carry on with the playlist (it used to stop here).
++            if (state == Player.STATE_ENDED && !PlaybackBridge.screenOpen) {
++                val q = PlaybackBridge.queueUris
++                val n = PlayQueue.next(this@PlaybackService, PlaybackBridge.queueIdx, q, false)
++                if (n >= 0) playIndex(n)
++            }
++        }
+         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = refresh()
+         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = refresh()
+     }
+@@ -82,8 +148,16 @@ class PlaybackService : Service() {
+     private fun skip(delta: Int) {
+         val p = PlaybackBridge.player ?: return
+         val q = PlaybackBridge.queueUris
+-        val i = PlaybackBridge.queueIdx + delta
++        if (delta < 0 && p.currentPosition > 3000) { p.seekTo(0); return }
++        val i = if (delta > 0) PlayQueue.next(this, PlaybackBridge.queueIdx, q, true) else PlaybackBridge.queueIdx - 1
+         if (q.isEmpty() || i < 0 || i >= q.size) return
++        playIndex(i)
++    }
++
++    private fun playIndex(i: Int) {
++        val p = PlaybackBridge.player ?: return
++        val q = PlaybackBridge.queueUris
++        if (i < 0 || i >= q.size) return
+         val label = PlaybackBridge.queueNames.getOrNull(i) ?: ""
+         PlaybackBridge.title = label
+         PlaybackBridge.uri = q[i]
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 3f88478..85d3bd5 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -16,6 +16,10 @@ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.SeekBar
+ import android.widget.TextView
++import android.widget.Toast
++import androidx.recyclerview.widget.ItemTouchHelper
++import androidx.recyclerview.widget.LinearLayoutManager
++import androidx.recyclerview.widget.RecyclerView
+ import androidx.appcompat.app.AppCompatActivity
+ import androidx.media3.common.MediaItem
+ import androidx.media3.common.PlaybackException
+@@ -79,6 +83,9 @@ class PlayerActivity : AppCompatActivity() {
+         PlaybackBridge.uri = queueUris[idx]
+         PlaybackBridge.queueIdx = idx
+         autoCaps = false
++        if (kindNow == FileKind.AUDIO) showTrack(Uri.parse(queueUris[idx]), label)
++        refreshHeart()
++        queueAdapter?.notifyDataSetChanged()
+         p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
+             else MediaItem.fromUri(Uri.parse(queueUris[idx])))
+         p.prepare()
+@@ -89,7 +96,7 @@ class PlayerActivity : AppCompatActivity() {
+     private fun manualNext(): Int {
+         if (queueIdx < 0) return -1
+         if (playMode() == MODE_SHUFFLE) return nextIndex()
+-        return if (queueIdx + 1 < queueUris.size) queueIdx + 1 else -1
++        return if (queueIdx + 1 < queueUris.size) queueIdx + 1 else if (playMode() == MODE_ALL && queueUris.isNotEmpty()) 0 else -1
+     }
+ 
+     private fun manualPrev(): Int {
+@@ -168,20 +175,23 @@ class PlayerActivity : AppCompatActivity() {
+     private val MODE_ORDER = 1
+     private val MODE_SHUFFLE = 2
+     private val MODE_ONCE = 3
++    private val MODE_ALL = 4
+     private val shuffleLeft = mutableListOf<Int>()
+ 
+     private fun playMode(): Int = when {
+         prefs.getBoolean("loop_video", false) -> MODE_REPEAT
+         !prefs.getBoolean("autoplay_next", true) -> MODE_ONCE
+         prefs.getBoolean("play_shuffle", false) -> MODE_SHUFFLE
++        prefs.getBoolean("loop_all", false) -> MODE_ALL
+         else -> MODE_ORDER
+     }
+ 
+     private fun savePlayMode(m: Int) {
+         prefs.edit()
+             .putBoolean("loop_video", m == MODE_REPEAT)
+-            .putBoolean("autoplay_next", m == MODE_ORDER || m == MODE_SHUFFLE)
++            .putBoolean("autoplay_next", m == MODE_ORDER || m == MODE_SHUFFLE || m == MODE_ALL)
+             .putBoolean("play_shuffle", m == MODE_SHUFFLE)
++            .putBoolean("loop_all", m == MODE_ALL)
+             .apply()
+         shuffleLeft.clear()
+     }
+@@ -191,6 +201,7 @@ class PlayerActivity : AppCompatActivity() {
+         if (queueIdx < 0) return -1
+         return when (playMode()) {
+             MODE_ORDER -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else -1
++            MODE_ALL -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else 0
+             MODE_SHUFFLE -> {
+                 if (queueUris.size < 2) return -1
+                 if (shuffleLeft.isEmpty()) shuffleLeft.addAll((queueUris.indices).filter { it != queueIdx }.shuffled())
+@@ -208,6 +219,7 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        PlaybackBridge.screenOpen = true
+         // A track left playing in the mini-player is replaced by whatever this screen opens.
+         PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
+         PlaybackBridge.player = null
+@@ -249,7 +261,10 @@ class PlayerActivity : AppCompatActivity() {
+         PlaybackBridge.kind = kind.name
+         p.addListener(object : Player.Listener {
+             override fun onIsPlayingChanged(isPlaying: Boolean) { syncService() }
++            override fun onAudioSessionIdChanged(audioSessionId: Int) { applyEffects(p); if (viz != null) { stopViz(); startViz() } }
+         })
++        applyEffects(p)
++        startFade()
+         val err = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+             gravity = Gravity.CENTER
+@@ -304,6 +319,9 @@ class PlayerActivity : AppCompatActivity() {
+                     queueNames = PlaybackBridge.queueNames
+                     queueIdx = PlaybackBridge.queueIdx
+                     nameView?.text = PlaybackBridge.title
++                    if (kindNow == FileKind.AUDIO) showTrack(Uri.parse(queueUris[queueIdx]), PlaybackBridge.title)
++                    refreshHeart()
++                    queueAdapter?.notifyDataSetChanged()
+                     navRefresh()
+                 }
+             }
+@@ -686,6 +704,12 @@ class PlayerActivity : AppCompatActivity() {
+             }
+             top.addView(cc, LinearLayout.LayoutParams(px(44), px(44)))
+             pv.subtitleView?.setFractionalTextSize(0.055f)
++            topRef = top
++            top.addView(TextView(this).apply {
++                text = getString(R.string.pip_label); textSize = 12f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
++                setTextColor(Color.WHITE); contentDescription = getString(R.string.pip_label)
++                setOnClickListener { enterPip() }
++            }, LinearLayout.LayoutParams(px(44), px(44)))
+             p.addListener(object : Player.Listener {
+                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                     val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
+@@ -711,19 +735,8 @@ class PlayerActivity : AppCompatActivity() {
+             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                 intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
+         }
+-        val uri = intent.data
+-        val art = if (uri != null) Covers.loadCover(this, uri, name, 900) else null
+-        if (art != null) {
+-            cover.clipToOutline = true
+-            cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) },
+-                FrameLayout.LayoutParams(-1, -1))
+-        } else {
+-            cover.addView(ImageView(this).apply {
+-                setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt())
+-            }, FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
+-        }
+-        root.addView(cover, FrameLayout.LayoutParams(px(240), px(240), Gravity.CENTER_HORIZONTAL or Gravity.TOP)
+-            .apply { topMargin = px(150) })
++        coverBox = cover
++        rootView = root
+         val title = TextView(this).apply {
+             text = name; textSize = 18f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+             setTextColor(Color.WHITE); maxLines = 2
+@@ -733,23 +746,11 @@ class PlayerActivity : AppCompatActivity() {
+         root.addView(title, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+             .apply { setMargins(px(28), px(420), px(28), 0) })
+ 
+-        // Lyrics: synced if the text has [mm:ss] stamps, otherwise plain scrolling text.
+-        val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
+-        lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
+         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(8), px(8), px(8)) }
+-        fun lyricText(s: String, big: Boolean) = TextView(this).apply {
+-            this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
+-            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
+-        }
+-        lyricViews = if (text == null) {
+-            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
+-        } else if (lyricLines.isNotEmpty()) {
+-            lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
+-        } else {
+-            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
+-        }
++        titleTv = title
+         val scroll = android.widget.ScrollView(this).apply { visibility = View.GONE; addView(box) }
+         lyricScroll = scroll; lyricBox = box
++        showTrack(intent.data, name)
+         root.addView(scroll, FrameLayout.LayoutParams(-1, px(340), Gravity.TOP).apply { setMargins(px(24), px(110), px(24), 0) })
+         val pill = TextView(this).apply {
+             this.text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
+@@ -766,6 +767,545 @@ class PlayerActivity : AppCompatActivity() {
+         }
+         root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP)
+             .apply { topMargin = px(480) })
++        val heart = ImageView(this).apply {
++            setImageResource(R.drawable.ic_heart); setPadding(px(9), px(9), px(9), px(9))
++            contentDescription = getString(R.string.fav_add)
++            setOnClickListener { toggleHeart() }
++        }
++        heartView = heart
++        val more = ImageView(this).apply {
++            setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE); setPadding(px(9), px(9), px(9), px(9))
++            contentDescription = getString(R.string.song_options)
++            setOnClickListener { showSongMenu() }
++        }
++        val iconRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
++        iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
++        iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
++        root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(470); marginEnd = px(18) })
++        refreshHeart()
++    }
++
++    private var coverBox: FrameLayout? = null
++    private var titleTv: TextView? = null
++    private var rootView: FrameLayout? = null
++    private var heartView: ImageView? = null
++    private var queueSheet: View? = null
++    private var queueAdapter: RecyclerView.Adapter<*>? = null
++    private var modeRefresh: () -> Unit = {}
++    private val artExec = java.util.concurrent.Executors.newFixedThreadPool(2)
++
++    private fun curUri(): String = queueUris.getOrNull(queueIdx) ?: intent.data?.toString() ?: ""
++    private fun curName(): String = queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME) ?: ""
++
++    /** Shows the cover, title and lyrics of one track (also used when the song changes). */
++    private fun showTrack(uri: Uri?, name: String) {
++        val cover = coverBox ?: return
++        titleTv?.text = name
++        rootView?.background = Ui.background(this)
++        cover.removeAllViews()
++        cover.clipToOutline = false
++        cover.addView(ImageView(this).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
++            FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
++        if (uri != null) artExec.execute {
++            val art = try { Covers.loadCover(this, uri, name, 900) } catch (_: Exception) { null }
++            if (art != null) runOnUiThread {
++                if (curUri() != uri.toString() && intent.data != uri) return@runOnUiThread
++                // Cover-matched colours: the screen takes a dark tint of the artwork's average colour.
++                try {
++                    val c = android.graphics.Bitmap.createScaledBitmap(art, 1, 1, true).getPixel(0, 0)
++                    fun mix(a: Int, b: Int) = (a * 0.4f + b * 0.6f).toInt()
++                    val base = 0xFF1A1512.toInt()
++                    val tint = Color.rgb(mix(Color.red(c), Color.red(base)), mix(Color.green(c), Color.green(base)), mix(Color.blue(c), Color.blue(base)))
++                    rootView?.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(tint, base))
++                } catch (_: Exception) {}
++                cover.removeAllViews()
++                cover.clipToOutline = true
++                cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) }, FrameLayout.LayoutParams(-1, -1))
++            }
++        }
++        val box = lyricBox ?: return
++        val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
++        lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
++        fun lyricText(s: String, big: Boolean) = TextView(this).apply {
++            this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
++            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
++        }
++        box.removeAllViews()
++        lyricViews = if (text == null) {
++            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
++        } else if (lyricLines.isNotEmpty()) {
++            lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
++        } else {
++            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
++        }
++        lyricIdx = -1
++    }
++
++    // ---- sound: equalizer presets, bass boost, volume booster (Android audio effects on the player's session)
++
++    private val eqPresets = listOf(
++        "Normal" to floatArrayOf(0f, 0f, 0f, 0f, 0f), "Classical" to floatArrayOf(0.4f, 0.3f, -0.2f, 0.3f, 0.4f),
++        "Dance" to floatArrayOf(0.6f, 0.4f, 0f, 0.3f, 0.4f), "Flat" to floatArrayOf(0f, 0f, 0f, 0f, 0f),
++        "Folk" to floatArrayOf(0.3f, 0f, 0.2f, 0.3f, 0.1f), "Heavy Metal" to floatArrayOf(0.5f, 0.3f, -0.2f, 0.4f, 0.5f),
++        "Hip-hop" to floatArrayOf(0.5f, 0.4f, 0f, 0.2f, 0.3f), "Jazz" to floatArrayOf(0.3f, 0.2f, -0.2f, 0.2f, 0.4f),
++        "Pop" to floatArrayOf(-0.2f, 0.2f, 0.4f, 0.2f, -0.2f), "Rock" to floatArrayOf(0.5f, 0.3f, -0.2f, 0.3f, 0.5f))
++
++    private fun applyEffects(p: ExoPlayer) {
++        val sid = p.audioSessionId
++        if (sid == 0) return
++        PlaybackBridge.releaseEffects()
++        val preset = prefs.getInt("eq_preset", 0).coerceIn(0, eqPresets.size - 1)
++        val bassStrength = prefs.getInt("eq_bass", 0)
++        val boost = prefs.getInt("eq_vol", 0)
++        // Nothing to apply with the default settings: leave the sound untouched.
++        if (preset == 0 && bassStrength == 0 && boost == 0) return
++        try {
++            val eq = android.media.audiofx.Equalizer(0, sid)
++            val n = eq.numberOfBands.toInt()
++            val lo = eq.bandLevelRange[0].toInt(); val hi = eq.bandLevelRange[1].toInt()
++            val g = eqPresets[preset].second
++            for (b in 0 until n) {
++                val gi = if (n <= 1) 0 else Math.round(b * 4f / (n - 1))
++                val lvl = if (g[gi] >= 0) g[gi] * hi else g[gi] * -lo
++                eq.setBandLevel(b.toShort(), lvl.toInt().coerceIn(lo, hi).toShort())
++            }
++            eq.enabled = true
++            PlaybackBridge.eq = eq
++        } catch (_: Exception) {}
++        try {
++            if (bassStrength > 0) {
++                val bb = android.media.audiofx.BassBoost(0, sid)
++                if (bb.strengthSupported) { bb.setStrength(bassStrength.coerceIn(0, 1000).toShort()); bb.enabled = true; PlaybackBridge.bass = bb }
++                else bb.release()
++            }
++        } catch (_: Exception) {}
++        try {
++            if (boost > 0) {
++                val le = android.media.audiofx.LoudnessEnhancer(sid)
++                le.setTargetGain(boost.coerceIn(0, 100) * 950 / 100)   // 100% of the slider is about +9.5 dB, i.e. 3x (300%)
++                le.enabled = true; PlaybackBridge.loud = le
++            }
++        } catch (_: Exception) {}
++    }
++
++    private fun showSoundDialog() {
++        val p = player ?: return
++        val parts = GlassDialog.build(this, getString(R.string.eq_title), null, getString(android.R.string.ok), {}, null, null, positiveIcon = R.drawable.ic_check)
++        val box = parts.body
++        val presetBtn = TextView(this).apply {
++            textSize = 15f; paint.isFakeBoldText = true; setTextColor(Color.WHITE); background = glass(20)
++            setPadding(px(16), px(12), px(16), px(12))
++        }
++        fun presetText() { presetBtn.text = getString(R.string.eq_preset, eqPresets[prefs.getInt("eq_preset", 0).coerceIn(0, eqPresets.size - 1)].first) }
++        presetText()
++        presetBtn.setOnClickListener {
++            val cur = prefs.getInt("eq_preset", 0)
++            GlassMenu.show(this, getString(R.string.eq_title), eqPresets.mapIndexed { i, pr ->
++                GlassMenu.Entry(R.drawable.ic_note, pr.first, false, i == cur) { prefs.edit().putInt("eq_preset", i).apply(); presetText(); applyEffects(p) }
++            })
++        }
++        box.addView(presetBtn, LinearLayout.LayoutParams(-1, -2))
++        fun slider(label: TextView, key: String, max: Int, text: (Int) -> String) = SeekBar(this).apply {
++            this.max = max; progress = prefs.getInt(key, 0).coerceIn(0, max)
++            label.text = text(progress)
++            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
++                override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) { label.text = text(v) }
++                override fun onStartTrackingTouch(s: SeekBar?) {}
++                override fun onStopTrackingTouch(s: SeekBar?) { prefs.edit().putInt(key, progress).apply(); applyEffects(p) }
++            })
++        }
++        val bassLabel = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE) }
++        val volLabel = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE) }
++        box.addView(bassLabel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14) })
++        box.addView(slider(bassLabel, "eq_bass", 1000) { getString(R.string.eq_bass) + ": " + it / 10 + "%" }, LinearLayout.LayoutParams(-1, -2))
++        box.addView(volLabel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(10) })
++        box.addView(slider(volLabel, "eq_vol", 100) { getString(R.string.eq_vol, 100 + it * 2) }, LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.show()
++    }
++
++    // ---- fade out / fade in around the change of song (not an overlap: the old song fades out, the next fades in)
++
++    private fun canAdvanceAfterEnd(): Boolean {
++        if (queueIdx < 0) return false
++        val m = playMode()
++        return when (m) {
++            MODE_ORDER -> queueIdx + 1 < queueUris.size
++            MODE_ALL, MODE_SHUFFLE -> queueUris.size > 1
++            else -> false
++        }
++    }
++
++    private val fadeRun = object : Runnable {
++        override fun run() {
++            val p = player ?: return
++            val f = prefs.getInt("fade_ms", 0)
++            if (f <= 0 || kindNow != FileKind.AUDIO) { p.volume = 1f; return }
++            val d = p.duration
++            var v = 1f
++            if (d > 3L * f) {
++                v = minOf(1f, p.currentPosition.toFloat() / f)
++                if (canAdvanceAfterEnd()) v = minOf(v, (d - p.currentPosition).toFloat() / f)
++            }
++            p.volume = v.coerceIn(0f, 1f)
++            handler.postDelayed(this, 100)
++        }
++    }
++
++    private fun startFade() { handler.removeCallbacks(fadeRun); handler.post(fadeRun) }
++
++    private fun showFadeMenu() {
++        val cur = prefs.getInt("fade_ms", 0)
++        val list = mutableListOf(GlassMenu.Entry(R.drawable.ic_close, getString(R.string.fade_off), false, cur == 0) {
++            prefs.edit().putInt("fade_ms", 0).apply(); startFade() })
++        for (sec in intArrayOf(2, 4, 6)) list.add(GlassMenu.Entry(R.drawable.ic_note, getString(R.string.fade_s, sec), false, cur == sec * 1000) {
++            prefs.edit().putInt("fade_ms", sec * 1000).apply(); startFade() })
++        GlassMenu.show(this, getString(R.string.fade_title), list)
++    }
++
++    // ---- music visualizer (Android's Visualizer on the player's audio session; Android requires the microphone permission for it)
++
++    private var viz: android.media.audiofx.Visualizer? = null
++    private var vizView: VizView? = null
++
++    private class VizView(ctx: android.content.Context, private val dp: Float) : View(ctx) {
++        val mags = FloatArray(24)
++        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6D9BC90.toInt() }
++        override fun onDraw(c: android.graphics.Canvas) {
++            val n = mags.size
++            val w = width.toFloat() / n
++            for (i in 0 until n) {
++                val h = (mags[i].coerceIn(0f, 1f) * height).coerceAtLeast(3 * dp)
++                c.drawRoundRect(i * w + w * 0.2f, height - h, (i + 1) * w - w * 0.2f, height.toFloat(), w * 0.3f, w * 0.3f, paint)
++            }
++        }
++    }
++
++    private fun toggleViz() {
++        if (viz != null) { stopViz(); prefs.edit().putBoolean("viz_on", false).apply(); return }
++        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
++            Toast.makeText(this, R.string.viz_perm, Toast.LENGTH_LONG).show()
++            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 77)
++            return
++        }
++        prefs.edit().putBoolean("viz_on", true).apply()
++        startViz()
++    }
++
++    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
++        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
++        if (requestCode == 77 && grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
++            prefs.edit().putBoolean("viz_on", true).apply(); startViz()
++        }
++    }
++
++    private fun startViz() {
++        val p = player ?: return
++        val root = rootView ?: return
++        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
++        val sid = p.audioSessionId
++        if (sid == 0) return
++        try {
++            val v = android.media.audiofx.Visualizer(sid)
++            v.captureSize = android.media.audiofx.Visualizer.getCaptureSizeRange()[0].coerceAtLeast(256)
++            val view = vizView ?: VizView(this, resources.displayMetrics.density).also {
++                vizView = it
++                root.addView(it, FrameLayout.LayoutParams(px(240), px(80), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(150 + 160) })
++            }
++            view.visibility = View.VISIBLE
++            v.setDataCaptureListener(object : android.media.audiofx.Visualizer.OnDataCaptureListener {
++                override fun onWaveFormDataCapture(vis: android.media.audiofx.Visualizer?, waveform: ByteArray?, samplingRate: Int) {}
++                override fun onFftDataCapture(vis: android.media.audiofx.Visualizer?, fft: ByteArray?, samplingRate: Int) {
++                    if (fft == null) return
++                    val n = view.mags.size
++                    for (i in 0 until n) {
++                        val k = 1 + i * 2
++                        if (2 * k + 1 >= fft.size) break
++                        val re = fft[2 * k].toFloat(); val im = fft[2 * k + 1].toFloat()
++                        val m = Math.sqrt((re * re + im * im).toDouble()).toFloat() / 90f
++                        view.mags[i] = maxOf(m, view.mags[i] * 0.8f)
++                    }
++                    view.postInvalidate()
++                }
++            }, android.media.audiofx.Visualizer.getMaxCaptureRate() / 2, false, true)
++            v.enabled = true
++            viz = v
++        } catch (_: Exception) {
++            Toast.makeText(this, R.string.viz_fail, Toast.LENGTH_LONG).show()
++            viz = null
++        }
++    }
++
++    private fun stopViz() {
++        try { viz?.enabled = false; viz?.release() } catch (_: Exception) {}
++        viz = null
++        vizView?.visibility = View.GONE
++    }
++
++    private fun refreshHeart() {
++        val h = heartView ?: return
++        val on = curUri().isNotEmpty() && Favs.has(this, Uri.parse(curUri()))
++        h.setColorFilter(if (on) 0xFFD9BC90.toInt() else Color.WHITE)
++        h.alpha = if (on) 1f else 0.85f
++        h.contentDescription = getString(if (on) R.string.fav_remove else R.string.fav_add)
++    }
++
++    private fun toggleHeart() {
++        val u = curUri(); if (u.isEmpty()) return
++        val now = Favs.toggle(this, Uri.parse(u))
++        Toast.makeText(this, if (now) R.string.fav_add else R.string.fav_remove, Toast.LENGTH_SHORT).show()
++        refreshHeart()
++    }
++
++    /** The three-dot menu of the now-playing screen: everything that can be done to this song. */
++    private fun showSongMenu() {
++        val u = curUri(); if (u.isEmpty()) return
++        val uri = Uri.parse(u)
++        val fav = Favs.has(this, uri)
++        val entries = listOf(
++            GlassMenu.Entry(R.drawable.ic_heart, getString(if (fav) R.string.fav_remove else R.string.fav_add)) { toggleHeart() },
++            GlassMenu.Entry(R.drawable.ic_note, getString(R.string.pl_add_to)) { addCurrentToPlaylist() },
++            GlassMenu.Entry(R.drawable.ic_share, getString(R.string.menu_share)) { shareCurrent() },
++            GlassMenu.Entry(R.drawable.ic_compass, getString(R.string.topic_set)) { setCurrentTopic() },
++            GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.sleep_timer)) { showSleepMenu() },
++            GlassMenu.Entry(R.drawable.ic_gear, getString(R.string.eq_title)) { showSoundDialog() },
++            GlassMenu.Entry(R.drawable.ic_bolt, getString(if (viz != null) R.string.viz_off else R.string.viz_title)) { toggleViz() },
++            GlassMenu.Entry(R.drawable.ic_replay, getString(R.string.fade_title)) { showFadeMenu() },
++        )
++        GlassMenu.show(this, curName(), entries)
++    }
++
++    private fun addCurrentToPlaylist() {
++        val uri = Uri.parse(curUri())
++        fun done(name: String) {
++            val added = Playlists.add(this, name, uri)
++            Toast.makeText(this, if (added) getString(R.string.pl_added, name) else getString(R.string.pl_already), Toast.LENGTH_SHORT).show()
++        }
++        val entries = Playlists.load(this).map { pl -> GlassMenu.Entry(R.drawable.ic_note, pl.name) { done(pl.name) } } +
++            GlassMenu.Entry(R.drawable.ic_check, getString(R.string.pl_new)) {
++                val field = android.widget.EditText(this).apply {
++                    hint = getString(R.string.pl_name_hint); setSingleLine()
++                    setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
++                }
++                val parts = GlassDialog.build(this, getString(R.string.pl_new), null, getString(android.R.string.ok), {
++                    val n = field.text.toString().trim()
++                    if (n.isEmpty() || !Playlists.create(this, n)) Toast.makeText(this, R.string.pl_name_taken, Toast.LENGTH_SHORT).show()
++                    else done(n)
++                }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
++                parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
++                parts.dialog.show()
++            }
++        GlassMenu.show(this, getString(R.string.pl_add_to), entries)
++    }
++
++    private fun shareCurrent() {
++        try {
++            val send = Intent(Intent.ACTION_SEND).setType("audio/*")
++                .putExtra(Intent.EXTRA_STREAM, Uri.parse(curUri()))
++                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++            startActivity(Intent.createChooser(send, getString(R.string.menu_share)))
++        } catch (_: Exception) {}
++    }
++
++    private fun setCurrentTopic() {
++        val name = curName()
++        val field = android.widget.EditText(this).apply {
++            hint = getString(R.string.topic_hint); setSingleLine()
++            setText(OrganizeStore.manualTopic(this@PlayerActivity, name) ?: "")
++            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
++        }
++        val parts = GlassDialog.build(this, getString(R.string.topic_set), getString(R.string.topic_set_msg),
++            getString(android.R.string.ok), { OrganizeStore.setManualTopic(this, name, field.text.toString()) },
++            getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
++        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.show()
++    }
++
++    private fun showSleepMenu() {
++        val list = mutableListOf<GlassMenu.Entry>()
++        for (m in intArrayOf(10, 15, 30, 45, 60, 90)) list.add(GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.sleep_min, m)) {
++            PlaybackBridge.setSleep(m)
++            Toast.makeText(this, getString(R.string.sleep_set, m), Toast.LENGTH_SHORT).show()
++        })
++        if (PlaybackBridge.sleepEndsAt > 0) list.add(GlassMenu.Entry(R.drawable.ic_close, getString(R.string.sleep_off), true) { PlaybackBridge.setSleep(0) })
++        GlassMenu.show(this, getString(R.string.sleep_timer), list)
++    }
++
++    // ---- queue (up next): tap to play, drag the handle to reorder, swipe left to remove
++
++    private fun syncQueue() {
++        PlaybackBridge.queueUris = queueUris; PlaybackBridge.queueNames = queueNames; PlaybackBridge.queueIdx = queueIdx
++        shuffleLeft.clear(); history.clear()
++        navRefresh()
++    }
++
++    private fun moveQueue(from: Int, to: Int) {
++        if (from == to || from !in queueUris.indices || to !in queueUris.indices) return
++        val u = queueUris.toMutableList(); val n = queueNames.toMutableList()
++        u.add(to, u.removeAt(from)); if (n.size > from) n.add(to.coerceAtMost(n.size), n.removeAt(from))
++        var cur = queueIdx
++        if (from == cur) cur = to
++        else if (from < cur && to >= cur) cur--
++        else if (from > cur && to <= cur) cur++
++        queueUris = u; queueNames = n; queueIdx = cur
++        syncQueue()
++    }
++
++    private fun removeQueue(pos: Int) {
++        if (pos !in queueUris.indices || pos == queueIdx) return
++        val u = queueUris.toMutableList(); val n = queueNames.toMutableList()
++        u.removeAt(pos); if (pos < n.size) n.removeAt(pos)
++        if (pos < queueIdx) queueIdx--
++        queueUris = u; queueNames = n
++        syncQueue()
++    }
++
++    private class QVH(val row: LinearLayout, val img: ImageView, val t: TextView, val handle: ImageView) : RecyclerView.ViewHolder(row)
++
++    private fun showQueue() {
++        val root = rootView ?: return
++        queueSheet?.let { root.removeView(it); queueSheet = null; queueAdapter = null; return }
++        if (queueUris.isEmpty()) { Toast.makeText(this, R.string.queue_none, Toast.LENGTH_LONG).show(); return }
++        val r = px(28).toFloat()
++        val sheet = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL; isClickable = true
++            background = GradientDrawable().apply {
++                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(px(1), 0x44FFFFFF)
++            }
++            setPadding(px(16), px(12), px(16), px(18))
++        }
++        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++        val count = TextView(this).apply { textSize = 13f; setTextColor(0xFFE9DDD0.toInt()) }
++        head.addView(TextView(this).apply {
++            text = getString(R.string.queue_title); textSize = 22f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++        }, LinearLayout.LayoutParams(0, -2, 1f))
++        head.addView(count)
++        head.addView(ImageView(this).apply {
++            setImageResource(R.drawable.ic_close); setColorFilter(Color.WHITE); setPadding(px(10), px(10), px(10), px(10))
++            setOnClickListener { showQueue() }
++        }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
++        sheet.addView(head)
++        fun updCount() { count.text = queueUris.size.toString() }
++        updCount()
++        val rv = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@PlayerActivity); overScrollMode = View.OVER_SCROLL_NEVER }
++        lateinit var touch: ItemTouchHelper
++        val adapter = object : RecyclerView.Adapter<QVH>() {
++            override fun getItemCount() = queueUris.size
++            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): QVH {
++                val img = ImageView(this@PlayerActivity).apply {
++                    scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
++                    setBackgroundResource(R.drawable.tile_orange)
++                }
++                val t = TextView(this@PlayerActivity).apply {
++                    textSize = 15.5f; paint.isFakeBoldText = true; maxLines = 1
++                    ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
++                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
++                }
++                val handle = ImageView(this@PlayerActivity).apply {
++                    setImageResource(R.drawable.ic_order); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
++                }
++                val row = LinearLayout(this@PlayerActivity).apply {
++                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++                    layoutParams = RecyclerView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
++                    setPadding(px(4), px(6), px(4), px(6))
++                }
++                row.addView(img, LinearLayout.LayoutParams(px(54), px(54)))
++                row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(12); marginEnd = px(6) })
++                row.addView(handle, LinearLayout.LayoutParams(px(44), px(44)))
++                return QVH(row, img, t, handle)
++            }
++            override fun onBindViewHolder(h: QVH, pos: Int) {
++                val u = queueUris[pos]
++                val nm = queueNames.getOrNull(pos) ?: ""
++                val cur = pos == queueIdx
++                h.t.text = (if (cur) "\u25B6  " else "") + nm.substringBeforeLast('.', nm)
++                h.t.setTextColor(if (cur) 0xFFD9BC90.toInt() else Color.WHITE)
++                h.row.setBackgroundColor(if (cur) 0x22D9BC90 else 0)
++                h.img.tag = u
++                h.img.setImageDrawable(null)
++                artExec.execute {
++                    val bmp = try { Covers.loadCover(this@PlayerActivity, Uri.parse(u), nm, 160) } catch (_: Exception) { null }
++                    if (bmp != null) runOnUiThread { if (h.img.tag == u) h.img.setImageBitmap(bmp) }
++                }
++                h.row.setOnClickListener { val i = h.bindingAdapterPosition; if (i >= 0) playAt(i, true) }
++                h.row.setOnLongClickListener {
++                    val i = h.bindingAdapterPosition
++                    if (i >= 0) GlassMenu.show(this@PlayerActivity, nm, listOf(
++                        GlassMenu.Entry(R.drawable.ic_next, getString(R.string.queue_play_next)) {
++                            if (i != queueIdx) { val to = if (i > queueIdx) queueIdx + 1 else queueIdx; moveQueue(i, to); notifyDataSetChanged() }
++                        },
++                        GlassMenu.Entry(R.drawable.ic_order, getString(R.string.queue_move_end)) {
++                            if (i != queueIdx) { moveQueue(i, queueUris.size - 1); notifyDataSetChanged() }
++                        },
++                        GlassMenu.Entry(R.drawable.ic_close, getString(R.string.queue_remove), true) {
++                            if (i == queueIdx) Toast.makeText(this@PlayerActivity, R.string.queue_cant_remove, Toast.LENGTH_SHORT).show()
++                            else { removeQueue(i); notifyDataSetChanged(); updCount() }
++                        }))
++                    true
++                }
++                h.handle.setOnTouchListener { _, ev ->
++                    if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) touch.startDrag(h)
++                    false
++                }
++            }
++        }
++        val red = android.graphics.Paint().apply { color = 0x99C4564A.toInt() }
++        touch = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, ItemTouchHelper.LEFT) {
++            override fun isLongPressDragEnabled() = false
++            override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
++                val a = vh.bindingAdapterPosition; val b = target.bindingAdapterPosition
++                if (a < 0 || b < 0) return false
++                moveQueue(a, b); adapter.notifyItemMoved(a, b); return true
++            }
++            override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {
++                val pos = vh.bindingAdapterPosition; if (pos < 0) return
++                if (pos == queueIdx || queueUris.size < 2) {
++                    adapter.notifyItemChanged(pos)
++                    Toast.makeText(this@PlayerActivity, R.string.queue_cant_remove, Toast.LENGTH_SHORT).show()
++                    return
++                }
++                removeQueue(pos); adapter.notifyItemRemoved(pos); updCount()
++            }
++            override fun onChildDraw(c: android.graphics.Canvas, rv: RecyclerView, vh: RecyclerView.ViewHolder, dX: Float, dY: Float, state: Int, active: Boolean) {
++                if (dX < 0) c.drawRect(vh.itemView.right + dX, vh.itemView.top.toFloat(), vh.itemView.right.toFloat(), vh.itemView.bottom.toFloat(), red)
++                super.onChildDraw(c, rv, vh, dX, dY, state, active)
++            }
++        })
++        rv.adapter = adapter
++        touch.attachToRecyclerView(rv)
++        queueAdapter = adapter
++        sheet.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = px(6) })
++        // Bottom row: repeat one, repeat all, shuffle (the open one is filled).
++        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
++        val defs = listOf(Triple(MODE_REPEAT, R.drawable.ic_repeat, R.string.mode_repeat), Triple(MODE_ALL, R.drawable.ic_repeat, R.string.mode_repeat_all),
++            Triple(MODE_SHUFFLE, R.drawable.ic_shuffle, R.string.mode_shuffle))
++        val views = mutableListOf<Pair<Int, LinearLayout>>()
++        fun paintBtns() {
++            val m = playMode()
++            for ((mode, v) in views) {
++                val on = m == mode
++                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) 0xFFD9BC90.toInt() else 0x22FFFFFF) }
++                val fg = if (on) 0xFF2A1F14.toInt() else Color.WHITE
++                (v.getChildAt(0) as ImageView).setColorFilter(fg); (v.getChildAt(1) as TextView).setTextColor(fg)
++            }
++        }
++        for ((mode, ic, lab) in defs) {
++            val v = LinearLayout(this).apply {
++                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
++                setOnClickListener {
++                    savePlayMode(if (playMode() == mode) MODE_ORDER else mode); paintBtns(); modeRefresh()
++                }
++            }
++            v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(20), px(20)))
++            v.addView(TextView(this).apply { text = getString(lab); textSize = 12.5f; maxLines = 1; paint.isFakeBoldText = true },
++                LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
++            views.add(mode to v)
++            btns.addView(v, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
++        }
++        paintBtns()
++        sheet.addView(btns, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
++        queueSheet = sheet
++        root.addView(sheet, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(96) })
++        rv.scrollToPosition((queueIdx - 1).coerceAtLeast(0))
+     }
+ 
+     /** Highlights the current synced line and keeps it in view. */
+@@ -813,10 +1353,12 @@ class PlayerActivity : AppCompatActivity() {
+         times.addView(rem, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+         panel.addView(times)
+ 
+-        val controls = LinearLayout(this).apply {
++        fun row() = LinearLayout(this).apply {
+             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+             layoutDirection = View.LAYOUT_DIRECTION_LTR
+         }
++        val controls = row()
++        val extra = row()
+         var speedIdx = 0
+         val speed = TextView(this).apply {
+             text = "1x"; textSize = 13f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+@@ -827,16 +1369,21 @@ class PlayerActivity : AppCompatActivity() {
+                 text = SPEEDS[speedIdx].toString().removeSuffix(".0") + "x"
+             }
+         }
+-        fun skip(dir: Int): View {
++        fun skip(dir: Int, ms: Long, label: String): View {
+             val f = FrameLayout(this).apply {
+-                setOnClickListener { p.seekTo((p.currentPosition + dir * 10_000L).coerceIn(0, p.duration.coerceAtLeast(0))) }
++                isClickable = true
++                contentDescription = (if (dir > 0) "+" else "-") + label
++                setOnClickListener {
++                    val d = if (p.duration > 0) p.duration else Long.MAX_VALUE
++                    p.seekTo((p.currentPosition + dir * ms).coerceIn(0, d))
++                }
+             }
+             f.addView(ImageView(this).apply {
+                 setImageResource(R.drawable.ic_replay); setColorFilter(Color.WHITE)
+                 scaleX = if (dir > 0) -1f else 1f
+             }, FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+             f.addView(TextView(this).apply {
+-                text = "10"; textSize = 8f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++                text = label; textSize = if (label.length > 2) 7f else 8f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+             }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = px(2) })
+             return f
+         }
+@@ -847,68 +1394,79 @@ class PlayerActivity : AppCompatActivity() {
+                 intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
+         }
+-        var repeat = p.repeatMode == Player.REPEAT_MODE_ONE
+-        val rep = ImageView(this).apply {
+-            setImageResource(R.drawable.ic_repeat)
+-            setColorFilter(if (repeat) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
+-            setPadding(px(6), px(6), px(6), px(6))
+-            setOnClickListener {
+-                repeat = !repeat
+-                p.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+-                setColorFilter(if (repeat) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
+-            }
+-        }
+         fun navBtn(res: Int, desc: Int, pick: () -> Int): ImageView = ImageView(this).apply {
+             setImageResource(res); setColorFilter(Color.WHITE)
+             setPadding(px(7), px(7), px(7), px(7))
+             contentDescription = getString(desc)
+-            setOnClickListener { val i = pick(); if (i >= 0) playAt(i, res == R.drawable.ic_next) }
++            setOnClickListener {
++                if (res == R.drawable.ic_prev && p.currentPosition > 3000) { p.seekTo(0); return@setOnClickListener }
++                val i = pick(); if (i >= 0) playAt(i, res == R.drawable.ic_next)
++            }
+         }
+-        controls.addView(speed, LinearLayout.LayoutParams(0, px(40), 1f))
+-        var prevBtn: ImageView? = null
+-        var nextBtn: ImageView? = null
+-        if (video) {
+-            prevBtn = navBtn(R.drawable.ic_prev, R.string.player_prev) { manualPrev() }
+-            controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
++        val prevBtn = navBtn(R.drawable.ic_prev, R.string.player_prev) { manualPrev() }
++        val nextBtn = navBtn(R.drawable.ic_next, R.string.player_next) { manualNext() }
++        // Shuffle switch: on = random order, off = in order.
++        val shuffleBtn = ImageView(this).apply {
++            setImageResource(R.drawable.ic_shuffle)
++            setPadding(px(8), px(8), px(8), px(8))
++            contentDescription = getString(R.string.mode_shuffle)
+         }
+-        controls.addView(skip(-1), LinearLayout.LayoutParams(0, px(40), 1f))
+-        controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
+-        controls.addView(skip(1), LinearLayout.LayoutParams(0, px(40), 1f))
+-        if (video) {
+-            nextBtn = navBtn(R.drawable.ic_next, R.string.player_next) { manualNext() }
+-            controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
+-            val pb = prevBtn!!; val nb = nextBtn!!
+-            navRefresh = {
+-                // Dimmed when there is nothing before / after in the list the video was opened from.
+-                pb.alpha = if (queueIdx > 0 || history.isNotEmpty()) 1f else 0.35f
+-                nb.alpha = if (queueIdx >= 0 && (queueIdx + 1 < queueUris.size || (playMode() == MODE_SHUFFLE && queueUris.size > 1))) 1f else 0.35f
+-            }
++        // One button for repeat one / in order / repeat all / shuffle / play once, same as the video player had.
++        val cycle = intArrayOf(MODE_ORDER, MODE_ALL, MODE_REPEAT, MODE_SHUFFLE, MODE_ONCE)
++        val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once, R.drawable.ic_repeat)
++        val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once, R.string.mode_repeat_all)
++        val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
++        val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
++        val box = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
++            isClickable = true; isFocusable = true
++        }
++        box.addView(icon, LinearLayout.LayoutParams(px(20), px(20)))
++        box.addView(label, LinearLayout.LayoutParams(-2, -2))
++        fun refreshMode() {
++            val m = playMode()
++            icon.setImageResource(icons[m]); label.setText(labels[m])
++            box.contentDescription = getString(labels[m])
++            shuffleBtn.setColorFilter(if (m == MODE_SHUFFLE) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
++            p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+             navRefresh()
+         }
+-        if (video) {
+-            val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once)
+-            val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once)
+-            val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
+-            val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
+-            val box = LinearLayout(this).apply {
+-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+-                isClickable = true; isFocusable = true
+-            }
+-            box.addView(icon, LinearLayout.LayoutParams(px(20), px(20)))
+-            box.addView(label, LinearLayout.LayoutParams(-2, -2))
+-            fun refreshMode() {
+-                val m = playMode()
+-                icon.setImageResource(icons[m]); label.setText(labels[m])
+-                box.contentDescription = getString(labels[m])
+-                p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+-            }
+-            refreshMode()
+-            box.setOnClickListener { savePlayMode((playMode() + 1) % 4); refreshMode() }
+-            controls.addView(box, LinearLayout.LayoutParams(0, px(40), 1f))
+-        } else {
+-            controls.addView(rep, LinearLayout.LayoutParams(0, px(40), 1f))
++        box.setOnClickListener { savePlayMode(cycle[(cycle.indexOf(playMode()) + 1) % cycle.size]); refreshMode() }
++        shuffleBtn.setOnClickListener { savePlayMode(if (playMode() == MODE_SHUFFLE) MODE_ORDER else MODE_SHUFFLE); refreshMode() }
++        navRefresh = {
++            // Dimmed when there is nothing before / after in the list the file was opened from.
++            prevBtn.alpha = if (queueIdx > 0 || history.isNotEmpty() || p.currentPosition > 3000) 1f else 0.35f
++            val m = playMode()
++            nextBtn.alpha = if (queueIdx >= 0 && (queueIdx + 1 < queueUris.size || ((m == MODE_SHUFFLE || m == MODE_ALL) && queueUris.size > 1))) 1f else 0.35f
++        }
++        // Row 1: shuffle (video) or repeat/mode (songs), previous, play/pause, next, repeat/mode (video) or queue (songs).
++        val queueBtn = ImageView(this).apply {
++            setImageResource(R.drawable.ic_order); setColorFilter(Color.WHITE); setPadding(px(8), px(8), px(8), px(8))
++            contentDescription = getString(R.string.queue_title)
++            setOnClickListener { showQueue() }
++        }
++        controls.addView(if (video) shuffleBtn else box, LinearLayout.LayoutParams(0, px(40), 1f))
++        controls.addView(prevBtn, LinearLayout.LayoutParams(0, px(40), 1f))
++        controls.addView(play, LinearLayout.LayoutParams(px(54), px(54)))
++        controls.addView(nextBtn, LinearLayout.LayoutParams(0, px(40), 1f))
++        controls.addView(if (video) box else queueBtn, LinearLayout.LayoutParams(0, px(40), 1f))
++        modeRefresh = { refreshMode() }
++        // Row 2: speed, 10 minutes back, 10 seconds back, 10 seconds forward, 10 minutes forward, stop.
++        val stop = ImageView(this).apply {
++            setImageResource(R.drawable.ic_close); setColorFilter(Color.WHITE)
++            setPadding(px(9), px(9), px(9), px(9))
++            contentDescription = getString(R.string.bg_stop)
++            setOnClickListener { p.pause(); p.seekTo(0); finish() }
+         }
++        extra.addView(speed, LinearLayout.LayoutParams(0, px(40), 1f))
++        extra.addView(skip(-1, 600_000L, "10m"), LinearLayout.LayoutParams(0, px(40), 1f))
++        extra.addView(skip(-1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
++        extra.addView(skip(1, 10_000L, "10"), LinearLayout.LayoutParams(0, px(40), 1f))
++        extra.addView(skip(1, 600_000L, "10m"), LinearLayout.LayoutParams(0, px(40), 1f))
++        extra.addView(stop, LinearLayout.LayoutParams(0, px(40), 1f))
++        refreshMode()
+         panel.addView(controls, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
++        panel.addView(extra, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
+         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+             .apply { setMargins(px(14), 0, px(14), px(28)) })
+         panelRef = panel
+@@ -989,8 +1547,59 @@ class PlayerActivity : AppCompatActivity() {
+                 p.setPlaybackSpeed(holdPrev)
+                 holdInd.visibility = View.GONE
+             }
++            // Swipe gestures: up/down on the left half = brightness, on the right half = volume, sideways = seek.
++            val gestInd = TextView(this).apply {
++                textSize = 15f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++                setPadding(px(16), px(8), px(16), px(8)); background = glass(18); visibility = View.GONE
++            }
++            root.addView(gestInd, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(160) })
++            val audioMgr = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
++            var gMode = 0
++            var seekStart = 0L
++            var seekTarget = 0L
++            var volAcc = 0f
++            var briNow = -1f
++            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
++            fun endGesture() {
++                if (gMode == 3) p.seekTo(seekTarget)
++                gMode = 0
++                gestInd.animate().cancel()
++                gestInd.animate().alpha(0f).setStartDelay(350).setDuration(200).withEndAction { gestInd.visibility = View.GONE }.start()
++            }
+             val gestures = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+-                override fun onDown(e: android.view.MotionEvent) = true
++                override fun onDown(e: android.view.MotionEvent): Boolean { gMode = 0; return true }
++                override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
++                    if (e1 == null || holding) return false
++                    val mx = e2.x - e1.x; val my = e2.y - e1.y
++                    if (gMode == 0) {
++                        if (Math.abs(mx) > slop * 2 && Math.abs(mx) > Math.abs(my)) { gMode = 3; seekStart = p.currentPosition }
++                        else if (Math.abs(my) > slop * 2) {
++                            gMode = if (e1.x < pv.width / 2f) 1 else 2
++                            briNow = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
++                            volAcc = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()
++                        } else return false
++                        gestInd.animate().cancel(); gestInd.alpha = 1f; gestInd.visibility = View.VISIBLE
++                    }
++                    when (gMode) {
++                        1 -> {
++                            briNow = (briNow + dy / pv.height * 1.3f).coerceIn(0.02f, 1f)
++                            window.attributes = window.attributes.apply { screenBrightness = briNow }
++                            gestInd.text = "\u2600  " + Math.round(briNow * 100) + "%"
++                        }
++                        2 -> {
++                            val max = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
++                            volAcc = (volAcc + dy / pv.height * max * 1.3f).coerceIn(0f, max.toFloat())
++                            audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(volAcc), 0)
++                            gestInd.text = "\u266A  " + Math.round(volAcc * 100f / max) + "%"
++                        }
++                        3 -> {
++                            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
++                            seekTarget = (seekStart + (mx / pv.width * 120_000L).toLong()).coerceIn(0L, dur)
++                            gestInd.text = clock(seekTarget) + "  (" + (if (seekTarget >= seekStart) "+" else "-") + Math.abs((seekTarget - seekStart) / 1000) + " s)"
++                        }
++                    }
++                    return true
++                }
+                 override fun onLongPress(e: android.view.MotionEvent) {
+                     if (holding) return
+                     holding = true
+@@ -1024,7 +1633,7 @@ class PlayerActivity : AppCompatActivity() {
+             })
+             pv.setOnTouchListener { v, ev ->
+                 val handled = gestures.onTouchEvent(ev)
+-                if (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL) endHold()
++                if (ev.action == android.view.MotionEvent.ACTION_UP || ev.action == android.view.MotionEvent.ACTION_CANCEL) { endHold(); if (gMode != 0) endGesture() }
+                 if (ev.action == android.view.MotionEvent.ACTION_UP) v.performClick()
+                 handled
+             }
+@@ -1035,6 +1644,24 @@ class PlayerActivity : AppCompatActivity() {
+         }
+     }
+ 
++    private var topRef: View? = null
++
++    private fun enterPip() {
++        try {
++            val pv = playerView
++            val vs = player?.videoSize
++            val ratio = if (vs != null && vs.width > 0 && vs.height > 0) android.util.Rational(vs.width, vs.height) else android.util.Rational(16, 9)
++            val r = if (ratio.toFloat() > 2.39f || ratio.toFloat() < 0.42f) android.util.Rational(16, 9) else ratio
++            if (pv != null) enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(r).build())
++        } catch (_: Exception) {}
++    }
++
++    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
++        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
++        if (isInPictureInPictureMode) { panelRef?.visibility = View.GONE; topRef?.visibility = View.GONE }
++        else { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
++    }
++
+     override fun onStart() {
+         super.onStart()
+         // Back on screen: the in-app controls take over from the notification.
+@@ -1043,6 +1670,7 @@ class PlayerActivity : AppCompatActivity() {
+     }
+ 
+     override fun onBackPressed() {
++        if (queueSheet != null) { showQueue(); return }
+         if (AppLock.locked()) { moveTaskToBack(true); return }
+         super.onBackPressed()
+     }
+@@ -1055,6 +1683,9 @@ class PlayerActivity : AppCompatActivity() {
+     }
+ 
+     override fun onDestroy() {
++        PlaybackBridge.screenOpen = false
++        stopViz()
++        handler.removeCallbacks(fadeRun)
+         ticker?.let { handler.removeCallbacks(it) }
+         playerView?.player = null
+         // Music (and audio-only video) keeps playing when the screen closes: the mini-player in the Player tab
+@@ -1063,6 +1694,7 @@ class PlayerActivity : AppCompatActivity() {
+         if (!keepPlaying) {
+             stopService(Intent(this, PlaybackService::class.java))
+             PlaybackBridge.player = null
++            PlaybackBridge.releaseEffects()
+             player?.release()
+         }
+         player = null
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 1f4d43c..54772e7 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.12", listOf(R.string.wn_1512_1, R.string.wn_1512_2, R.string.wn_1512_3, R.string.wn_1512_4)),
+         Entry("1.5.9", listOf(R.string.wn_159_1, R.string.wn_159_2, R.string.wn_159_3, R.string.wn_159_4, R.string.wn_159_5)),
+         Entry("1.5.7", listOf(R.string.wn_157_1, R.string.wn_157_2, R.string.wn_157_3, R.string.wn_157_4, R.string.wn_157_5)),
+         Entry("1.5.5", listOf(R.string.wn_155_1, R.string.wn_155_2, R.string.wn_155_3, R.string.wn_155_4)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 9451af7..dee799d 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت المساعدة والأسئلة الشائعة.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع فيدجراب) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، فيدجراب بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). فيدجراب بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه فيدجراب، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى فيدجراب. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: فيدجراب بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. فيدجراب بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. تقدر تحط الملف في فولدر بنفسك من قائمته. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: فيدجراب بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: فيدجراب بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: فيدجراب بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة فيدجراب الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، فيدجراب بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ فيدجراب على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع فيدجراب) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، فيدجراب بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). فيدجراب بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه فيدجراب، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى فيدجراب. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: فيدجراب بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. فيدجراب بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. تقدر تحط الملف في فولدر بنفسك من قائمته. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: فيدجراب بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: فيدجراب بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: فيدجراب بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة فيدجراب الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، فيدجراب بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ فيدجراب على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية فيها قلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة، مشاركة، موضوع، مؤقت النوم، إكولايزر، مرئيات وتلاشي. الأزرار: وضع التكرار (بالترتيب، تكرار الكل، تكرار واحد، عشوائي، مرة واحدة)، السابق، التالي، قايمة التشغيل، السرعة، ١٠ ثواني و١٠ دقايق لقدام وورا، وإيقاف. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأغنية الشغالة مش بتتحذف. مؤقت النوم بيوقف التشغيل بعد الوقت اللي تختاره. الإكولايزر فيه ١٠ إعدادات جاهزة وتعزيز الباص ورافع صوت لحد ٣٠٠٪؛ بيعتمد على التليفون والإعدادات الافتراضية ما بتغيرش الصوت. المرئيات بترسم أعمدة من الموسيقى فوق الغلاف وبتطلب إذن الميكروفون مرة واحدة؛ فيدجراب مش بيسجل. التلاشي بيطفي الأغنية وبيشغل اللي بعدها تدريجياً (٢ أو ٤ أو ٦ ثواني، مقفول افتراضياً)؛ مش تداخل وفيه سكتة قصيرة. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.</string>
+     <string name="more_title">من صنع أحمد</string>
+     <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وفيدجراب واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+@@ -298,10 +298,35 @@
+     <string name="sel_restored">تمت استعادة %1$d</string>
+     <string name="player_audio_only">صوت فقط</string>
+     <string name="player_fullscreen">ملء الشاشة</string>
+-    <string name="mode_repeat">تكرار</string>
++    <string name="mode_repeat">تكرار واحد</string>
+     <string name="mode_order">بالترتيب</string>
+     <string name="mode_shuffle">عشوائي</string>
++    <string name="queue_title">قائمة التشغيل</string>
++    <string name="queue_play_next">شغّل بعدها</string>
++    <string name="queue_move_end">انقل للآخر</string>
++    <string name="queue_remove">احذف من القائمة</string>
++    <string name="queue_cant_remove">مينفعش تحذف الأغنية اللي شغالة</string>
++    <string name="queue_none">الأغنية دي مفتوحة من غير قائمة، فمفيش قائمة تشغيل.</string>
++    <string name="sleep_timer">مؤقت النوم</string>
++    <string name="sleep_off">إلغاء مؤقت النوم</string>
++    <string name="sleep_min">%1$d دقيقة</string>
++    <string name="sleep_set">الموسيقى هتقف بعد %1$d دقيقة</string>
++    <string name="song_options">خيارات الأغنية</string>
++    <string name="eq_title">المعادل ورفع الصوت</string>
++    <string name="eq_preset">النمط: %1$s</string>
++    <string name="eq_bass">تعزيز الباس</string>
++    <string name="eq_vol">رفع الصوت: %1$d%%</string>
++    <string name="eq_unavailable">الموبايل ده ما سمحش بمؤثرات الصوت</string>
++    <string name="viz_title">مؤثر الموسيقى المرئي</string>
++    <string name="viz_off">إيقاف المؤثر المرئي</string>
++    <string name="viz_perm">أندرويد بيطلب إذن الميكروفون علشان يرسم المؤثر المرئي. التطبيق مش بيسجل أي حاجة.</string>
++    <string name="viz_fail">المؤثر المرئي مش متاح على الموبايل ده</string>
++    <string name="fade_title">تلاشي بين الأغاني</string>
++    <string name="fade_off">متوقف</string>
++    <string name="fade_s">%1$d ثواني</string>
++    <string name="pip_label">نافذة</string>
+     <string name="mode_once">مرة واحدة</string>
++    <string name="mode_repeat_all">تكرار الكل</string>
+     <string name="bg_playing">قيد التشغيل</string>
+     <string name="bg_paused">متوقف مؤقتا</string>
+     <string name="bg_pause">إيقاف مؤقت</string>
+@@ -553,4 +578,8 @@
+     <string name="op_stop">إيقاف</string>
+     <string name="op_stopped">اتوقّف</string>
+     <string name="op_busy">في استيراد أو تصدير شغال دلوقتي</string>
++    <string name="wn_1512_1">شاشة تشغيل الموسيقى: قلب، قايمة ثلاث نقط، تكرار الكل، قايمة تشغيل بالسحب، وتقديم أو رجوع ١٠ ثواني و١٠ دقايق.</string>
++    <string name="wn_1512_2">مؤقت النوم، إكولايزر بـ١٠ إعدادات وتعزيز باص، رافع صوت، مرئيات موسيقى وتلاشي بين الأغاني.</string>
++    <string name="wn_1512_3">الفيديو: اسحب للسطوع والصوت والتقديم، وصورة داخل صورة.</string>
++    <string name="wn_1512_4">إصلاحات: القوائم بتكمل تشغيل بعد قفل شاشة المشغل، وشاشة الأغنية بتحدّث الغلاف والاسم والكلمات لما الأغنية تتغير.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 05a1b09..c8e8027 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under Help and FAQ.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to VidGrab) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, VidGrab falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). VidGrab shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into VidGrab; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to VidGrab. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nFOLDERS\nOpen the Player tab and tap Folders. VidGrab sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Put a file in a folder by hand from its menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: VidGrab uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: VidGrab translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: VidGrab packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in VidGrab\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, VidGrab shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star VidGrab on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to VidGrab) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, VidGrab falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). VidGrab shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into VidGrab; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to VidGrab. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nFOLDERS\nOpen the Player tab and tap Folders. VidGrab sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Put a file in a folder by hand from its menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: VidGrab uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: VidGrab translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: VidGrab packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in VidGrab\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, VidGrab shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star VidGrab on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen has a heart (favorite) and a three-dot menu with favorite, add to playlist, share, topic, sleep timer, equalizer, visualizer and fade. Buttons: repeat mode (in order, repeat all, repeat one, shuffle, play once), previous, next, the queue, speed, back or forward 10 seconds and 10 minutes, and stop. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. The playing song cannot be removed. Sleep timer stops playback after the time you pick. Equalizer has 10 presets, bass boost and a volume booster up to 300%; it depends on your phone and the defaults leave the sound untouched. Visualizer draws bars from the music over the cover and asks for the microphone permission once; VidGrab does not record. Fade fades a song out and the next one in (2, 4 or 6 seconds, off by default); it is not an overlap and has a short silence. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. VidGrab is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+@@ -298,10 +298,35 @@
+     <string name="sel_restored">%1$d restored</string>
+     <string name="player_audio_only">Audio only</string>
+     <string name="player_fullscreen">Fullscreen</string>
+-    <string name="mode_repeat">Repeat</string>
++    <string name="mode_repeat">Repeat one</string>
+     <string name="mode_order">In order</string>
+     <string name="mode_shuffle">Shuffle</string>
++    <string name="queue_title">Queue</string>
++    <string name="queue_play_next">Play next</string>
++    <string name="queue_move_end">Move to end</string>
++    <string name="queue_remove">Remove from queue</string>
++    <string name="queue_cant_remove">The song that is playing cannot be removed</string>
++    <string name="queue_none">This song was not opened from a list, so there is no queue.</string>
++    <string name="sleep_timer">Sleep timer</string>
++    <string name="sleep_off">Turn off the sleep timer</string>
++    <string name="sleep_min">%1$d minutes</string>
++    <string name="sleep_set">Music will pause in %1$d minutes</string>
++    <string name="song_options">Song options</string>
++    <string name="eq_title">Equalizer and volume booster</string>
++    <string name="eq_preset">Preset: %1$s</string>
++    <string name="eq_bass">Bass boost</string>
++    <string name="eq_vol">Volume booster: %1$d%%</string>
++    <string name="eq_unavailable">This phone did not allow audio effects</string>
++    <string name="viz_title">Music visualizer</string>
++    <string name="viz_off">Turn off the visualizer</string>
++    <string name="viz_perm">Android asks for the microphone permission to draw the visualizer. The app does not record anything.</string>
++    <string name="viz_fail">The visualizer is not available on this phone</string>
++    <string name="fade_title">Fade between songs</string>
++    <string name="fade_off">Off</string>
++    <string name="fade_s">%1$d seconds</string>
++    <string name="pip_label">PiP</string>
+     <string name="mode_once">Play once</string>
++    <string name="mode_repeat_all">Repeat all</string>
+     <string name="bg_playing">Playing</string>
+     <string name="bg_paused">Paused</string>
+     <string name="bg_pause">Pause</string>
+@@ -553,4 +578,8 @@
+     <string name="op_stop">Stop</string>
+     <string name="op_stopped">Stopped</string>
+     <string name="op_busy">An import or export is already running</string>
++    <string name="wn_1512_1">Music player screen: heart, three-dot menu, repeat all, queue sheet with drag and swipe, and back or forward 10 seconds and 10 minutes.</string>
++    <string name="wn_1512_2">Sleep timer, equalizer with 10 presets and bass boost, volume booster, music visualizer and fade between songs.</string>
++    <string name="wn_1512_3">Video: swipe for brightness, volume and seeking, and Picture-in-Picture.</string>
++    <string name="wn_1512_4">Fixes: playlists keep playing after the player screen closes, and the song screen updates its cover, title and lyrics when the song changes.</string>
+ </resources>

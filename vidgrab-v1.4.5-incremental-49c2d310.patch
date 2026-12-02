@@ -1,0 +1,286 @@
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index aa43eb0..59c6d0f 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -67,7 +67,7 @@ class DownloadService : Service() {
+         }
+         running = true
+         Notifs.ensureChannel(this)
+-        startForeground(NOTIF_ID, Notifs.builder(this).setContentTitle("VidGrab downloading").build())
++        startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("VidGrab downloading").build())
+         acquireWakeLock()
+         val direct = intent.getBooleanExtra(EXTRA_DIRECT, false)
+         cancelRequested = false
+@@ -125,7 +125,7 @@ class DownloadService : Service() {
+                                 ProgressText.line(
+                                     this@DownloadService, name, received, total, t0
+                                 ).take(90)))
+-                            startForeground(NOTIF_ID, Notifs.builder(this@DownloadService)
++                            startForeground(NOTIF_ID, Notifs.progressBuilder(this@DownloadService)
+                                 .setContentTitle("VidGrab downloading")
+                                 .setContentText(batchLabel + "${pct.toInt()}%")
+                                 .setProgress(100, pct.toInt(), total <= 0)
+@@ -232,7 +232,7 @@ class DownloadService : Service() {
+             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
+                 val pct = if (progress < 0) 0f else progress
+                 ProgressBus.post(ProgressBus.State(true, pct, batchLabel + line.take(80)))
+-                val n = Notifs.builder(this)
++                val n = Notifs.progressBuilder(this)
+                     .setContentTitle("VidGrab downloading")
+                     .setContentText(batchLabel + "${pct.toInt()}%")
+                     .setProgress(100, pct.toInt(), false)
+@@ -249,6 +249,9 @@ class DownloadService : Service() {
+                     val req = YoutubeDLRequest(url)
+                     Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                     req.addOption("--no-playlist")
++                    // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
++                    req.addOption("--cache-dir", File(cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath)
++                    req.addOption("--concurrent-fragments", "4")
+                     if (sel != null) req.addOption("-f", sel)
+                     req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
+                     if (audioOnly) {
+@@ -326,6 +329,7 @@ class DownloadService : Service() {
+     }
+ 
+     private fun notifyDone(title: String, text: String) {
++        if (!Notifs.enabled(this, Notifs.KEY_DONE)) return
+         val n = Notifs.builder(this)
+             .setContentTitle(title)
+             .setContentText(text)
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index e1d03ef..8ee0ed2 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -504,7 +504,8 @@ class MainActivity : AppCompatActivity() {
+         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
+         col.addView(big(R.drawable.ic_inbox, R.string.tab_receive) {
+             showOnly(findViewById(R.id.pageReceive))
+-        }, LinearLayout.LayoutParams(-1, -2))
++        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
++        col.addView(big(R.drawable.ic_share, R.string.share_app) { shareApp() }, LinearLayout.LayoutParams(-1, -2))
+         (findViewById<View>(R.id.pageBrowse).parent as android.view.ViewGroup).addView(
+             col, android.view.ViewGroup.LayoutParams(-1, -1))
+         return col
+@@ -624,6 +625,84 @@ class MainActivity : AppCompatActivity() {
+         findViewById<View>(R.id.pageSettings).scrollTo(0, 0)
+     }
+ 
++    /** Settings > Notifications: one switch each for progress, complete and update prompt. */
++    private fun buildNotificationsCard(col: LinearLayout): View {
++        val dp = resources.displayMetrics.density
++        fun px(n: Int) = (n * dp).toInt()
++        val card = com.google.android.material.card.MaterialCardView(this).apply {
++            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
++            radius = 26 * dp
++            visibility = View.GONE
++        }
++        val inner = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL; setPadding(px(18), px(10), px(18), px(14))
++        }
++        fun row(key: String, title: Int, hint: Int) {
++            val line = LinearLayout(this).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = android.view.Gravity.CENTER_VERTICAL
++                setPadding(0, px(10), 0, px(10))
++            }
++            val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++            tx.addView(TextView(this).apply {
++                text = getString(title); textSize = 17f; paint.isFakeBoldText = true
++                setTextColor(Ui.primaryText(this@MainActivity))
++            })
++            tx.addView(TextView(this).apply {
++                text = getString(hint); textSize = 13f
++                setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(2), 0, 0)
++            })
++            line.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(12) })
++            line.addView(androidx.appcompat.widget.SwitchCompat(this).apply {
++                isChecked = Notifs.enabled(this@MainActivity, key)
++                setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
++            })
++            inner.addView(line)
++        }
++        row(Notifs.KEY_PROGRESS, R.string.notif_progress, R.string.notif_progress_hint)
++        row(Notifs.KEY_DONE, R.string.notif_done, R.string.notif_done_hint)
++        row(Notifs.KEY_UPDATE, R.string.notif_update, R.string.notif_update_hint)
++        inner.addView(com.google.android.material.button.MaterialButton(
++            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
++            text = getString(R.string.notif_system)
++            setOnClickListener {
++                try {
++                    startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
++                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
++                } catch (_: Exception) {}
++            }
++        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
++        card.addView(inner)
++        col.addView(card)
++        return card
++    }
++
++    /** Share the installed APK (this phone's build) through the Android share sheet. */
++    private fun shareApp() {
++        toast(getString(R.string.share_app_preparing))
++        lifecycleScope.launch {
++            val uri = withContext(Dispatchers.IO) {
++                try {
++                    val src = java.io.File(applicationInfo.sourceDir)
++                    val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
++                    val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
++                    val out = java.io.File(dir, "VidGrab-" + ver.replace(Regex("[^A-Za-z0-9._-]"), "") + ".apk")
++                    if (!out.exists() || out.length() != src.length()) src.copyTo(out, overwrite = true)
++                    androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", out)
++                } catch (_: Exception) { null }
++            }
++            if (uri == null) { toast(getString(R.string.share_app_fail)); return@launch }
++            val send = Intent(Intent.ACTION_SEND).apply {
++                type = "application/vnd.android.package-archive"
++                putExtra(Intent.EXTRA_STREAM, uri)
++                clipData = ClipData.newRawUri("VidGrab", uri)
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++            }
++            try { startActivity(Intent.createChooser(send, getString(R.string.share_app))) }
++            catch (_: Exception) { toast(getString(R.string.share_app_fail)) }
++        }
++    }
++
+     private fun setupSettingsMenu() {
+         val scroll = findViewById<android.widget.ScrollView>(R.id.pageSettings)
+         val col = scroll.getChildAt(0) as LinearLayout
+@@ -631,18 +710,20 @@ class MainActivity : AppCompatActivity() {
+         val dp = resources.displayMetrics.density
+         fun px(n: Int) = (n * dp).toInt()
+         settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
+-        val cards = (2..8).map { col.getChildAt(it) }
++        val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col)
+         cards.forEach { it.visibility = View.GONE }
+-        // index in the page, title, icon, tile
+-        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int)
++        // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
++        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
+         val groups = listOf(
+-            listOf(Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
++            listOf(Row(-1, R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
++                Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+                 Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
+                 Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
+             listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),
+                 Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
+             listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
+-                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange)))
++                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange),
++                Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue)))
+         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+         // back header, shown only inside a sub-page
+@@ -679,6 +760,7 @@ class MainActivity : AppCompatActivity() {
+                     context.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                     foreground = getDrawable(out.resourceId)
+                     setOnClickListener {
++                        r.action?.let { run -> run(); return@setOnClickListener }
+                         val target = cards[r.card - 2]
+                         settingsMenu?.visibility = View.GONE
+                         settingsTitleViews.forEach { it.visibility = View.GONE }
+diff --git a/android/app/src/main/java/com/vidgrab/app/Notifs.kt b/android/app/src/main/java/com/vidgrab/app/Notifs.kt
+index 586c9d3..6c81be4 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Notifs.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Notifs.kt
+@@ -7,6 +7,16 @@ import androidx.core.app.NotificationCompat
+ 
+ object Notifs {
+     const val CHANNEL_ID = "vidgrab"
++    /** Minimized, silent channel used for the download-progress notification when the user turns it off. */
++    const val QUIET_CHANNEL_ID = "vidgrab_quiet"
++
++    const val KEY_PROGRESS = "notif_progress"
++    const val KEY_DONE = "notif_done"
++    const val KEY_UPDATE = "notif_update"
++
++    /** All three switches default to on. */
++    fun enabled(context: Context, key: String): Boolean =
++        context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean(key, true)
+ 
+     fun ensureChannel(context: Context) {
+         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+@@ -15,8 +25,23 @@ object Notifs {
+                 NotificationChannel(CHANNEL_ID, "VidGrab", NotificationManager.IMPORTANCE_LOW)
+             )
+         }
++        if (manager.getNotificationChannel(QUIET_CHANNEL_ID) == null) {
++            manager.createNotificationChannel(
++                NotificationChannel(QUIET_CHANNEL_ID, "VidGrab (quiet progress)", NotificationManager.IMPORTANCE_MIN)
++            )
++        }
+     }
+ 
+     fun builder(context: Context): NotificationCompat.Builder =
+         NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_download)
++
++    /** Download-progress notification. Android requires one for a background download, so when the
++     *  user turns it off it is not removed, it just moves to the minimized, silent channel. */
++    fun progressBuilder(context: Context): NotificationCompat.Builder {
++        if (enabled(context, KEY_PROGRESS)) return builder(context)
++        return NotificationCompat.Builder(context, QUIET_CHANNEL_ID)
++            .setSmallIcon(android.R.drawable.stat_sys_download)
++            .setPriority(NotificationCompat.PRIORITY_MIN)
++            .setSilent(true)
++    }
+ }
+diff --git a/android/app/src/main/java/com/vidgrab/app/Updater.kt b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+index bfd873a..a6da09e 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Updater.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+@@ -76,6 +76,7 @@ object Updater {
+ 
+     /** Call once from MainActivity.onCreate. Runs once per app process. */
+     fun checkOnOpen(act: AppCompatActivity) {
++        if (!Notifs.enabled(act, Notifs.KEY_UPDATE)) return   // the user turned the update prompt off
+         if (checked) return
+         checked = true
+         act.lifecycleScope.launch {
+diff --git a/android/app/src/main/res/drawable/ic_bell.xml b/android/app/src/main/res/drawable/ic_bell.xml
+new file mode 100644
+index 0000000..3e35d36
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_bell.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.89,2 2,2zM18,16v-5c0,-3.07 -1.64,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.63,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"/></vector>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 9af5263..2c1b5dd 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -228,4 +228,15 @@
+     <string name="tab_share">مشاركة</string>
+     <string name="icon_glass">زجاجي</string>
+     <string name="icon_glass_dark">زجاج دخاني</string>
++    <string name="notif_title">الإشعارات</string>
++    <string name="notif_progress">تقدم التحميل</string>
++    <string name="notif_progress_hint">التقدم أثناء التحميل. أندرويد يطلب إشعارا للتحميل في الخلفية، فلو أوقفته يتحول لإشعار صامت ومصغر.</string>
++    <string name="notif_done">اكتمال التحميل</string>
++    <string name="notif_done_hint">إشعار عند انتهاء الملف.</string>
++    <string name="notif_update">تحديث متاح</string>
++    <string name="notif_update_hint">اسأل عن الإصدارات الجديدة عند فتح التطبيق.</string>
++    <string name="notif_system">إعدادات إشعارات أندرويد</string>
++    <string name="share_app">مشاركة التطبيق</string>
++    <string name="share_app_preparing">جاري تجهيز ملف التطبيق...</string>
++    <string name="share_app_fail">تعذر تجهيز ملف التطبيق.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 55f577b..9cac411 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -228,4 +228,15 @@
+     <string name="tab_share">Share</string>
+     <string name="icon_glass">Glass</string>
+     <string name="icon_glass_dark">Smoke glass</string>
++    <string name="notif_title">Notifications</string>
++    <string name="notif_progress">Download progress</string>
++    <string name="notif_progress_hint">Progress while a download runs. Android needs a notification for background downloads, so when this is off it becomes a silent, minimized one.</string>
++    <string name="notif_done">Download complete</string>
++    <string name="notif_done_hint">A notification when a file finishes.</string>
++    <string name="notif_update">Update available</string>
++    <string name="notif_update_hint">Ask about new versions when the app opens.</string>
++    <string name="notif_system">Android notification settings</string>
++    <string name="share_app">Share the app</string>
++    <string name="share_app_preparing">Preparing the app file...</string>
++    <string name="share_app_fail">Could not prepare the app file.</string>
+ </resources>

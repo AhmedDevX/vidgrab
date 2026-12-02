@@ -1,0 +1,106 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2f3fc3f..8aa5826 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,9 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.4.8
++- "Made by Ahmed" page: Facebook and WhatsApp buttons next to GitHub.
++
+ ## v1.4.7
+ - The quality picker opened from the YouTube tab is now a glass dialog with the Subtitles row. The link is read as soon as the picker opens, and the download reuses it.
+ - Quality rows on the Download page use frosted glass circles.
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index fda73fa..7f98ae6 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -44,6 +44,8 @@ class MainActivity : AppCompatActivity() {
+ 
+     companion object {
+         private const val GITHUB_URL = "https://github.com/AhmedDevX"
++        private const val FACEBOOK_URL = "https://www.facebook.com/share/1Bf8gwKPaJ/"
++        private const val WHATSAPP_URL = "https://wa.me/201280443768"
+         private const val REPO_URL = "https://github.com/AhmedDevX/vidgrab"
+         // ---- Support page details. PLACEHOLDERS: empty values hide the matching button.
+         // These are public in this open-source app; keep them out of README and release notes.
+@@ -271,7 +273,9 @@ class MainActivity : AppCompatActivity() {
+         Updater.checkOnOpen(this)
+ 
+         findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
+-        findViewById<Button>(R.id.githubButton).setOnClickListener { openLink(GITHUB_URL) }
++        findViewById<Button>(R.id.githubButton).setOnClickListener { openInApp(GITHUB_URL, "com.github.android") }
++        findViewById<Button>(R.id.facebookButton).setOnClickListener { openInApp(FACEBOOK_URL, "com.facebook.katana", "com.facebook.lite") }
++        findViewById<Button>(R.id.whatsappButton).setOnClickListener { openInApp(WHATSAPP_URL, "com.whatsapp", "com.whatsapp.w4b") }
+         findViewById<Button>(R.id.starButton).setOnClickListener { openLink(REPO_URL) }
+         findViewById<Button>(R.id.instapayButton).apply {
+             visibility = if (INSTAPAY_IPA.isEmpty() && INSTAPAY_LINK.isEmpty()) View.GONE else View.VISIBLE
+@@ -1296,6 +1300,18 @@ class MainActivity : AppCompatActivity() {
+             .show()
+     }
+ 
++    /** Opens the link straight in the given app when it is installed, otherwise in the browser. */
++    private fun openInApp(url: String, vararg packages: String) {
++        for (pkg in packages) {
++            try {
++                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg))
++                return
++            } catch (_: Exception) {
++            }
++        }
++        openLink(url)
++    }
++
+     private fun openLink(url: String) {
+         try {
+             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index 9d20410..90aeea0 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -937,6 +937,22 @@
+                             android:layout_marginTop="8dp"
+                             android:text="@string/more_github" />
+ 
++                        <Button
++                            android:id="@+id/facebookButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/more_facebook" />
++
++                        <Button
++                            android:id="@+id/whatsappButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/more_whatsapp" />
++
+                         <Button
+                             android:id="@+id/rabtButton"
+                             style="?attr/materialButtonOutlinedStyle"
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index f1b87da..044324d 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -265,4 +265,6 @@
+     <string name="speedtest_need_link">الصق رابط يوتيوب في صفحة التحميل أولا.</string>
+     <string name="speedtest_running">الاختبار شغال، ممكن ياخد دقيقة أو دقيقتين...</string>
+     <string name="speedtest_done">تم. التقرير الكامل اتنسخ: الصقه في رسالة.</string>
++    <string name="more_facebook">فيسبوك</string>
++    <string name="more_whatsapp">واتساب</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ff8c7a8..2c7d39e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -265,4 +265,6 @@
+     <string name="speedtest_need_link">Paste a YouTube link on the Download page first.</string>
+     <string name="speedtest_running">Running the test, this can take a minute or two...</string>
+     <string name="speedtest_done">Done. The full report is copied: paste it in a message.</string>
++    <string name="more_facebook">Facebook</string>
++    <string name="more_whatsapp">WhatsApp</string>
+ </resources>

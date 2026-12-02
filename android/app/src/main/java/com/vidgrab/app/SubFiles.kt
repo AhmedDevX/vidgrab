@@ -55,11 +55,19 @@ object SubFiles {
         return out
     }
 
-    /** The media item with every found .srt attached. The first one is marked default so it shows at once. */
+    /** Settings > Subtitles > "Show subtitles automatically". Off by default: saved captions stay attached to the video
+     *  but are only shown after the user picks one with CC. */
+    const val KEY_SHOW_AUTO = "sub_show_auto"
+    fun showAuto(ctx: Context): Boolean =
+        ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean(KEY_SHOW_AUTO, false)
+
+    /** The media item with every found .srt attached. A caption is marked default (shown at once) only when
+     *  [preferLang] is given (the user just fetched or translated captions) or "Show subtitles automatically" is on. */
     fun mediaItem(ctx: Context, uri: Uri, videoName: String, preferLang: String? = null): MediaItem {
         val subs = find(ctx, videoName)
         if (subs.isEmpty()) return MediaItem.fromUri(uri)
-        val first = subs.indexOfFirst { preferLang != null && it.lang?.let { l -> Subs.base(l) } == preferLang }.let { if (it < 0) 0 else it }
+        val first = if (preferLang == null) { if (showAuto(ctx)) 0 else -1 }
+            else subs.indexOfFirst { it.lang?.let { l -> Subs.base(l) } == preferLang }.let { if (it < 0 && showAuto(ctx)) 0 else it }
         val cfgs = subs.mapIndexed { i, f ->
             MediaItem.SubtitleConfiguration.Builder(f.uri)
                 .setMimeType(MimeTypes.APPLICATION_SUBRIP)

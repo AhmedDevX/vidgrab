@@ -1,0 +1,1645 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7464158..f03e464 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,16 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.4
++- New Player tab (six tabs now): Audio, Video, Shorts, Artists, Albums, Topics, Playlists and Favorites. Artists, albums, topics and playlists open to show their files. The Downloads tab is a plain list again: type chips, search, sort, Trash and selection. The topic keyword editor is at the end of Settings as "Topic words".
++- Help page restyled in the glass look and now covers every feature, including the Player tab.
++- Captions: the .srt saved next to a video is loaded by the player and shown by itself, and a CC button switches language or turns it off. A short message after download says if subtitles were saved or why not.
++- Captions on demand: CC > Captions in another language translates the saved captions on the phone (ML Kit, about 30 MB of language data once, then offline) into a language chosen each time, saves them next to the video and shows them. Speech-to-text is not included.
++- Shorter file names for new downloads (no hashtags, emojis or subscribe lines, about 50 characters).
++- Download notification redesigned: VidGrab colour and icon, progress bar with percent, size, speed and time left.
++- Remaining old-style dialogs and menus (accent colour, icon picker, Settings choice lists, playlist picker, support list, welcome, speed test result, sort menu) now use the glass look.
++- The Made by Ahmed page now shows Rabt (the phone-to-PC link app) with its real icon and a short English and Arabic description.
++
+ ## v1.5.3
+ - "What's new" popup: after an update, the first time the app opens it lists what was added in that version (English and Arabic, glass look, shown once per version).
+ - Fix: the Nearby code dialogs no longer fail to compile (setTextColor on a View).
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 2e92d3d..9b0c5bb 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -148,6 +148,10 @@ dependencies {
+     // no server. The same-Wi-Fi path does not depend on it.
+     implementation("com.google.android.gms:play-services-nearby:19.3.0")
+ 
++    // On-device translation of saved captions (Google ML Kit, free). The language data (about 30 MB each)
++    // is downloaded once; translating then works offline.
++    implementation("com.google.mlkit:translate:17.0.3")
++
+     // QR code generation for the sharing link (Apache-2.0).
+     implementation("com.google.zxing:core:3.5.4")
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/CaptionMaker.kt b/android/app/src/main/java/com/vidgrab/app/CaptionMaker.kt
+new file mode 100644
+index 0000000..203bf20
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/CaptionMaker.kt
+@@ -0,0 +1,94 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.net.Uri
++import com.google.android.gms.tasks.Tasks
++import com.google.mlkit.nl.translate.TranslateLanguage
++import com.google.mlkit.nl.translate.Translation
++import com.google.mlkit.nl.translate.TranslatorOptions
++import com.google.mlkit.common.model.DownloadConditions
++
++/** Translates a saved .srt caption file into another language on the phone (ML Kit on-device translation).
++ *  The language data (about 30 MB per language) is downloaded once; after that it works offline.
++ *  This does NOT turn speech into text: it needs captions that already exist next to the video. */
++object CaptionMaker {
++    class Cue(val timing: String, val text: String)
++
++    /** Languages offered in the chooser (ML Kit codes). */
++    val LANGS = listOf("ar", "en", "fr", "es", "de", "tr", "ru", "it", "pt", "hi", "ur", "fa", "id", "zh", "ja", "ko")
++
++    /** Pure: SRT text to cues (the index lines are dropped, they are renumbered when written). */
++    fun parseSrt(raw: String): List<Cue> {
++        val text = raw.replace("\r\n", "\n").replace('\r', '\n').trimStart('\uFEFF')
++        val out = mutableListOf<Cue>()
++        for (block in text.split(Regex("\n{2,}"))) {
++            val lines = block.trim('\n').split('\n')
++            val t = lines.indexOfFirst { it.contains("-->") }
++            if (t < 0) continue
++            val body = lines.drop(t + 1).joinToString("\n").trim()
++            if (body.isNotEmpty()) out += Cue(lines[t].trim(), body)
++        }
++        return out
++    }
++
++    /** Pure: cues back to SRT text. */
++    fun writeSrt(cues: List<Cue>): String {
++        val sb = StringBuilder()
++        cues.forEachIndexed { i, c -> sb.append(i + 1).append('\n').append(c.timing).append('\n').append(c.text).append("\n\n") }
++        return sb.toString()
++    }
++
++    /** Pure: the language of a caption text when the file name did not say: Arabic script means "ar", else English. */
++    fun guessLang(sample: String): String {
++        val letters = sample.filter { it.isLetter() }
++        if (letters.isEmpty()) return "en"
++        val ar = letters.count { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' }
++        return if (ar * 2 >= letters.length) "ar" else "en"
++    }
++
++    sealed class Result {
++        class Ok(val srt: String) : Result()
++        object NoNetwork : Result()
++        object Failed : Result()
++    }
++
++    /** Runs on a background thread. [source] is the language of [cues] (ML Kit code), [target] the wanted one. */
++    fun translate(cues: List<Cue>, source: String, target: String, cancelled: () -> Boolean): Result {
++        val src = TranslateLanguage.fromLanguageTag(source) ?: return Result.Failed
++        val dst = TranslateLanguage.fromLanguageTag(target) ?: return Result.Failed
++        val tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(dst).build())
++        try {
++            try {
++                Tasks.await(tr.downloadModelIfNeeded(DownloadConditions.Builder().build()))
++            } catch (_: Exception) { return Result.NoNetwork }
++            val out = ArrayList<Cue>(cues.size)
++            for (c in cues) {
++                if (cancelled()) return Result.Failed
++                val t = try { Tasks.await(tr.translate(c.text)) } catch (_: Exception) { c.text }
++                out += Cue(c.timing, t)
++            }
++            return Result.Ok(writeSrt(out))
++        } catch (_: Exception) {
++            return Result.Failed
++        } finally {
++            try { tr.close() } catch (_: Exception) {}
++        }
++    }
++
++    /** Saves the new caption file next to the video as "<video name>.<lang>.srt". True when it was written. */
++    fun save(ctx: Context, videoName: String, lang: String, srt: String): Boolean {
++        return try {
++            val name = videoName.substringBeforeLast('.') + "." + lang + ".srt"
++            val out = SaveTarget.open(ctx, name, "application/x-subrip")
++            try {
++                out.stream.use { it.write(srt.toByteArray(Charsets.UTF_8)) }
++                out.commit()
++                true
++            } catch (e: Exception) { out.abort(); false }
++        } catch (_: Exception) { false }
++    }
++
++    fun readText(ctx: Context, uri: Uri): String? = try {
++        ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
++    } catch (_: Exception) { null }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/DlStats.kt b/android/app/src/main/java/com/vidgrab/app/DlStats.kt
+new file mode 100644
+index 0000000..227f240
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/DlStats.kt
+@@ -0,0 +1,30 @@
++package com.vidgrab.app
++
++/** Reads size, speed and time left out of a yt-dlp progress line such as
++ *  "[download]  45.2% of   27.00MiB at    1.20MiB/s ETA 00:12". Pure (no Android classes). */
++object DlStats {
++    class Stats(val done: String?, val total: String?, val speed: String?, val eta: String?)
++
++    private val RX = Regex("""(\d+(?:\.\d+)?)%\s+of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)(?:\s+at\s+([\d.]+)\s*([KMGT]?i?B)/s)?(?:\s+ETA\s+([\d:]+))?""")
++
++    private fun unit(u: String) = u.replace("iB", "B")
++
++    private fun fmt(n: Double): String = if (n >= 100) "%.0f".format(n) else if (n >= 10) "%.1f".format(n) else "%.2f".format(n)
++
++    fun parse(line: String): Stats? {
++        val m = RX.find(line) ?: return null
++        val pct = m.groupValues[1].toDoubleOrNull() ?: return null
++        val total = m.groupValues[2].toDoubleOrNull() ?: return null
++        val u = unit(m.groupValues[3])
++        val speed = if (m.groupValues[4].isNotEmpty()) fmt(m.groupValues[4].toDouble()) + " " + unit(m.groupValues[5]) + "/s" else null
++        val eta = m.groupValues[6].ifEmpty { null }
++        return Stats(fmt(total * pct / 100.0) + " " + u, fmt(total) + " " + u, speed, eta)
++    }
++
++    fun bytes(n: Long): String = when {
++        n >= 1_000_000_000L -> fmt(n / 1e9) + " GB"
++        n >= 1_000_000L -> fmt(n / 1e6) + " MB"
++        n >= 1_000L -> fmt(n / 1e3) + " KB"
++        else -> "$n B"
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index 7fc0e5e..8cd9280 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -54,6 +54,7 @@ class DownloadService : Service() {
+         @Volatile var subsNote = ""
+         @Volatile var curPhase = 0
+         @Volatile var percent = 0f
++        @Volatile var detail = ""
+         @Volatile var perKbps = 0
+         val ytLog = StringBuilder()
+         val procId get() = "vidgrab-$id"
+@@ -186,15 +187,39 @@ class DownloadService : Service() {
+     private fun notifyProgress(job: Job, pct: Int, indeterminate: Boolean) {
+         val multi = activeJobs.size + synchronized(lock) { pending.size } > 1
+         val shown = if (multi) aggPercent().toInt() else pct
++        val title = if (multi) getString(R.string.notif_dl_title_many, activeJobs.size + synchronized(lock) { pending.size })
++            else getString(R.string.notif_dl_title)
++        val detail = if (multi) multiLine() else job.detail
++        val rv = android.widget.RemoteViews(packageName, R.layout.notif_download)
++        rv.setTextViewText(R.id.notif_title, title)
++        rv.setTextViewText(R.id.notif_pct, if (indeterminate) "" else "$shown%")
++        rv.setProgressBar(R.id.notif_bar, 100, shown, indeterminate)
++        rv.setTextViewText(R.id.notif_detail, detail)
++        rv.setViewVisibility(R.id.notif_detail, if (detail.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
++        val open = android.app.PendingIntent.getActivity(this, 0,
++            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
++            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+         val n = Notifs.progressBuilder(this)
+-            .setContentTitle("VidGrab downloading")
+-            .setContentText(if (multi) multiLine() else job.batchLabel + "$pct%")
++            .setContentTitle(title)
++            .setContentText(if (detail.isBlank()) "$shown%" else "$shown%  \u00b7  $detail")
++            .setStyle(androidx.core.app.NotificationCompat.DecoratedCustomViewStyle())
++            .setCustomContentView(rv)
+             .setProgress(100, shown, indeterminate)
++            .setContentIntent(open)
++            .setOnlyAlertOnce(true)
+             .setOngoing(true)
+             .build()
+         try { startForeground(NOTIF_ID, n) } catch (_: Exception) {}
+     }
+ 
++    /** "12.3 MB / 27 MB  ·  1.2 MB/s  ·  00:12 left" from yt-dlp's progress line; empty when the line has no numbers. */
++    private fun detailFrom(line: String): String? {
++        val st = DlStats.parse(line) ?: return null
++        return listOfNotNull(
++            if (st.done != null && st.total != null) "${st.done} / ${st.total}" else null,
++            st.speed, st.eta?.let { getString(R.string.notif_left, it) }).joinToString("  \u00b7  ")
++    }
++
+     /** Plain direct file link: stream into the chosen folder (a PENDING Downloads entry stays invisible until
+      *  complete; a half file is deleted on failure). */
+     private fun doDirectDownload(job: Job) {
+@@ -232,6 +257,9 @@ class DownloadService : Service() {
+                             val pct = if (total > 0) received * 100f / total else 0f
+                             job.percent = pct
+                             job.curPhase = 1
++                            val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(0.5)
++                            job.detail = (if (total > 0) DlStats.bytes(received) + " / " + DlStats.bytes(total) else DlStats.bytes(received)) +
++                                "  \u00b7  " + DlStats.bytes((received / secs).toLong()) + "/s"
+                             if (activeJobs.size + synchronized(lock) { pending.size } > 1) publish()
+                             else ProgressBus.post(ProgressBus.State(
+                                 true, pct,
+@@ -294,6 +322,10 @@ class DownloadService : Service() {
+             else getString(R.string.dl_done_many, ok, urls.size) +
+                 (if (failed > 0) " " + getString(R.string.dl_n_failed, failed) else "")
+             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
++            if (urls.size == 1 && job.subsNote.isNotBlank()) {
++                val note = job.subsNote.trim()
++                Handler(Looper.getMainLooper()).post { Toast.makeText(applicationContext, note, Toast.LENGTH_LONG).show() }
++            }
+             notifyDone(getString(R.string.dl_complete_title), if (urls.size == 1) lastName else summary)
+         } catch (e: Exception) {
+             if (job.cancelled()) {
+@@ -330,6 +362,7 @@ class DownloadService : Service() {
+                 if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
+                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
+                 job.percent = pct
++                detailFrom(line)?.let { job.detail = it }
+                 publish()
+                 notifyProgress(job, pct.toInt(), false)
+             }
+@@ -424,8 +457,9 @@ class DownloadService : Service() {
+                 runWithFormatFallback()
+             }
+ 
+-            val produced = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
++            val produced0 = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
+                 ?: throw IllegalStateException("No output file produced")
++            val produced = shortenName(produced0, tmpDir)
+             val savedName = copyToDownloads(produced)
+             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url)) } catch (_: Exception) {}
+             if (!audioOnly && subs != null) {
+@@ -520,6 +554,24 @@ class DownloadService : Service() {
+     }
+ 
+     /** A plain reason for the subtitle result, from what yt-dlp printed. */
++    /** Gives the finished file (and the cover, subtitle and lyrics files made with it) a short, readable name.
++     *  Already downloaded files are not touched. If anything fails the original name is kept. */
++    private fun shortenName(file: File, dir: File): File {
++        try {
++            val oldStem = file.nameWithoutExtension
++            val newStem = FileNames.smart(oldStem)
++            if (newStem == oldStem || newStem.isEmpty()) return file
++            var result = file
++            for (f in dir.listFiles() ?: emptyArray()) {
++                if (!f.name.startsWith(oldStem)) continue
++                val target = File(dir, newStem + f.name.substring(oldStem.length))
++                if (target.exists()) continue
++                if (f.renameTo(target) && f == file) result = target
++            }
++            return result
++        } catch (_: Exception) { return file }
++    }
++
+     private fun subsFailReason(log: String): Int {
+         val l = log.lowercase()
+         return when {
+diff --git a/android/app/src/main/java/com/vidgrab/app/FileNames.kt b/android/app/src/main/java/com/vidgrab/app/FileNames.kt
+index 963c378..01d5932 100644
+--- a/android/app/src/main/java/com/vidgrab/app/FileNames.kt
++++ b/android/app/src/main/java/com/vidgrab/app/FileNames.kt
+@@ -25,4 +25,44 @@ object FileNames {
+         val clean = sb.toString().trimEnd(' ', '.', '_', '-')
+         return (if (clean.isEmpty()) "download" else clean) + ext
+     }
++
++    private val CTA = listOf(
++        "don't forget to subscribe", "dont forget to subscribe", "like and subscribe", "like & subscribe",
++        "subscribe to my channel", "subscribe for more", "subscribe now", "subscribe", "follow me", "link in bio", "link in description",
++        "watch till the end", "watch until the end", "watch full video",
++        "\u0644\u0627 \u062a\u0646\u0633\u0649 \u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643", "\u0644\u0627 \u062a\u0646\u0633\u0648\u0627 \u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643",
++        "\u0627\u0634\u062a\u0631\u0643 \u0641\u064a \u0627\u0644\u0642\u0646\u0627\u0629", "\u0627\u0634\u062a\u0631\u0643\u0648\u0627 \u0641\u064a \u0627\u0644\u0642\u0646\u0627\u0629",
++        "\u0627\u0634\u062a\u0631\u0643", "\u0627\u0634\u062a\u0631\u0643\u0648\u0627")
++
++    private fun isEmojiLike(cp: Int): Boolean =
++        cp in 0x1F000..0x1FFFF || cp in 0x2600..0x27BF || cp in 0xFE00..0xFE0F || cp == 0x200D || cp == 0x20E3 ||
++            cp in 0x2B00..0x2BFF || cp in 0x2300..0x23FF || cp in 0xE0000..0xE007F
++
++    /** A short, readable name from a long video title (no extension): drops #hashtags, emojis and
++     *  "subscribe" style call-to-action text, then cuts to about [max] characters on a word boundary.
++     *  Falls back to the original when nothing readable is left. */
++    fun smart(stem: String, max: Int = 50): String {
++        var t = stem
++        t = t.replace(Regex("[#\uFF03][\\p{L}\\p{N}_]+"), " ")
++        val sb = StringBuilder()
++        var i = 0
++        while (i < t.length) {
++            val cp = t.codePointAt(i)
++            if (!isEmojiLike(cp)) sb.appendCodePoint(cp)
++            i += Character.charCount(cp)
++        }
++        t = sb.toString()
++        for (c in CTA) t = t.replace(Regex("(?<!\\p{L})" + Regex.escape(c) + "(?!\\p{L})", RegexOption.IGNORE_CASE), " ")
++        t = t.replace(Regex("[\\s_]+"), " ")
++        t = t.replace(Regex("(\\s*[|/\\-\u2013\u2014:,;!]\\s*){2,}"), " - ")
++        t = t.trim(' ', '-', '|', '/', ':', ',', ';', '!', '.', '\u2013', '\u2014')
++        if (t.length > max) {
++            val cut = t.substring(0, max)
++            val sp = cut.lastIndexOf(' ')
++            t = (if (sp >= 20) cut.substring(0, sp) else cut).trimEnd(' ', '-', '|', '/', ':', ',', ';', '!', '.', '\u2013', '\u2014')
++            // do not leave half of a surrogate pair
++            if (t.isNotEmpty() && Character.isHighSurrogate(t.last())) t = t.dropLast(1)
++        }
++        return if (t.length < 3) stem else t
++    }
+ }
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt b/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
+index c68e155..a574a86 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
+@@ -5,7 +5,7 @@ import android.widget.LinearLayout
+ 
+ /** A glass popup list: each entry has a frosted circle icon, same look as the quality picker. */
+ object GlassMenu {
+-    class Entry(val icon: Int, val label: String, val danger: Boolean = false, val action: () -> Unit)
++    class Entry(val icon: Int, val label: String, val danger: Boolean = false, val selected: Boolean = false, val action: () -> Unit)
+ 
+     fun show(ctx: Context, title: String, entries: List<Entry>) {
+         val parts = GlassDialog.build(ctx, title, null, null, null, null, null)
+@@ -15,7 +15,7 @@ object GlassMenu {
+             val row = QualityPicker.glassRow(ctx, e.icon, e.label, null, titleView = {
+                 if (e.danger) it.setTextColor(0xFFFFB4A8.toInt())
+             })
+-            QualityPicker.setRowStyle(ctx, row, false)
++            QualityPicker.setRowStyle(ctx, row, e.selected)
+             row.setOnClickListener { parts.dialog.dismiss(); e.action() }
+             col.addView(row)
+         }
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index fcc454d..dacca82 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -14,7 +14,6 @@ import android.widget.Button
+ import android.widget.EditText
+ import android.widget.FrameLayout
+ import android.widget.ImageView
+-import android.widget.PopupMenu
+ import android.graphics.Color
+ import android.graphics.drawable.GradientDrawable
+ import android.text.Editable
+@@ -33,8 +32,10 @@ data class LibItem(
+     val saf: Boolean = false,
+ ) { val kind: FileKind get() = FileKind.of(name, mime) }
+ 
+-/** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type. */
+-class LibraryPage(private val context: Context) {
++/** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type.
++ *  With [hub] = true it is the Player tab instead: the same files organised as Audio, Video, Shorts, Favorites,
++ *  Artists, Albums, Playlists and Topics. */
++class LibraryPage(private val context: Context, private val hub: Boolean = false) {
+ 
+     val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+     private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+@@ -76,6 +77,12 @@ class LibraryPage(private val context: Context) {
+     private lateinit var shortBtn: Button
+     private lateinit var favBtn: Button
+     private lateinit var plBtn: Button
++    private lateinit var topicBtn: Button
++
++    private enum class HubView { AUDIO, VIDEO, SHORTS, FAVS, ARTISTS, ALBUMS, TOPICS, PLAYLISTS }
++    private var hubView = HubView.AUDIO
++    private var openKey: String? = null
++    private val hubChips = mutableListOf<Triple<Button, HubView, Int>>()   // accent 0 = round filter chip
+     private lateinit var typeBar: View
+     private lateinit var sortBtn: Button
+     private lateinit var trashBtn: Button
+@@ -148,7 +155,7 @@ class LibraryPage(private val context: Context) {
+     fun build() {
+         val dp = context.resources.displayMetrics.density
+         root.addView(TextView(context).apply {
+-            text = context.getString(R.string.my_files)
++            text = context.getString(if (hub) R.string.tab_player else R.string.my_files)
+             textSize = 32f; paint.isFakeBoldText = true
+             setTextColor(Ui.primaryText(context))
+             setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+@@ -177,7 +184,7 @@ class LibraryPage(private val context: Context) {
+             R.string.lib_all to null, R.string.lib_video to FileKind.VIDEO,
+             R.string.lib_audio to FileKind.AUDIO, R.string.lib_images to FileKind.IMAGE,
+             R.string.lib_other to FileKind.OTHER)
+-        defs.forEach { (res, kind) ->
++        if (!hub) defs.forEach { (res, kind) ->
+             val b = Button(context).apply {
+                 text = context.getString(res)
+                 isAllCaps = false
+@@ -204,8 +211,25 @@ class LibraryPage(private val context: Context) {
+         shortBtn = extraChip { shortsOnly = !shortsOnly; inPlaylists = false; openPlaylist = null; render() }
+         favBtn = extraChip { favOnly = !favOnly; inPlaylists = false; openPlaylist = null; render() }
+         plBtn = extraChip { inPlaylists = !inPlaylists; openPlaylist = null; if (inPlaylists) favOnly = false; render() }
+-        for (b in listOf(shortBtn, favBtn, plBtn)) bar.addView(b, LinearLayout.LayoutParams(
+-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
++        topicBtn = extraChip { sort = if (sort == Sort.TOPIC) Sort.NEWEST else Sort.TOPIC; inPlaylists = false; openPlaylist = null; render() }
++        if (hub) {
++            // Player tab: views of the library. Round chips are plain lists, the tinted square ones are collections.
++            val defsHub = listOf(
++                Triple(HubView.AUDIO, R.string.lib_audio, 0), Triple(HubView.VIDEO, R.string.lib_video, 0),
++                Triple(HubView.SHORTS, R.string.lib_shorts, 0),
++                Triple(HubView.ARTISTS, R.string.hub_artists, 0xFFE58C6A.toInt()),
++                Triple(HubView.ALBUMS, R.string.hub_albums, 0xFF6AA8E5.toInt()),
++                Triple(HubView.TOPICS, R.string.topics_title, 0xFFA48BE0.toInt()),
++                Triple(HubView.PLAYLISTS, R.string.lib_playlists, 0xFF58B8AC.toInt()),
++                Triple(HubView.FAVS, R.string.lib_favorites, 0xFFE0A84A.toInt()))
++            for ((v, res, accent) in defsHub) {
++                val b = extraChip { hubView = v; openKey = null; openPlaylist = null; render() }
++                b.text = context.getString(res)
++                hubChips += Triple(b, v, accent)
++                bar.addView(b, LinearLayout.LayoutParams(
++                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
++            }
++        }
+         typeBar = HorizontalScrollView(context).apply {
+             isHorizontalScrollBarEnabled = false
+             addView(bar)
+@@ -224,22 +248,16 @@ class LibraryPage(private val context: Context) {
+             }
+             setOnClickListener(onClick)
+         }
+-        sortBtn = toolBtn { v ->
+-            PopupMenu(context, v).apply {
+-                menu.add(0, 0, 0, R.string.sort_newest)
+-                menu.add(0, 1, 1, R.string.sort_name)
+-                menu.add(0, 2, 2, R.string.sort_size)
+-                menu.add(0, 3, 3, R.string.sort_type)
+-                menu.add(0, 4, 4, R.string.sort_artist)
+-                menu.add(0, 5, 5, R.string.sort_album)
+-                menu.add(0, 6, 6, R.string.sort_topic)
+-                setOnMenuItemClickListener { m -> sort = Sort.values()[m.itemId]; render(); true }
+-            }.show()
++        sortBtn = toolBtn {
++            val labels = listOf(R.string.sort_newest, R.string.sort_name, R.string.sort_size, R.string.sort_type)
++            GlassMenu.show(context, context.getString(R.string.lib_sort), labels.mapIndexed { i, r ->
++                GlassMenu.Entry(R.drawable.ic_order, context.getString(r), false, Sort.values()[i] == sort) { sort = Sort.values()[i]; render() }
++            })
+         }
+         trashBtn = toolBtn { showTrash = !showTrash; render() }
+         emptyTrashBtn = toolBtn { confirmEmptyTrash() }
+         emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
+-        root.addView(LinearLayout(context).apply {
++        if (!hub) root.addView(LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL
+             setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
+             addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+@@ -355,11 +373,23 @@ class LibraryPage(private val context: Context) {
+         b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+     }
+ 
++    /** Trash, Favorites, Playlists and Topics: a squarer, colour-tinted glass shape so they read apart from the round filter chips. */
++    private fun styleSpecial(b: Button, on: Boolean, dp: Float, accent: Int) {
++        b.alpha = 1f
++        b.background = GradientDrawable().apply {
++            cornerRadius = 10 * dp
++            if (on) { setColor(accent) } else { setColor((accent and 0x00FFFFFF) or 0x26000000) }
++            setStroke((1.5f * dp).toInt().coerceAtLeast(1), accent)
++        }
++        b.setTextColor(if (on) 0xFF2A1F14.toInt() else accent)
++    }
++
+     private fun render() {
+         val dp = context.resources.displayMetrics.density
+         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
+         val sub = MaterialColors.getColor(context,
+             com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
++        if (hub) { renderHub(dp, sub, primary); return }
+         chips.forEach { (b, k) ->
+             val n = filter(items, k).size
+             val base = context.getString(when (k) {
+@@ -372,9 +402,11 @@ class LibraryPage(private val context: Context) {
+         shortBtn.text = context.getString(R.string.lib_shorts) + " " + items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }
+         styleChip(shortBtn, shortsOnly && !inPlaylists, dp)
+         favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + items.count { Favs.has(context, it.uri) }
+-        styleChip(favBtn, favOnly && !inPlaylists, dp)
++        styleSpecial(favBtn, favOnly && !inPlaylists, dp, 0xFFE0A84A.toInt())
+         plBtn.text = context.getString(R.string.lib_playlists) + " " + Playlists.load(context).size
+-        styleChip(plBtn, inPlaylists, dp)
++        styleSpecial(plBtn, inPlaylists, dp, 0xFF58B8AC.toInt())
++        topicBtn.text = "# " + context.getString(R.string.topics_title)
++        styleSpecial(topicBtn, sort == Sort.TOPIC && !inPlaylists, dp, 0xFFA48BE0.toInt())
+         typeBar.visibility = if (showTrash) View.GONE else View.VISIBLE
+         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
+         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
+@@ -383,6 +415,7 @@ class LibraryPage(private val context: Context) {
+             Sort.ARTIST -> R.string.sort_artist; Sort.ALBUM -> R.string.sort_album; Sort.TOPIC -> R.string.sort_topic })
+         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
+             else context.getString(R.string.lib_trash) + " " + trashItems.size
++        styleSpecial(trashBtn, showTrash, dp, 0xFFD9695C.toInt())
+         // Forget selected files that no longer exist (deleted or moved).
+         val existing = (items + trashItems).map { it.uri.toString() }.toSet()
+         selected.retainAll(existing)
+@@ -470,7 +503,7 @@ class LibraryPage(private val context: Context) {
+         }
+     }
+ 
+-    /** Files grouped by topic on their own: only topics that two or more files share get a section; the rest go to "Other". */
++    /** Files grouped by topic on their own: every matched topic gets a section that opens to show its files; the rest go to "Other". */
+     private fun renderTopics(shown: List<LibItem>, dp: Float, sub: Int, primary: Int) {
+         val rules = OrganizeStore.rules(context)
+         val topicOf = shown.associateWith { OrganizeStore.topicOf(context, it, rules) }
+@@ -480,7 +513,7 @@ class LibraryPage(private val context: Context) {
+         for (item in shown) {
+             val t = topicOf[item]
+             val manual = OrganizeStore.manualTopic(context, item.name) != null
+-            if (t != null && (manual || (counts[t] ?: 0) >= 2)) groups.getOrPut(t) { mutableListOf() }.add(item) else other.add(item)
++            if (t != null && (manual || (counts[t] ?: 0) >= 1)) groups.getOrPut(t) { mutableListOf() }.add(item) else other.add(item)
+         }
+         for (t in groups.keys.sortedByDescending { groups.getValue(it).size }) {
+             val gk = "t:$t"
+@@ -538,6 +571,156 @@ class LibraryPage(private val context: Context) {
+         GlassMenu.show(context, context.getString(R.string.pl_add_to), entries)
+     }
+ 
++    // ---- Player tab (hub)
++
++    /** Back press inside the Player tab: close an opened artist, album, topic or playlist first. */
++    fun onBack(): Boolean {
++        if (!hub) return false
++        if (openKey != null || (hubView == HubView.PLAYLISTS && openPlaylist != null)) {
++            openKey = null; openPlaylist = null; render(); return true
++        }
++        return false
++    }
++
++    /** One group of the hub (an artist, an album or a topic): [key] is lower-case, empty = the "unknown" group. */
++    private class Group(val key: String, val title: String, val files: List<LibItem>)
++
++    private fun renderHub(dp: Float, sub: Int, primary: Int) {
++        fun px(n: Int) = (n * dp).toInt()
++        val q = query
++        val base = items.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
++        val favs = Favs.all(context)
++        val audio = base.filter { it.kind == FileKind.AUDIO }
++        val video = base.filter { it.kind == FileKind.VIDEO }
++        // Chips: round for plain lists, tinted square for collections.
++        for ((b, v, accent) in hubChips) {
++            val on = v == hubView
++            if (accent == 0) styleChip(b, on, dp) else styleSpecial(b, on, dp, accent)
++            val label = context.getString(when (v) {
++                HubView.AUDIO -> R.string.lib_audio; HubView.VIDEO -> R.string.lib_video; HubView.SHORTS -> R.string.lib_shorts
++                HubView.ARTISTS -> R.string.hub_artists; HubView.ALBUMS -> R.string.hub_albums; HubView.TOPICS -> R.string.topics_title
++                HubView.PLAYLISTS -> R.string.lib_playlists; HubView.FAVS -> R.string.lib_favorites })
++            b.text = when (v) {
++                HubView.AUDIO -> "$label ${items.count { it.kind == FileKind.AUDIO }}"
++                HubView.VIDEO -> "$label ${items.count { it.kind == FileKind.VIDEO }}"
++                HubView.SHORTS -> "$label ${items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }}"
++                HubView.PLAYLISTS -> "$label ${Playlists.load(context).size}"
++                HubView.FAVS -> "\u2605 $label ${items.count { it.uri.toString() in favs }}"
++                else -> label
++            }
++        }
++        val existing = (items + trashItems).map { it.uri.toString() }.toSet()
++        selected.retainAll(existing)
++        selBar.visibility = if (selecting) View.VISIBLE else View.GONE
++        selCount.text = context.getString(R.string.sel_count, selected.size)
++        selRestoreOrTrash.text = context.getString(R.string.lib_delete)
++        selDeleteForever.visibility = View.GONE
++        typeBar.visibility = View.VISIBLE
++        emptyTrashBtn.visibility = View.GONE
++        showTrash = false
++
++        if (hubView == HubView.PLAYLISTS) { renderPlaylists(dp, sub, primary); return }
++        list.removeAllViews()
++        empty.visibility = View.GONE
++
++        fun rows(files: List<LibItem>, emptyMsg: Int) {
++            shownNow = files
++            if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
++            files.forEach { list.addView(rowFor(it, dp, sub)) }
++        }
++        fun groupsScreen(groups: List<Group>, tile: Int, icon: Int) {
++            val open = openKey?.let { k -> groups.firstOrNull { it.key == k } }
++            if (open != null) {
++                list.addView(TextView(context).apply {
++                    text = "\u2039  " + open.title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
++                    setPadding(px(22), px(12), px(22), px(6))
++                    isClickable = true
++                    setOnClickListener { openKey = null; render() }
++                })
++                rows(open.files, R.string.lib_empty)
++                return
++            }
++            openKey = null
++            shownNow = emptyList()
++            if (groups.isEmpty()) { empty.text = context.getString(R.string.lib_empty); empty.visibility = View.VISIBLE }
++            groups.forEach { g ->
++                val card = MaterialCardView(context).apply {
++                    isClickable = true; isFocusable = true
++                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(5), px(16), px(5)) }
++                    setOnClickListener { openKey = g.key; render() }
++                }
++                val row = LinearLayout(context).apply {
++                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++                    setPadding(px(14), px(14), px(14), px(14))
++                }
++                val t = FrameLayout(context).apply { setBackgroundResource(tile) }
++                t.addView(ImageView(context).apply { setImageResource(icon); setColorFilter(0xFF2A1F14.toInt()) },
++                    FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
++                row.addView(t, LinearLayout.LayoutParams(px(48), px(48)))
++                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
++                tx.addView(TextView(context).apply {
++                    text = g.title; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
++                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
++                })
++                tx.addView(TextView(context).apply { text = context.getString(R.string.pl_count, g.files.size); textSize = 12.5f; setTextColor(sub) })
++                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(12) })
++                card.addView(row)
++                list.addView(card)
++            }
++        }
++        fun ordered(g: List<Group>) = g.sortedWith(compareBy<Group> { it.key.isEmpty() }.thenByDescending { it.files.size }.thenBy { it.title.lowercase() })
++
++        when (hubView) {
++            HubView.AUDIO -> rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
++            HubView.VIDEO -> rows(sorted(video, Sort.NEWEST), R.string.lib_empty)
++            HubView.FAVS -> rows(sorted(base.filter { it.uri.toString() in favs }, Sort.NEWEST), R.string.lib_fav_empty)
++            HubView.SHORTS -> {
++                if (!shortsLoading) {
++                    val vids = items.filter { it.kind == FileKind.VIDEO && !VideoMeta.cached(it) }
++                    if (vids.isNotEmpty()) {
++                        shortsLoading = true
++                        Thread { vids.forEach { VideoMeta.get(context, it) }; ui.post { shortsLoading = false; render() } }.start()
++                    }
++                }
++                rows(sorted(video.filter { VideoMeta.peek(context, it) }, Sort.NEWEST), R.string.lib_shorts_empty)
++            }
++            HubView.ARTISTS, HubView.ALBUMS -> {
++                val byArtist = hubView == HubView.ARTISTS
++                if (!metaLoading && audio.any { !AudioMeta.cached(it) }) {
++                    metaLoading = true
++                    Thread { audio.forEach { AudioMeta.get(context, it) }; ui.post { metaLoading = false; render() } }.start()
++                }
++                val map = linkedMapOf<String, MutableList<LibItem>>()
++                val titles = HashMap<String, String>()
++                for (item in audio) {
++                    val t = AudioMeta.peek(item)
++                    val raw = (if (byArtist) t.artist else t.album)?.trim().orEmpty()
++                    val key = raw.lowercase()
++                    map.getOrPut(key) { mutableListOf() }.add(item)
++                    if (raw.isNotEmpty() && key !in titles) titles[key] = raw
++                }
++                val unknown = context.getString(if (byArtist) R.string.grp_unknown_artist else R.string.grp_unknown_album)
++                groupsScreen(ordered(map.map { (k, v) -> Group(k, if (k.isEmpty()) unknown else titles.getValue(k), sorted(v, Sort.NAME)) }),
++                    if (byArtist) R.drawable.tile_orange else R.drawable.tile_blue, if (byArtist) R.drawable.ic_heart else R.drawable.ic_note)
++            }
++            HubView.TOPICS -> {
++                val rules = OrganizeStore.rules(context)
++                val map = linkedMapOf<String, MutableList<LibItem>>()
++                val titles = HashMap<String, String>()
++                for (item in base.filter { it.kind == FileKind.VIDEO || it.kind == FileKind.AUDIO }) {
++                    val t = OrganizeStore.topicOf(context, item, rules)
++                    val key = t?.trim()?.lowercase().orEmpty()
++                    map.getOrPut(key) { mutableListOf() }.add(item)
++                    if (t != null && key !in titles) titles[key] = t.trim()
++                }
++                val other = context.getString(R.string.grp_other)
++                groupsScreen(ordered(map.map { (k, v) -> Group(k, if (k.isEmpty()) other else titles.getValue(k), sorted(v, Sort.NEWEST)) }),
++                    R.drawable.tile_purple, R.drawable.ic_compass)
++            }
++            HubView.PLAYLISTS -> {}
++        }
++    }
++
+     private fun renderPlaylists(dp: Float, sub: Int, primary: Int) {
+         list.removeAllViews()
+         empty.visibility = View.GONE
+@@ -893,7 +1076,7 @@ class LibraryPage(private val context: Context) {
+             return
+         }
+         // Queue for "auto-play next": the videos in the order currently shown.
+-        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && inPlaylists && openPlaylist != null)) shownNow.filter { v -> v.kind == it.kind } else emptyList()
++        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))) shownNow.filter { v -> v.kind == it.kind } else emptyList()
+         context.startActivity(Intent(context, PlayerActivity::class.java)
+             .setData(it.uri)
+             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 93aa6f8..4a5927c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -161,9 +161,8 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun showIconPicker() {
+         val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }.coerceAtLeast(0)
+-        AlertDialog.Builder(this)
+-            .setTitle(R.string.icon_pick)
+-            .setSingleChoiceItems(iconAliases.map { getString(it.second) }.toTypedArray(), cur) { d, which ->
++        GlassMenu.show(this, getString(R.string.icon_pick), iconAliases.mapIndexed { which, (_, res) ->
++            GlassMenu.Entry(R.drawable.ic_palette, getString(res), false, which == cur) {
+                 // Enable the chosen alias first, then disable the others, so the app always has a launcher icon.
+                 iconAliases.forEachIndexed { i, (n, _) ->
+                     if (i == which) packageManager.setComponentEnabledSetting(
+@@ -176,10 +175,8 @@ class MainActivity : AppCompatActivity() {
+                         PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                 }
+                 Toast.makeText(this, R.string.icon_note, Toast.LENGTH_LONG).show()
+-                d.dismiss()
+             }
+-            .setNegativeButton(android.R.string.cancel, null)
+-            .show()
++        })
+     }
+ 
+     private var dlFolderRefresh: (() -> Unit)? = null
+@@ -196,7 +193,7 @@ class MainActivity : AppCompatActivity() {
+         }
+         DlPrefs.setTreeUri(this, uri.toString())
+         dlFolderRefresh?.invoke()
+-        library?.refresh()
++        refreshLibraries()
+     }
+ 
+     private val pickFiles =
+@@ -305,8 +302,8 @@ class MainActivity : AppCompatActivity() {
+                 (if (WALLET_PROVIDER.isEmpty()) "" else "$WALLET_PROVIDER: ") + WALLET_NUMBER
+             setOnClickListener { supportWallet() }
+         }
+-        // Rabt button: opens the Rabt releases page; falls back to the GitHub profile if RABT_URL is empty.
+-        findViewById<Button>(R.id.rabtButton).setOnClickListener {
++        // Rabt row: opens the Rabt releases page; falls back to the GitHub profile if RABT_URL is empty.
++        findViewById<View>(R.id.rabtButton).setOnClickListener {
+             openLink(if (RABT_URL.isNotEmpty()) RABT_URL else GITHUB_URL)
+         }
+         if (!prefs.getBoolean("welcome_shown", false)) {
+@@ -389,9 +386,10 @@ class MainActivity : AppCompatActivity() {
+         }
+         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
+             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
+-        if (onSendOrReceive) { navBar.select(3); return }   // back to the Share hub
++        if (onSendOrReceive) { navBar.select(4); return }   // back to the Share hub
+         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+         if (onYoutube && youtube?.onBack() == true) return
++        if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
+         if (settingsSub != null) { closeSettingsSub(); return }
+         super.onBackPressed()
+     }
+@@ -508,6 +506,10 @@ class MainActivity : AppCompatActivity() {
+ 
+     private lateinit var navBar: NavBar
+     private var library: LibraryPage? = null
++    private var playerHub: LibraryPage? = null
++
++    /** Refreshes the Downloads list and the Player tab (they show the same files). */
++    private fun refreshLibraries() { library?.refresh(); playerHub?.refresh() }
+ 
+     private lateinit var allPages: List<View>
+ 
+@@ -553,7 +555,8 @@ class MainActivity : AppCompatActivity() {
+         val pageLibrary = findViewById<View>(R.id.pageLibrary)
+         val pageYoutube = findViewById<View>(R.id.pageYoutube)
+         val pageSettings = findViewById<View>(R.id.pageSettings)
+-        allPages = listOf(pageDownload, pageYoutube, pageLibrary, findViewById(R.id.pageBrowse),
++        val pagePlayer = findViewById<View>(R.id.pagePlayer)
++        allPages = listOf(pageDownload, pageYoutube, pageLibrary, pagePlayer, findViewById(R.id.pageBrowse),
+             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
+         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
+         youtube = yt
+@@ -561,10 +564,14 @@ class MainActivity : AppCompatActivity() {
+         val lib = LibraryPage(this).also { it.build() }
+         library = lib
+         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
++        val hubPage = LibraryPage(this, hub = true).also { it.build() }
++        playerHub = hubPage
++        findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage.root)
+         // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
+         navBar = NavBar(this, listOf(
+             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
+             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
++            NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
+             NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
+             NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
+             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
+@@ -572,8 +579,9 @@ class MainActivity : AppCompatActivity() {
+             when (idx) {
+                 0 -> showOnly(pageDownload)
+                 1 -> { showOnly(pageLibrary); library?.refresh() }
+-                2 -> { showOnly(pageYoutube); openYoutubeTab() }
+-                3 -> showOnly(pageShare)
++                2 -> { showOnly(pagePlayer); playerHub?.refresh() }
++                3 -> { showOnly(pageYoutube); openYoutubeTab() }
++                4 -> showOnly(pageShare)
+                 else -> showOnly(pageSettings)
+             }
+         }
+@@ -629,21 +637,19 @@ class MainActivity : AppCompatActivity() {
+         wheel.onChange = { preview.setBackgroundColor(it) }
+         val box = android.widget.LinearLayout(this).apply {
+             orientation = android.widget.LinearLayout.VERTICAL
+-            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
++            setPadding(0, (4 * dp).toInt(), 0, 0)
+             addView(wheel, android.widget.LinearLayout.LayoutParams(-1, -2))
+-            addView(TextView(context).apply { text = getString(R.string.accent_brightness) })
++            addView(TextView(context).apply { text = getString(R.string.accent_brightness); setTextColor(0xFFD9CDBF.toInt()) })
+             addView(seek)
+             addView(preview, android.widget.LinearLayout.LayoutParams(-1, (28 * dp).toInt()))
+         }
+-        AlertDialog.Builder(this)
+-            .setTitle(R.string.accent_title)
+-            .setView(box)
+-            .setPositiveButton(R.string.accent_apply) { _, _ ->
++        val parts = GlassDialog.build(this, getString(R.string.accent_title), null,
++            getString(R.string.accent_apply), {
+                 prefs.edit().putInt("accent_color", wheel.color).putString("theme", "custom").apply()
+                 recreate()
+-            }
+-            .setNegativeButton(android.R.string.cancel, null)
+-            .show()
++            }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
++        parts.body.addView(box, android.widget.LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.show()
+     }
+ 
+     // ---- Settings as a menu of grouped glass cards; each row opens its own sub-page ----
+@@ -794,11 +800,9 @@ class MainActivity : AppCompatActivity() {
+         refresh()
+         b.setOnClickListener {
+             val list = choices()
+-            AlertDialog.Builder(this)
+-                .setTitle(label)
+-                .setItems(list.map { it.first }.toTypedArray()) { _, w -> list[w].second(); refresh() }
+-                .setNegativeButton(android.R.string.cancel, null)
+-                .show()
++            GlassMenu.show(this, getString(label), list.map { c ->
++                GlassMenu.Entry(R.drawable.ic_check, c.first, false, c.first == current()) { c.second(); refresh() }
++            })
+         }
+         inner.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+     }
+@@ -913,7 +917,7 @@ class MainActivity : AppCompatActivity() {
+         }
+         dlFolderRefresh = { refreshFolder() }
+         folderBtn.setOnClickListener { pickDlFolder.launch(null) }
+-        resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); library?.refresh() }
++        resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); refreshLibraries() }
+         refreshFolder()
+         inner.addView(folderBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+         inner.addView(resetBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+@@ -973,13 +977,13 @@ class MainActivity : AppCompatActivity() {
+                     val k = kwF.text.toString().split(',', '\u060C', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                     if (n.isNotEmpty() && k.isNotEmpty()) {
+                         if (cur == null) rules.add(TopicRule(n, k)) else rules[index] = TopicRule(n, k)
+-                        OrganizeStore.saveRules(this, rules); refresh(); library?.refresh()
++                        OrganizeStore.saveRules(this, rules); refresh(); refreshLibraries()
+                     }
+                 }, getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+             parts.body.addView(nameF, LinearLayout.LayoutParams(-1, -2))
+             parts.body.addView(kwF, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
+             if (cur != null) parts.body.addView(GlassDialog.button(this, getString(R.string.lib_delete_forever), false, R.drawable.ic_close) {
+-                rules.removeAt(index); OrganizeStore.saveRules(this, rules); refresh(); library?.refresh(); parts.dialog.dismiss()
++                rules.removeAt(index); OrganizeStore.saveRules(this, rules); refresh(); refreshLibraries(); parts.dialog.dismiss()
+             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
+             parts.dialog.show()
+         }
+@@ -994,7 +998,7 @@ class MainActivity : AppCompatActivity() {
+         inner.addView(outlined(getString(R.string.topic_add)).apply { setOnClickListener { edit(-1) } },
+             LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+         inner.addView(outlined(getString(R.string.topics_reset)).apply {
+-            setOnClickListener { OrganizeStore.resetRules(this@MainActivity); refresh(); library?.refresh() }
++            setOnClickListener { OrganizeStore.resetRules(this@MainActivity); refresh(); refreshLibraries() }
+         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+         return card
+     }
+@@ -1046,10 +1050,15 @@ class MainActivity : AppCompatActivity() {
+                     val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                     cm.setPrimaryClip(android.content.ClipData.newPlainText("VidGrab speed report", report))
+                     isEnabled = true
+-                    AlertDialog.Builder(this@MainActivity)
+-                        .setTitle(R.string.speedtest_btn)
+-                        .setMessage(getString(R.string.speedtest_done) + "\n\n" + report.take(1500))
+-                        .setPositiveButton(android.R.string.ok, null).show()
++                    val parts = GlassDialog.build(this@MainActivity, getString(R.string.speedtest_btn), null,
++                        getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
++                    val tv = TextView(this@MainActivity).apply {
++                        text = getString(R.string.speedtest_done) + "\n\n" + report.take(1500)
++                        textSize = 14f; setTextColor(0xFFD9CDBF.toInt())
++                    }
++                    val sv = android.widget.ScrollView(this@MainActivity).apply { addView(tv) }
++                    parts.body.addView(sv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.5f).toInt()))
++                    parts.dialog.show()
+                 }
+             }
+         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * resources.displayMetrics.density).toInt() })
+@@ -1161,11 +1170,11 @@ class MainActivity : AppCompatActivity() {
+                 Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow),
+                 Row(12, R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green)),
+             listOf(Row(13, R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+-                Row(14, R.string.topics_title, R.drawable.ic_compass, R.drawable.tile_purple),
+                 Row(15, R.string.vault_title, R.drawable.ic_shield, R.drawable.tile_orange),
+                 Row(-1, R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
+                     startActivity(Intent(this, StatusActivity::class.java))
+-                }))
++                },
++                Row(14, R.string.topic_words_title, R.drawable.ic_compass, R.drawable.tile_purple)))
+         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+         // back header, shown only inside a sub-page
+@@ -1434,32 +1443,40 @@ class MainActivity : AppCompatActivity() {
+             val d = Search.formatDuration(h.durationSec)
+             "${i + 1}. ${h.title}" + if (d.isEmpty()) "" else "  ($d)"
+         }.toTypedArray()
+-        val dialog = AlertDialog.Builder(this)
+-            .setTitle(getString(R.string.playlist_found, hits.size))
+-            .setMultiChoiceItems(labels, null, null)
+-            .setPositiveButton(R.string.playlist_download_selected, null)
+-            .setNeutralButton(R.string.playlist_select_all, null)
+-            .setNegativeButton(R.string.playlist_cancel, null)
+-            .create()
+-        dialog.setOnShowListener {
+-            val lv = dialog.listView
+-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+-                val all = lv.checkedItemCount < hits.size
+-                for (i in hits.indices) lv.setItemChecked(i, all)
++        val dp = resources.displayMetrics.density
++        val checked = BooleanArray(hits.size)
++        val parts = GlassDialog.build(this, getString(R.string.playlist_found, hits.size), null,
++            null, null, getString(R.string.playlist_cancel), null)
++        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        val rows = hits.indices.map { i ->
++            QualityPicker.glassRow(this, R.drawable.ic_play, labels[i].toString(), null, titleView = {
++                it.textSize = 14f; it.maxLines = 2; it.ellipsize = android.text.TextUtils.TruncateAt.END
++            }).also { r ->
++                QualityPicker.setRowStyle(this, r, false)
++                r.setOnClickListener { checked[i] = !checked[i]; QualityPicker.setRowStyle(this, r, checked[i]) }
++                col.addView(r)
+             }
+-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+-                val chosen = hits.indices.filter { lv.isItemChecked(it) }.map { hits[it].url }
+-                if (chosen.isEmpty()) {
+-                    toast(getString(R.string.playlist_none_selected))
+-                } else {
+-                    playlistUrl = url
+-                    playlistPicked = chosen
+-                    infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
+-                    dialog.dismiss()
+-                }
++        }
++        val sv = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(col) }
++        parts.body.addView(sv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.45f).toInt()))
++        val all = GlassDialog.button(this, getString(R.string.playlist_select_all), false, R.drawable.ic_check) {
++            val on = checked.any { !it }
++            for (i in hits.indices) { checked[i] = on; QualityPicker.setRowStyle(this, rows[i], on) }
++        }
++        val go = GlassDialog.button(this, getString(R.string.playlist_download_selected), true, R.drawable.ic_download) {
++            val chosen = hits.indices.filter { checked[it] }.map { hits[it].url }
++            if (chosen.isEmpty()) {
++                toast(getString(R.string.playlist_none_selected))
++            } else {
++                playlistUrl = url
++                playlistPicked = chosen
++                infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
++                parts.dialog.dismiss()
+             }
+         }
+-        dialog.show()
++        parts.body.addView(all, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
++        parts.body.addView(go, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
++        parts.dialog.show()
+     }
+ 
+     // ------------------------------------------------------------- help
+@@ -1507,11 +1524,8 @@ class MainActivity : AppCompatActivity() {
+                 } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
+             }
+         }
+-        AlertDialog.Builder(this)
+-            .setTitle(getString(R.string.support_wallet_title, WALLET_PROVIDER, WALLET_NUMBER))
+-            .setItems(items.toTypedArray()) { _, which -> actions[which]() }
+-            .setNegativeButton(R.string.support_wallet_done, null)
+-            .show()
++        GlassMenu.show(this, getString(R.string.support_wallet_title, WALLET_PROVIDER, WALLET_NUMBER),
++            items.mapIndexed { i, label -> GlassMenu.Entry(R.drawable.ic_heart, label) { actions[i]() } })
+     }
+ 
+     /** Opens the link straight in the given app when it is installed, otherwise in the browser. */
+@@ -1534,25 +1548,50 @@ class MainActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** Help / FAQ in the glass look: each block of the help text becomes a card with a gold heading. */
+     private fun showHelp() {
+-        AlertDialog.Builder(this)
+-            .setTitle(R.string.help_title)
+-            .setMessage(R.string.help_body)
+-            .setPositiveButton(R.string.help_close, null)
+-            .show()
++        val dp = resources.displayMetrics.density
++        val parts = GlassDialog.build(this, getString(R.string.help_title), null,
++            getString(R.string.help_close), null, null, null, badge = R.drawable.ic_compass, positiveIcon = R.drawable.ic_check)
++        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        for (block in getString(R.string.help_body).split("\n\n")) {
++            val head = block.substringBefore('\n').trim()
++            val text = block.substringAfter('\n', "").trim()
++            if (head.isEmpty()) continue
++            val card = LinearLayout(this).apply {
++                orientation = LinearLayout.VERTICAL
++                setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
++                background = GradientDrawable().apply {
++                    cornerRadius = 16 * dp; setColor(0x1AFFFFFF); setStroke((1 * dp).toInt().coerceAtLeast(1), 0x33FFFFFF)
++                }
++            }
++            card.addView(TextView(this).apply {
++                this.text = head; textSize = 13.5f; paint.isFakeBoldText = true; letterSpacing = 0.04f
++                setTextColor(0xFFE3C99F.toInt())
++            })
++            if (text.isNotEmpty()) card.addView(TextView(this).apply {
++                this.text = text; textSize = 14f; setTextColor(0xFFD9CDBF.toInt()); setLineSpacing(0f, 1.12f)
++                setPadding(0, (5 * dp).toInt(), 0, 0)
++            })
++            col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
++        }
++        val sv = object : android.widget.ScrollView(this) {
++            override fun onMeasure(w: Int, h: Int) {
++                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec((resources.displayMetrics.heightPixels * 0.62f).toInt(), View.MeasureSpec.AT_MOST))
++            }
++        }
++        sv.isVerticalScrollBarEnabled = false
++        sv.addView(col)
++        parts.body.addView(sv, LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.show()
+     }
+ 
+     private fun showWelcome() {
+-        AlertDialog.Builder(this)
+-            .setTitle(R.string.welcome_title)
+-            .setMessage(R.string.welcome_body)
+-            .setPositiveButton(R.string.welcome_open_help) { _, _ ->
+-                navBar.select(4)   // Settings tab, where the Help card lives
++        GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
++            getString(R.string.welcome_open_help), {
++                navBar.select(5)   // Settings tab, where the Help card lives
+                 showHelp()
+-            }
+-            .setNegativeButton(R.string.welcome_close, null)
+-            .setCancelable(true)
+-            .show()
++            }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
+     }
+ 
+     // ------------------------------------------------------------- download
+@@ -1785,7 +1824,7 @@ class MainActivity : AppCompatActivity() {
+         glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
+         if (s.error != null) showErrorOnce(s.error)
+         library?.showActive(s)
+-        if (s.done) library?.refresh()
++        if (s.done) refreshLibraries()
+     }
+ 
+     private fun showErrorOnce(err: String) {
+diff --git a/android/app/src/main/java/com/vidgrab/app/Notifs.kt b/android/app/src/main/java/com/vidgrab/app/Notifs.kt
+index 6c81be4..d089572 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Notifs.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Notifs.kt
+@@ -33,14 +33,14 @@ object Notifs {
+     }
+ 
+     fun builder(context: Context): NotificationCompat.Builder =
+-        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_download)
++        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(0xFFB98F6A.toInt())
+ 
+     /** Download-progress notification. Android requires one for a background download, so when the
+      *  user turns it off it is not removed, it just moves to the minimized, silent channel. */
+     fun progressBuilder(context: Context): NotificationCompat.Builder {
+         if (enabled(context, KEY_PROGRESS)) return builder(context)
+         return NotificationCompat.Builder(context, QUIET_CHANNEL_ID)
+-            .setSmallIcon(android.R.drawable.stat_sys_download)
++            .setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(0xFFB98F6A.toInt())
+             .setPriority(NotificationCompat.PRIORITY_MIN)
+             .setSilent(true)
+     }
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 28b7fe8..6eddf6b 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -72,7 +72,9 @@ class PlayerActivity : AppCompatActivity() {
+         val label = queueNames.getOrNull(idx) ?: ""
+         nameView?.text = label
+         PlaybackBridge.title = label
+-        p.setMediaItem(MediaItem.fromUri(Uri.parse(queueUris[idx])))
++        autoCaps = false
++        p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
++            else MediaItem.fromUri(Uri.parse(queueUris[idx])))
+         p.prepare()
+         p.playWhenReady = true
+         navRefresh()
+@@ -285,11 +287,109 @@ class PlayerActivity : AppCompatActivity() {
+                 err.visibility = View.VISIBLE
+             }
+         })
+-        p.setMediaItem(MediaItem.fromUri(uri))
++        p.setMediaItem(if (kind == FileKind.VIDEO) SubFiles.mediaItem(this, uri, name) else MediaItem.fromUri(uri))
+         p.prepare()
+         p.playWhenReady = true
+     }
+ 
++    private var autoCaps = false
++
++    /** Glass list of the caption tracks (the .srt files saved next to the video and any embedded ones), plus Off. */
++    private fun showCaptionChooser(p: ExoPlayer) {
++        val groups = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
++        val parts = GlassDialog.build(this, getString(R.string.player_captions),
++            if (groups.isEmpty()) getString(R.string.cap_none_yet) else null, null, null, null, null)
++        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        fun row(label: String, selected: Boolean, action: () -> Unit) {
++            val r = QualityPicker.glassRow(this, R.drawable.ic_file, label, null)
++            QualityPicker.setRowStyle(this, r, selected)
++            r.setOnClickListener { parts.dialog.dismiss(); action() }
++            col.addView(r)
++        }
++        row(getString(R.string.player_captions_off), groups.none { it.isSelected }) {
++            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
++        }
++        groups.forEachIndexed { i, g ->
++            val f = g.getTrackFormat(0)
++            val label = f.label ?: f.language?.let { Subs.languageName(it) } ?: getString(R.string.player_captions_n, i + 1)
++            row(label, g.isSelected) {
++                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
++                    .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
++            }
++        }
++        // Translate the saved captions into any language, on the phone.
++        val tr = QualityPicker.glassRow(this, R.drawable.ic_globe, getString(R.string.cap_translate), getString(R.string.cap_translate_sub))
++        QualityPicker.setRowStyle(this, tr, true)
++        tr.setOnClickListener { parts.dialog.dismiss(); startTranslate(p) }
++        col.addView(tr)
++        parts.body.addView(col)
++        parts.dialog.show()
++    }
++
++    private var translateCancelled = false
++
++    /** Captions on demand: pick a language, translate the saved .srt on the phone, save it next to the video and show it. */
++    private fun startTranslate(p: ExoPlayer) {
++        val videoName = (queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME)) ?: return
++        val uri = if (queueIdx >= 0 && queueIdx < queueUris.size) Uri.parse(queueUris[queueIdx]) else (intent.data ?: return)
++        val found = SubFiles.find(this, videoName)
++        if (found.isEmpty()) {
++            GlassDialog.build(this, getString(R.string.cap_translate), getString(R.string.cap_no_source),
++                getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check).dialog.show()
++            return
++        }
++        // The caption file to translate: the original (auto) one when there is one, else the first.
++        val src = found.firstOrNull { it.lang?.endsWith("-orig", true) == true } ?: found.first()
++        val srcLangFile = src.lang?.let { Subs.base(it) }
++        val have = found.mapNotNull { it.lang?.let { l -> Subs.base(l) } }.toSet()
++        GlassMenu.show(this, getString(R.string.cap_pick_lang), CaptionMaker.LANGS.filter { it != srcLangFile }.map { code ->
++            GlassMenu.Entry(R.drawable.ic_globe, Subs.languageName(code) + if (code in have) "  \u2713" else "") {
++                if (code in have) reloadCaptions(p, videoName, uri, code)
++                else runTranslate(p, videoName, uri, src, srcLangFile, code)
++            }
++        })
++    }
++
++    private fun runTranslate(p: ExoPlayer, videoName: String, uri: Uri, src: SubFiles.Found, srcLangFile: String?, target: String) {
++        translateCancelled = false
++        val parts = GlassDialog.build(this, getString(R.string.cap_working_title), getString(R.string.cap_working_msg),
++            null, null, getString(android.R.string.cancel), { translateCancelled = true }, cancelable = false)
++        parts.dialog.show()
++        Thread {
++            val raw = CaptionMaker.readText(this, src.uri)
++            val cues = raw?.let { CaptionMaker.parseSrt(it) }.orEmpty()
++            val result = if (cues.isEmpty()) CaptionMaker.Result.Failed else {
++                val from = srcLangFile ?: CaptionMaker.guessLang(cues.take(30).joinToString(" ") { it.text })
++                CaptionMaker.translate(cues, from, target) { translateCancelled }
++            }
++            val saved = (result as? CaptionMaker.Result.Ok)?.let { CaptionMaker.save(this, videoName, target, it.srt) } ?: false
++            handler.post {
++                try { parts.dialog.dismiss() } catch (_: Exception) {}
++                if (isFinishing || isDestroyed || translateCancelled) return@post
++                if (saved) {
++                    android.widget.Toast.makeText(this, getString(R.string.cap_done, Subs.languageName(target)), android.widget.Toast.LENGTH_LONG).show()
++                    reloadCaptions(p, videoName, uri, target)
++                } else if (result is CaptionMaker.Result.NoNetwork) {
++                    android.widget.Toast.makeText(this, R.string.cap_fail_net, android.widget.Toast.LENGTH_LONG).show()
++                } else {
++                    android.widget.Toast.makeText(this, R.string.cap_fail, android.widget.Toast.LENGTH_LONG).show()
++                }
++            }
++        }.start()
++    }
++
++    /** Puts the video back on screen at the same second, with the chosen caption language on. */
++    private fun reloadCaptions(p: ExoPlayer, videoName: String, uri: Uri, lang: String) {
++        val pos = p.currentPosition
++        val wasPlaying = p.playWhenReady
++        autoCaps = true
++        p.setMediaItem(SubFiles.mediaItem(this, uri, videoName, lang), pos)
++        p.prepare()
++        p.playWhenReady = wasPlaying
++    }
++
+     private fun topBarParams() = FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+         .apply { setMargins(px(14), px(40), px(14), 0) }
+ 
+@@ -360,6 +460,28 @@ class PlayerActivity : AppCompatActivity() {
+                 }
+             }
+             (top as LinearLayout).addView(toggle, LinearLayout.LayoutParams(px(44), px(44)))
++            // Captions: the .srt saved next to the video shows by itself; CC lets the user switch or turn them off.
++            val cc = TextView(this).apply {
++                text = "CC"; textSize = 13f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
++                setTextColor(Color.WHITE); contentDescription = getString(R.string.player_captions)
++                setOnClickListener { showCaptionChooser(p) }
++            }
++            top.addView(cc, LinearLayout.LayoutParams(px(44), px(44)))
++            pv.subtitleView?.setFractionalTextSize(0.055f)
++            p.addListener(object : Player.Listener {
++                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
++                    val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
++                    // A video with embedded captions but no default flag: turn the first on once, the user can switch off.
++                    if (!autoCaps && text.isNotEmpty()) {
++                        autoCaps = true
++                        if (text.none { it.isSelected }) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++                            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
++                            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
++                    }
++                    cc.setTextColor(if (text.any { it.isSelected }) 0xFFD9BC90.toInt() else Color.WHITE)
++                    cc.alpha = if (text.isEmpty()) 0.45f else 1f
++                }
++            })
+         }
+         if (!video) buildCover(root, name)
+         buildPanel(root, p, video, pv, top)
+diff --git a/android/app/src/main/java/com/vidgrab/app/SubFiles.kt b/android/app/src/main/java/com/vidgrab/app/SubFiles.kt
+new file mode 100644
+index 0000000..d808fdb
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/SubFiles.kt
+@@ -0,0 +1,72 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.net.Uri
++import android.provider.DocumentsContract
++import android.provider.MediaStore
++import androidx.media3.common.C
++import androidx.media3.common.MediaItem
++import androidx.media3.common.MimeTypes
++
++/** Finds the .srt files saved next to a video ("<video name>.<lang>.srt") so the player can offer them as captions. */
++object SubFiles {
++    class Found(val uri: Uri, val lang: String?)
++
++    /** Pure: the language part of "<stem>.<lang>.srt", or null when the name has none. */
++    fun langOf(videoName: String, srtName: String): String? {
++        val stem = videoName.substringBeforeLast('.')
++        if (!srtName.startsWith("$stem.", ignoreCase = true) || !srtName.endsWith(".srt", ignoreCase = true)) return null
++        val mid = srtName.substring(stem.length + 1, srtName.length - 4)
++        return mid.ifBlank { null }
++    }
++
++    fun belongs(videoName: String, srtName: String): Boolean {
++        val stem = videoName.substringBeforeLast('.')
++        return srtName.endsWith(".srt", ignoreCase = true) &&
++            (srtName.equals("$stem.srt", ignoreCase = true) || srtName.startsWith("$stem.", ignoreCase = true))
++    }
++
++    fun find(ctx: Context, videoName: String): List<Found> {
++        val out = mutableListOf<Found>()
++        try {
++            val tree = DlPrefs.treeUri(ctx)?.let { Uri.parse(it) }
++            if (tree != null) {
++                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
++                ctx.contentResolver.query(children, arrayOf(
++                    DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
++                    null, null, null)?.use { c ->
++                    while (c.moveToNext()) {
++                        val nm = c.getString(1) ?: continue
++                        if (belongs(videoName, nm)) out += Found(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), langOf(videoName, nm))
++                    }
++                }
++            }
++            ctx.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
++                arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME),
++                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
++                arrayOf("Download/VidGrab%", "%.srt"), null)?.use { c ->
++                while (c.moveToNext()) {
++                    val nm = c.getString(1) ?: continue
++                    if (belongs(videoName, nm)) out += Found(
++                        android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)), langOf(videoName, nm))
++                }
++            }
++        } catch (_: Exception) {}
++        return out
++    }
++
++    /** The media item with every found .srt attached. The first one is marked default so it shows at once. */
++    fun mediaItem(ctx: Context, uri: Uri, videoName: String, preferLang: String? = null): MediaItem {
++        val subs = find(ctx, videoName)
++        if (subs.isEmpty()) return MediaItem.fromUri(uri)
++        val first = subs.indexOfFirst { preferLang != null && it.lang?.let { l -> Subs.base(l) } == preferLang }.let { if (it < 0) 0 else it }
++        val cfgs = subs.mapIndexed { i, f ->
++            MediaItem.SubtitleConfiguration.Builder(f.uri)
++                .setMimeType(MimeTypes.APPLICATION_SUBRIP)
++                .apply { f.lang?.let { setLanguage(it); setLabel(Subs.languageName(it)) } }
++                .setSelectionFlags(if (i == first) C.SELECTION_FLAG_DEFAULT else 0)
++                .build()
++        }
++        return MediaItem.Builder().setUri(uri).setSubtitleConfigurations(cfgs).build()
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index c910d1f..2ee4e1d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.4", listOf(R.string.wn_154_1, R.string.wn_154_2, R.string.wn_154_3, R.string.wn_154_4, R.string.wn_154_5, R.string.wn_154_6, R.string.wn_154_7, R.string.wn_154_8, R.string.wn_154_9)),
+         Entry("1.5.3", listOf(R.string.wn_153_1)),
+         Entry("1.5.2", listOf(
+             R.string.wn_152_1, R.string.wn_152_2, R.string.wn_152_3, R.string.wn_152_4, R.string.wn_152_5,
+diff --git a/android/app/src/main/res/drawable/ic_rabt.xml b/android/app/src/main/res/drawable/ic_rabt.xml
+new file mode 100644
+index 0000000..a102869
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_rabt.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Rabt app icon, copied from the Rabt repo (AhmedDevX/rapt, android/app/src/main/res/drawable/ic_launcher.xml) -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#14171C" android:pathData="M0,0h108v108h-108z" />
++    <path android:fillColor="#4F9CFF" android:pathData="M30,38a10,10 0 1,1 20,0a10,10 0 1,1 -20,0z" />
++    <path android:fillColor="#4F9CFF" android:pathData="M58,70a10,10 0 1,1 20,0a10,10 0 1,1 -20,0z" />
++    <path android:strokeColor="#43C476" android:strokeWidth="6" android:strokeLineCap="round"
++        android:pathData="M48,44 L60,64" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_stat_vidgrab.xml b/android/app/src/main/res/drawable/ic_stat_vidgrab.xml
+new file mode 100644
+index 0000000..4583060
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_stat_vidgrab.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z"/></vector>
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index 90aeea0..404b8f7 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -244,6 +244,12 @@
+             android:layout_height="match_parent"
+             android:visibility="gone" />
+ 
++        <FrameLayout
++            android:id="@+id/pagePlayer"
++            android:layout_width="match_parent"
++            android:layout_height="match_parent"
++            android:visibility="gone" />
++
+         <!-- ============================= BROWSE ============================= -->
+         <FrameLayout
+             android:id="@+id/pageBrowse"
+@@ -953,13 +959,53 @@
+                             android:layout_marginTop="8dp"
+                             android:text="@string/more_whatsapp" />
+ 
+-                        <Button
++                        <LinearLayout
+                             android:id="@+id/rabtButton"
+-                            style="?attr/materialButtonOutlinedStyle"
+                             android:layout_width="match_parent"
+                             android:layout_height="wrap_content"
+                             android:layout_marginTop="8dp"
+-                            android:text="@string/more_rabt" />
++                            android:background="?attr/selectableItemBackground"
++                            android:clickable="true"
++                            android:focusable="true"
++                            android:gravity="center_vertical"
++                            android:orientation="horizontal"
++                            android:padding="10dp">
++
++                            <com.google.android.material.card.MaterialCardView
++                                android:layout_width="52dp"
++                                android:layout_height="52dp"
++                                app:cardCornerRadius="14dp"
++                                app:cardElevation="0dp">
++
++                                <ImageView
++                                    android:layout_width="match_parent"
++                                    android:layout_height="match_parent"
++                                    android:importantForAccessibility="no"
++                                    android:src="@drawable/ic_rabt" />
++                            </com.google.android.material.card.MaterialCardView>
++
++                            <LinearLayout
++                                android:layout_width="0dp"
++                                android:layout_height="wrap_content"
++                                android:layout_marginStart="12dp"
++                                android:layout_weight="1"
++                                android:orientation="vertical">
++
++                                <TextView
++                                    android:layout_width="wrap_content"
++                                    android:layout_height="wrap_content"
++                                    android:text="@string/more_rabt"
++                                    android:textAppearance="?attr/textAppearanceTitleMedium"
++                                    android:textStyle="bold" />
++
++                                <TextView
++                                    android:layout_width="match_parent"
++                                    android:layout_height="wrap_content"
++                                    android:layout_marginTop="2dp"
++                                    android:text="@string/more_rabt_desc"
++                                    android:textAppearance="?attr/textAppearanceBodySmall" />
++                            </LinearLayout>
++                        </LinearLayout>
+                     </LinearLayout>
+                 </com.google.android.material.card.MaterialCardView>
+ 
+diff --git a/android/app/src/main/res/layout/notif_download.xml b/android/app/src/main/res/layout/notif_download.xml
+new file mode 100644
+index 0000000..745cf19
+--- /dev/null
++++ b/android/app/src/main/res/layout/notif_download.xml
+@@ -0,0 +1,52 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingTop="2dp"
++    android:paddingBottom="4dp">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/notif_title"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:ellipsize="end"
++            android:maxLines="1"
++            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />
++
++        <TextView
++            android:id="@+id/notif_pct"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="8dp"
++            android:maxLines="1"
++            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
++            android:textStyle="bold" />
++    </LinearLayout>
++
++    <ProgressBar
++        android:id="@+id/notif_bar"
++        style="?android:attr/progressBarStyleHorizontal"
++        android:layout_width="match_parent"
++        android:layout_height="6dp"
++        android:layout_marginTop="6dp"
++        android:layout_marginBottom="6dp"
++        android:max="100"
++        android:progressBackgroundTint="#44B98F6A"
++        android:progressTint="#B98F6A" />
++
++    <TextView
++        android:id="@+id/notif_detail"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:ellipsize="end"
++        android:maxLines="1"
++        android:textAppearance="@android:style/TextAppearance.Material.Notification" />
++</LinearLayout>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 3c0fb7e..b74fe7d 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -154,11 +154,12 @@
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت المساعدة والأسئلة الشائعة.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع VidGrab) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، VidGrab بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). VidGrab بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى VidGrab. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ VidGrab على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع VidGrab) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، VidGrab بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). VidGrab بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى VidGrab. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك. الأزرار المستديرة: صوت وفيديو وشورتس بتعرض قايمة. الأزرار المربعة الملونة بتفتح مجموعات: الفنانين والألبومات والمواضيع وقوائم التشغيل والمفضلة. اضغط على فنان أو ألبوم أو موضوع أو قايمة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالمواضيع\nافتح تبويب المشغل واضغط المواضيع. كل موضوع كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. VidGrab بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في قسم أخرى. تقدر تحدد الموضوع بنفسك من قائمة الملف. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nقبل تحميل فيديو، اضغط على صف الترجمة علشان تختار لغة (ترجمة حقيقية أو تلقائية أو مترجمة تلقائيا). بيتحفظ ملف srt جنب الفيديو، وممكن كمان يتدمج جواه حسب اختيارك في الإعدادات > الترجمة. لما الفيديو يشتغل الترجمة بتظهر لوحدها. اضغط CC في المشغل علشان تغير اللغة أو توقفها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية واختار لغة: VidGrab بيترجم الترجمة المحفوظة على موبايلك (بيانات اللغة حوالي 30 ميجا بتتحمل مرة واحدة، بعد كده بتشتغل من غير إنترنت) وبيعرض النتيجة. الفيديو لازم يكون ليه ترجمة محفوظة، وتحويل الكلام لنص مش متاح لسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة VidGrab الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، VidGrab بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ VidGrab على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
+     <string name="more_title">من صنع أحمد</string>
+     <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وVidGrab واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+-    <string name="more_rabt">جرب Rabt: اربط موبايلك بالكمبيوتر</string>
++    <string name="more_rabt">Rabt</string>
++    <string name="more_rabt_desc">اربط موبايلك بكمبيوتر ويندوز على نفس شبكة الواي فاي: حافظة، ملاحظات، ملفات، ميديا وتحكم عن بعد. مجاني، من غير حساب ولا سيرفر.</string>
+     <string name="link_open_failed">تعذر فتح الرابط</string>
+     <string name="tab_youtube">يوتيوب</string>
+     <string name="yt_home">الرئيسية</string>
+@@ -428,7 +429,7 @@
+     <string name="wn_153_1">النافذة دي: بعد كل تحديث، VidGrab بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.</string>
+     <string name="wn_152_1">الإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض، وحد للسرعة، وواي فاي بس.</string>
+     <string name="wn_152_2">صفحة التحميلات: غيّر أسماء الملفات، حط مفضلة، اعمل قوائم تشغيل، وفلتر الشورتس.</string>
+-    <string name="wn_152_3">رتّب حسب الفنان أو الألبوم أو الموضوع. المواضيع بتتجمع بالكلمات وتقدر تعدلها من الإعدادات > المواضيع.</string>
++    <string name="wn_152_3">الفنان والألبوم والموضوع في تبويب المشغل. عدّل كلمات المواضيع من الإعدادات > كلمات المواضيع.</string>
+     <string name="wn_152_4">الخزنة المحمية: انقل ملفات من التحميلات لخزنة خاصة بتتفتح بقفل التطبيق.</string>
+     <string name="wn_152_5">حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظها.</string>
+     <string name="wn_152_6">قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.</string>
+@@ -438,4 +439,34 @@
+     <string name="wn_152_10">العناوين الطويلة (عربي، إيموجي، هاشتاج) مبقتش بتبوّظ اسم الملف.</string>
+     <string name="wn_152_11">تحميلات الصوت بتحفظ دلوقتي وسوم الفنان والألبوم لما الموقع يوفرها.</string>
+     <string name="wn_152_12">رسائل التأكيد بقت بشكل الزجاج، وشريط التحديد بقى أوضح.</string>
++    <string name="player_captions">الترجمة</string>
++    <string name="player_captions_off">إيقاف</string>
++    <string name="player_captions_n">ترجمة %1$d</string>
++    <string name="player_no_captions">الفيديو ده مفيهوش ترجمة. اختار الترجمة قبل ما تحمّل.</string>
++    <string name="topic_words_title">كلمات المواضيع</string>
++    <string name="wn_154_1">تبويب المشغل الجديد: ملفاتك منظمة صوت وفيديو وشورتس وفنانين وألبومات ومواضيع وقوائم تشغيل ومفضلة. اضغط على فنان أو ألبوم أو موضوع أو قايمة علشان تتفتح.</string>
++    <string name="wn_154_2">صفحة المساعدة بقت بشكل الزجاج، وبقت بتشرح كل المميزات.</string>
++    <string name="wn_154_3">الترجمة: ملف srt المحفوظ مع الفيديو بيظهر في المشغل لوحده. اضغط CC لتغيير اللغة أو الإيقاف. ورسالة واضحة بتقولك الترجمة اتحفظت ولا لأ.</string>
++    <string name="wn_154_4">التحميلات الجديدة بتاخد اسم ملف قصير ومقروء من غير هاشتاجات أو إيموجي أو جمل اشترك.</string>
++    <string name="wn_154_5">التحميلات رجعت قايمة نضيفة. المحذوفات ومجموعات المشغل ليهم شكل مربع ملون مختلف.</string>
++    <string name="notif_dl_title">جاري التحميل</string>
++    <string name="notif_dl_title_many">جاري تحميل %1$d فيديو</string>
++    <string name="notif_left">باقي %1$s</string>
++    <string name="tab_player">المشغل</string>
++    <string name="hub_artists">الفنانين</string>
++    <string name="hub_albums">الألبومات</string>
++    <string name="wn_154_6">إشعار التحميل اتغير: ألوان التطبيق، شريط تقدم بالنسبة والحجم والسرعة والوقت المتبقي.</string>
++    <string name="wn_154_7">كل النوافذ والقوايم بقت بشكل الزجاج.</string>
++    <string name="cap_translate">ترجمة بلغة تانية</string>
++    <string name="cap_translate_sub">ترجم الترجمة المحفوظة على موبايلك</string>
++    <string name="cap_none_yet">الفيديو ده لسه مفيهوش ترجمة.</string>
++    <string name="cap_no_source">مفيش ترجمة محفوظة علشان تتترجم. اختار الترجمة قبل ما تحمّل، أو حمّل الفيديو بالترجمة. تحويل الكلام لنص لسه مش موجود في VidGrab.</string>
++    <string name="cap_pick_lang">ترجم الترجمة إلى</string>
++    <string name="cap_working_title">بنجهز الترجمة</string>
++    <string name="cap_working_msg">بنجيب بيانات اللغة (مرة واحدة، محتاج إنترنت) وبنترجم. سيب التطبيق مفتوح.</string>
++    <string name="cap_fail_net">مقدرناش نجيب بيانات اللغة. اتصل بالإنترنت وجرب تاني.</string>
++    <string name="cap_fail">مقدرناش نترجم الترجمة دي.</string>
++    <string name="cap_done">الترجمة جاهزة: %1$s</string>
++    <string name="wn_154_8">ترجمة عند الطلب: في المشغل اضغط CC واختار لغة تانية. الترجمة المحفوظة بتتترجم على موبايلك وبتظهر فورا.</string>
++    <string name="wn_154_9">صفحة Made by Ahmed بقت تعرض تطبيق Rabt اللي بيربط الموبايل بالكمبيوتر، مع الأيقونة ووصف قصير.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/ids.xml b/android/app/src/main/res/values/ids.xml
+index d62b9ff..e024e16 100644
+--- a/android/app/src/main/res/values/ids.xml
++++ b/android/app/src/main/res/values/ids.xml
+@@ -3,6 +3,7 @@
+     <item name="nav_download" type="id" />
+     <item name="nav_youtube" type="id" />
+     <item name="nav_library" type="id" />
++    <item name="nav_player" type="id" />
+     <item name="nav_browse" type="id" />
+     <item name="nav_send" type="id" />
+     <item name="nav_receive" type="id" />
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 142f339..6feab58 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -154,11 +154,12 @@
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under Help and FAQ.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to VidGrab) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, VidGrab falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). VidGrab shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to VidGrab. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nSUPPORT\nThe Support card in Settings has a button to star VidGrab on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to VidGrab) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, VidGrab falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). VidGrab shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to VidGrab. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files. Round chips: Audio, Video and Shorts show a list. The coloured square chips open collections: Artists, Albums, Topics, Playlists and Favorites. Tap an artist, album, topic or playlist to open it and see its files, and press back to return.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nTOPICS\nOpen the Player tab and tap Topics. Each topic is a card: tap it to open and see its files. VidGrab matches words from the title, so a file with none of the words stays in Other. Set a topic by hand from a file\'s menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nBefore downloading a video, tap the subtitles row to pick a language (real subtitles, auto-generated, or auto-translated). A .srt file is saved next to the video, and can also be embedded, depending on your Settings > Subtitles choice. When the video plays, the captions show by themselves. Tap CC in the player to switch language or turn them off. To get another language at any time, tap CC, then Captions in another language, and choose one: VidGrab translates the saved captions on your phone (language data of about 30 MB is downloaded once, then it works offline) and shows the result. The video needs saved captions for this; turning speech into text is not available yet. After a download a short message says if the subtitles were saved or why not.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in VidGrab\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, VidGrab shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star VidGrab on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. VidGrab is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+-    <string name="more_rabt">Try Rabt: connect your phone and PC</string>
++    <string name="more_rabt">Rabt</string>
++    <string name="more_rabt_desc">Link your phone and Windows PC over the same Wi-Fi: clipboard, notes, files, media and remote control. Free, no account, no cloud.</string>
+     <string name="link_open_failed">Could not open the link</string>
+     <string name="tab_youtube">YouTube</string>
+     <string name="yt_home">Home</string>
+@@ -388,7 +389,7 @@
+     <string name="topic_set_msg">Put this file in a topic folder. Leave empty to let VidGrab decide.</string>
+     <string name="topic_hint">Topic, for example Gym</string>
+     <string name="topics_title">Topics</string>
+-    <string name="topics_intro">In Downloads, sort by Topic and videos with the same topic group together on their own. VidGrab matches these words against the title and the tags the site gave. It reads words only: it does not understand the video, so a file with none of the words stays in Other. Edit the words to fit you.</string>
++    <string name="topics_intro">Open the Player tab and tap Topics to see files grouped by topic. VidGrab matches these words against the title and the tags the site gave. It reads words only: it does not understand the video, so a file with none of the words stays in Other. Edit the words to fit you.</string>
+     <string name="topic_add">Add a topic</string>
+     <string name="topic_edit">Edit topic</string>
+     <string name="topic_name_hint">Topic name</string>
+@@ -428,7 +429,7 @@
+     <string name="wn_153_1">This popup: after an update, VidGrab shows what was added once, the first time you open it.</string>
+     <string name="wn_152_1">Settings > Downloads: choose the download folder, how many downloads run at once, a speed limit, and Wi-Fi only.</string>
+     <string name="wn_152_2">Downloads page: rename files, mark favorites, make your own playlists, and filter Shorts.</string>
+-    <string name="wn_152_3">Sort by Artist, Album or Topic. Topics group by words, and you can edit the words in Settings > Topics.</string>
++    <string name="wn_152_3">Sort by Artist, Album or Topic in the Player tab. Edit the topic words in Settings > Topic words.</string>
+     <string name="wn_152_4">Protected vault: move files out of Downloads into a private vault opened with your app lock.</string>
+     <string name="wn_152_5">WhatsApp statuses: see statuses you viewed in WhatsApp and save them.</string>
+     <string name="wn_152_6">App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.</string>
+@@ -438,4 +439,34 @@
+     <string name="wn_152_10">Long titles (Arabic, emojis, hashtags) no longer break the file name.</string>
+     <string name="wn_152_11">Audio downloads now save artist and album tags when the site gives them.</string>
+     <string name="wn_152_12">Confirmations use the glass look, and the selection bar is clearer.</string>
++    <string name="player_captions">Captions</string>
++    <string name="player_captions_off">Off</string>
++    <string name="player_captions_n">Captions %1$d</string>
++    <string name="player_no_captions">This video has no captions. Pick subtitles before you download.</string>
++    <string name="topic_words_title">Topic words</string>
++    <string name="wn_154_1">New Player tab: your files organised as Audio, Video, Shorts, Artists, Albums, Topics, Playlists and Favorites. Tap an artist, album, topic or playlist to open it.</string>
++    <string name="wn_154_2">Help page restyled in the glass look, and it now covers every feature.</string>
++    <string name="wn_154_3">Captions: the .srt saved with a video shows in the player by itself. Tap CC to switch language or turn it off. A clear message says if subtitles were saved.</string>
++    <string name="wn_154_4">New downloads get a short, readable file name without hashtags, emojis or subscribe lines.</string>
++    <string name="wn_154_5">Downloads is back to a clean list. Trash and the Player collections have their own tinted square look.</string>
++    <string name="notif_dl_title">Downloading</string>
++    <string name="notif_dl_title_many">Downloading %1$d videos</string>
++    <string name="notif_left">%1$s left</string>
++    <string name="tab_player">Player</string>
++    <string name="hub_artists">Artists</string>
++    <string name="hub_albums">Albums</string>
++    <string name="wn_154_6">Download notification redesigned: app colour, progress bar with percent, size, speed and time left.</string>
++    <string name="wn_154_7">All dialogs and lists now use the glass look.</string>
++    <string name="cap_translate">Captions in another language</string>
++    <string name="cap_translate_sub">Translate the saved captions on your phone</string>
++    <string name="cap_none_yet">This video has no captions yet.</string>
++    <string name="cap_no_source">There are no saved captions to translate. Pick subtitles before you download, or download the video with subtitles. Turning speech into text is not part of VidGrab yet.</string>
++    <string name="cap_pick_lang">Translate captions into</string>
++    <string name="cap_working_title">Making captions</string>
++    <string name="cap_working_msg">Getting the language data (once, needs internet) and translating. Keep the app open.</string>
++    <string name="cap_fail_net">Could not get the language data. Connect to the internet and try again.</string>
++    <string name="cap_fail">Could not translate these captions.</string>
++    <string name="cap_done">Captions ready: %1$s</string>
++    <string name="wn_154_8">Captions on demand: in the player tap CC, then choose another language. The saved captions are translated on your phone and shown at once.</string>
++    <string name="wn_154_9">The Made by Ahmed page now shows Rabt, the app that links your phone and PC, with its icon and a short description.</string>
+ </resources>

@@ -1,0 +1,250 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index aaa5c4e..1c6ca3c 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -94,11 +94,16 @@ jobs:
+           sdkmanager --list_installed | head -40 || true
+ 
+       - name: Build APKs
++        env:
++          # Repository variable (Settings > Secrets and variables > Actions > Variables): SHA-256 of the release
++          # certificate. Empty = the app's startup certificate check stays off.
++          CERT_SHA: ${{ vars.VIDGRAB_CERT_SHA256 }}
+         run: |
+           set -o pipefail
+           chmod +x android/gradlew
+           cd android
+           ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a"
++          if [ -n "$CERT_SHA" ]; then ARGS="$ARGS -PvidgrabCertSha256=$CERT_SHA"; fi
+           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+             CODE="${GITHUB_REF_NAME#v}"
+             case "$CODE" in ''|*[!0-9]*) CODE=2 ;; esac
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b5552f6..6f13eba 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,11 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.35
++
++- Release builds use R8 shrink + rename and resource shrinking (rules in `android/app/proguard-rules.pro`); debug builds are unchanged
++- Startup certificate check (`CertCheck.kt`): when CI passes `-PvidgrabCertSha256=<SHA-256 of the release certificate>`, a copy signed with a different certificate shows a notice and closes. Off when the fingerprint is empty, in debug builds, and whenever the certificate cannot be read; steps in `docs/RELEASE_BUILD.md`
++
+ ## v1.5.34
+ 
+ - Delta (small) updates: the updater looks for `delta-from-<installed version>-phone-64bit.vgd` (or 32bit) on the release, downloads only it, rebuilds the new APK from the installed one on the phone, checks SHA-256 of the base and of the result, and falls back to the full APK download on any mismatch, missing file, split install or error
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index fcee525..8411110 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -29,6 +29,12 @@ android {
+         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
+         versionName = (project.findProperty("vidgrabVersionName") as String?)
+             ?.removePrefix("v") ?: "0.1.0"
++        // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
++        // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
++        // certificate check is off, so nothing can lock a normal build out.
++        val certSha = ((project.findProperty("vidgrabCertSha256") as String?) ?: "")
++            .replace(":", "").replace(" ", "").lowercase()
++        resValue("string", "release_cert_sha256", certSha)
+     }
+ 
+     // Per-architecture APKs so phones download a small APK instead of the
+@@ -100,7 +106,9 @@ android {
+ 
+     buildTypes {
+         release {
+-            isMinifyEnabled = false
++            // R8 shrink + rename (release only; debug builds stay unshrunk). Rules: proguard-rules.pro.
++            isMinifyEnabled = true
++            isShrinkResources = true
+             proguardFiles(
+                 getDefaultProguardFile("proguard-android-optimize.txt"),
+                 "proguard-rules.pro"
+diff --git a/android/app/proguard-rules.pro b/android/app/proguard-rules.pro
+index 8e0b0e9..71e0379 100644
+--- a/android/app/proguard-rules.pro
++++ b/android/app/proguard-rules.pro
+@@ -1,4 +1,27 @@
+-# VidGrab keeps minification off for now (see app/build.gradle.kts).
+-# Rules live here for when it is enabled.
++# R8 is on for release builds. These rules keep what is reached by name at run time.
++# Keep line numbers so a crash report can still be read.
++-keepattributes SourceFile,LineNumberTable,Signature,*Annotation*,InnerClasses,EnclosingMethod
++-renamesourcefileattribute SourceFile
++
++# Download engine (yt-dlp + ffmpeg wrapper): reads JSON into its own classes and starts native code by name.
+ -keep class com.yausername.** { *; }
++-keep class com.fasterxml.jackson.** { *; }
++-dontwarn com.fasterxml.jackson.**
++
++# Embedded HTTP server for sharing.
+ -keep class fi.iki.elonen.** { *; }
++
++# Bouncy Castle builds the device TLS certificate through providers looked up by name.
++-keep class org.bouncycastle.** { *; }
++-dontwarn org.bouncycastle.**
++
++# Kotlin enums used as saved settings keep their constant names.
++-keepclassmembers enum * { public static **[] values(); public static ** valueOf(java.lang.String); }
++
++# Optional classes some libraries mention but the app does not ship.
++-dontwarn javax.naming.**
++-dontwarn org.slf4j.**
++-dontwarn javax.annotation.**
++-dontwarn org.apache.commons.**
++-dontwarn org.ietf.jgss.**
++-dontwarn java.lang.management.**
+diff --git a/android/app/src/main/java/com/vidgrab/app/CertCheck.kt b/android/app/src/main/java/com/vidgrab/app/CertCheck.kt
+new file mode 100644
+index 0000000..e10f45b
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/CertCheck.kt
+@@ -0,0 +1,49 @@
++package com.vidgrab.app
++
++import android.app.AlertDialog
++import android.content.Context
++import android.content.pm.ApplicationInfo
++import android.content.pm.PackageManager
++import java.security.MessageDigest
++
++/**
++ * Startup self-check: the installed app must carry the project's own release certificate.
++ * It is off (always passes) when no fingerprint was built in (local and debug builds), when the app is
++ * debuggable, and whenever the certificate cannot be read, so it never locks out a normal install.
++ * It only closes the app on a definite mismatch. This is a deterrent against casual repackaged copies,
++ * not a hard protection: anyone who edits the app can also remove this check.
++ */
++object CertCheck {
++    /** True when the app is a repackaged copy: a fingerprint is built in and none of the signers matches it. */
++    fun repackaged(ctx: Context): Boolean = try {
++        val expected = ctx.getString(R.string.release_cert_sha256).replace(":", "").replace(" ", "").lowercase()
++            .split(",").map { it.trim() }.filter { it.length == 64 }
++        if (expected.isEmpty()) false
++        else if (ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) false
++        else {
++            val info = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
++            val signers = if (info == null) null else if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
++            if (signers == null || signers.isEmpty()) false
++            else {
++                // The current signer is the last of the history; with several signers every one must be ours.
++                val check = if (info!!.hasMultipleSigners()) signers.toList() else listOf(signers.last())
++                !check.all { s ->
++                    val h = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
++                    h in expected
++                }
++            }
++        }
++    } catch (_: Throwable) { false }
++
++    /** Shows the notice and closes the app when it is closed. */
++    fun showAndClose(act: android.app.Activity) {
++        try {
++            AlertDialog.Builder(act)
++                .setTitle(R.string.cert_bad_title)
++                .setMessage(R.string.cert_bad_body)
++                .setCancelable(false)
++                .setPositiveButton(android.R.string.ok) { _, _ -> act.finishAndRemoveTask() }
++                .show()
++        } catch (_: Throwable) { act.finishAndRemoveTask() }
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 62dad1a..b6f1bdf 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -333,6 +333,7 @@ class MainActivity : AppCompatActivity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         applyTheme()
+         super.onCreate(savedInstanceState)
++        if (CertCheck.repackaged(this)) { blockedCopy = true; CertCheck.showAndClose(this); return }   // unofficial repackaged copy
+         setContentView(R.layout.activity_main)
+         restyleXmlButtons(findViewById(android.R.id.content))
+ 
+@@ -479,8 +480,11 @@ class MainActivity : AppCompatActivity() {
+         }
+     }
+ 
++    private var blockedCopy = false   // set when CertCheck closed an unofficial copy: the rest of the screen was never built
++
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
++        if (blockedCopy) return
+         handleIntent(intent)
+     }
+ 
+@@ -514,6 +518,7 @@ class MainActivity : AppCompatActivity() {
+     }
+ 
+     override fun onBackPressed() {
++        if (blockedCopy) { finishAndRemoveTask(); return }
+         if (AppLock.locked()) { moveTaskToBack(true); return }
+         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
+         if (onBrowse) {
+@@ -2121,7 +2126,7 @@ class MainActivity : AppCompatActivity() {
+      *  so this runs when the window gains focus. */
+     override fun onWindowFocusChanged(hasFocus: Boolean) {
+         super.onWindowFocusChanged(hasFocus)
+-        if (!hasFocus || !autoPasteEnabled()) return
++        if (blockedCopy || !hasFocus || !autoPasteEnabled()) return
+         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+         val text = try {
+             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index b531263..3e06dcc 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -18,6 +18,7 @@ object WhatsNew {
+         Entry("1.5.32", listOf(R.string.wn_1532_1)),
+         Entry("1.5.33", listOf(R.string.wn_1533_1, R.string.wn_1533_2, R.string.wn_1533_3, R.string.wn_1533_4)),
+         Entry("1.5.34", listOf(R.string.wn_1534_1)),
++        Entry("1.5.35", listOf(R.string.wn_1535_1)),
+         Entry("1.5.31", listOf(R.string.wn_1531_1)),
+         Entry("1.5.30", listOf(R.string.wn_1530_1, R.string.wn_1530_2, R.string.wn_1530_3)),
+         Entry("1.5.29", listOf(R.string.wn_1529_1, R.string.wn_1529_2, R.string.wn_1529_3)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 8d995b1..3fa59e5 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -754,4 +754,7 @@
+     <string name="wn_1533_3">مركز المساعدة بقى اسمه الأسئلة والتحديثات، وجواه الدليل وشوف فيه تحديث وإيه الجديد.</string>
+     <string name="wn_1533_4">الشريط السفلي بقى مستطيل زجاجي بحواف مدورة ماشي مع الثيم بدل الشريط الأسود الصلب.</string>
+     <string name="wn_1534_1">التحديثات ممكن تبقى صغيرة: لو الإصدار الجديد عليه ملف فرق لإصدارك، WAGHA بينزله بس ويبني الـ APK الجديد على موبايلك ويتأكد منه، ولو أي حاجة مش مطابقة بينزل الـ APK الكامل.</string>
++    <string name="wn_1535_1">حجم الـ APK أصغر (نسخ الـ release بقت بتتضغط)، وفحص عند التشغيل إن التطبيق شهادة توقيعه الرسمية.</string>
++    <string name="cert_bad_title">مش نسخة WAGHA الرسمية</string>
++    <string name="cert_bad_body">النسخة دي من WAGHA مش النسخة الرسمية: شهادة التوقيع مش مطابقة. من فضلك نزّل WAGHA من صفحة الإصدارات الرسمية بس (github.com/AhmedDevX/vidgrab/releases). التطبيق هيتقفل دلوقتي.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f2ecdf1..4a9aad8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -754,4 +754,7 @@
+     <string name="wn_1533_3">The Help center is now called FAQ &amp; Updates, with the guide, Check for updates and What\'s new inside.</string>
+     <string name="wn_1533_4">The bottom bar is now a rounded glass bar that follows your theme instead of a solid black strip.</string>
+     <string name="wn_1534_1">Updates can now be small: if the new release has a delta file for your version, WAGHA downloads only that, builds the new APK on your phone, verifies it, and falls back to the full APK if anything does not match.</string>
++    <string name="wn_1535_1">Smaller APK (release builds are now shrunk) and a startup check that the app carries the official signing certificate.</string>
++    <string name="cert_bad_title">Not the official WAGHA</string>
++    <string name="cert_bad_body">This copy of WAGHA is not the official build: its signing certificate does not match. Please install WAGHA only from the official releases page (github.com/AhmedDevX/vidgrab/releases). The app will close now.</string>
+ </resources>
+diff --git a/docs/RELEASE_BUILD.md b/docs/RELEASE_BUILD.md
+new file mode 100644
+index 0000000..8b70e59
+--- /dev/null
++++ b/docs/RELEASE_BUILD.md
+@@ -0,0 +1,13 @@
++# Release build: shrinking and certificate check
++
++## R8 shrink (release builds only)
++`android/app/build.gradle.kts` turns on R8 shrink + rename and resource shrinking for the release build type. The rules that keep what is used by name are in `android/app/proguard-rules.pro`. Debug builds are not shrunk. CI builds the Release variant only when the signing secrets exist; without them it builds Debug.
++If a release build fails in R8 or the app crashes only in the release build, send the error (or `missing_rules.txt` from the build output). To switch it off quickly, set `isMinifyEnabled = false` in `build.gradle.kts`.
++Always install and try the first release-key build on a phone (download, play, nearby sharing, translation, update) before giving it to others. The size saving is mostly in code and resources; the big native libraries are not shrunk.
++
++## Certificate check
++At start the app compares its signing certificate with a SHA-256 fingerprint built in at build time. A copy signed with another certificate shows a notice and closes. It is OFF until you set the fingerprint:
++1. Get it: `keytool -list -v -keystore vidgrab-release.jks -alias vidgrab` (the SHA-256 line), or from a released APK: `apksigner verify --print-certs VidGrab-<version>-phone-64bit.apk`.
++2. GitHub repository > Settings > Secrets and variables > Actions > Variables > New repository variable `VIDGRAB_CERT_SHA256` with that value. Colons are fine. Several values can be comma-separated, for a future key change. It is not a secret.
++3. CI passes it as `-PvidgrabCertSha256=...`. Local builds without it have the check off.
++It never closes the app when the fingerprint is empty, in debug builds, or when the certificate cannot be read. It only guards the main screen and is a deterrent, not a hard protection. Check the fingerprint against your real keystore first: a wrong value would close every copy of that build.

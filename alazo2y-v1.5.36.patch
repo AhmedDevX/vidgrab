@@ -1,0 +1,1317 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6f13eba..6b73def 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,26 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.36
++
++- Sort menu is now a bottom sheet (`BottomSheetDialog`, falls back to the glass dialog if it cannot be created) with a direction arrow on the active row. New "Most played" / "Least played" from `PlayCounts` (prefs file `vidgrab_plays`, counted when a song or video starts, from this version on)
++- Video grid: quality and length are chips on the thumbnail (bottom-left)
++- Queue sheet: drag the header down to close it; mode buttons are icons in the order repeat one, in order, shuffle
++- Lyrics: the header cover and the big cover morph into each other (scale/translate from the header corner), driven by the drag; the same animation plays in reverse when lyrics open
++
++- Lyrics drag-down: only the lyrics panel follows the finger (it no longer moves the whole window, so the header stays still); on close the player controls animate back (fade, scale 0.88 to 1, slide 24dp). Not checked on a device
++- Songs and Videos sort button: new "My order" option. A glass dialog lists the files with a drag handle each (RecyclerView + ItemTouchHelper, same pattern as playlist Manage songs); the order is stored in `my_order_audio` / `my_order_video`. New files not in the saved order show first, newest first. The queue follows the shown order
++- Add to queue: selection bar button and a song's menu entry. `PlaybackBridge.addToQueue` appends to the shared queue (duplicates skipped); the player screen adopts it (`adoptBridgeQueue`) and the background service reads it too. With nothing playing, the songs start as a new queue
++- Play modes in the queue sheet are In order, Shuffle and Repeat one. Shuffle keeps the list order in `PlaybackBridge.naturalUris` and only permutes the queue; any other mode restores it, keeping the current song. Repeat all and Play once stay on the player's mode button
++- Playlist selection: Add to playlist stays in the selection bar next to the new Add to queue
++- Player tab: Favorites chip after Songs (the Favorites list already existed but had no button)
++- Subtitles saved with a video are still downloaded and kept, but no longer turn on when the video opens (the first saved .srt used to be marked default, and embedded captions were switched on in `onTracksChanged`). New Settings > Subtitles > "Show subtitles automatically" (off by default) restores the old behaviour. Captions the user just fetched or translated still show at once
++- Updater integrity check: the downloaded APK's SHA-256 is compared with the release asset's `digest` (GitHub API) or, if there is none, with a `<apk name>.sha256` file on the release, before the install screen opens. A mismatch deletes the file and shows an error. With neither available the install goes on as before (unverified)
++- Songs and Videos pages: one sort icon at the top next to the "Player" title (the old pills in the list are gone). Menu: Date, Size, Length, Type (file extension), Name, My order, Videos also Mixed order. Choosing the active option again flips its direction. Remembered in settings (`hub_sort_audio`, `hub_sort_video`). Unknown lengths sort last
++- Videos: small play button on each picture opens a muted looping preview (VideoView in a glass dialog) with Open / Close
++- Next song follows the visible list: a tapped song now queues the shown (sorted) songs in order instead of a random order, and a tap switches the saved shuffle switch off; only Shuffle all starts random
++- Playback fixes (from code reading, not reproduced on a device): an older player screen being destroyed no longer clears the screen-open flag or removes the notification / mini-player of the song now playing, and the background service is kept up while the next song loads and is not restarted from the background
++
+ ## v1.5.35
+ 
+ - Release builds use R8 shrink + rename and resource shrinking (rules in `android/app/proguard-rules.pro`); debug builds are unchanged
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt b/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
+index a574a86..fd61301 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
+@@ -7,6 +7,57 @@ import android.widget.LinearLayout
+ object GlassMenu {
+     class Entry(val icon: Int, val label: String, val danger: Boolean = false, val selected: Boolean = false, val action: () -> Unit)
+ 
++    class SheetRow(val label: String, val active: Boolean, val arrow: String?, val action: () -> Unit)
++
++    /** A bottom sheet that slides up over a dimmed screen (drag it down or tap outside to close). The active row is gold
++     *  and can carry a small direction arrow. */
++    fun showSheet(ctx: Context, title: String, rows: List<SheetRow>) {
++        val dp = ctx.resources.displayMetrics.density
++        val dlg = try { com.google.android.material.bottomsheet.BottomSheetDialog(ctx) } catch (_: Exception) {
++            show(ctx, title, rows.map { r -> Entry(R.drawable.ic_order, r.label, false, r.active, r.action) }); return
++        }
++        val rad = 28 * dp
++        val col = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(0, (10 * dp).toInt(), 0, (24 * dp).toInt())
++            background = android.graphics.drawable.GradientDrawable().apply {
++                cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
++            }
++        }
++        col.addView(android.view.View(ctx).apply {
++            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 3 * dp; setColor(0x55FFFFFF) }
++        }, LinearLayout.LayoutParams((40 * dp).toInt(), (4 * dp).toInt()).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = (12 * dp).toInt() })
++        col.addView(android.widget.TextView(ctx).apply {
++            text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(android.graphics.Color.WHITE)
++            setPadding((24 * dp).toInt(), (4 * dp).toInt(), (24 * dp).toInt(), (10 * dp).toInt())
++        })
++        for (r in rows) {
++            val row = LinearLayout(ctx).apply {
++                orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
++                setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), 0); isClickable = true; isFocusable = true
++                val tv = android.util.TypedValue(); ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
++                if (tv.resourceId != 0) foreground = ctx.getDrawable(tv.resourceId)
++            }
++            row.addView(android.widget.TextView(ctx).apply {
++                text = r.label; textSize = 16.5f; maxLines = 1
++                paint.isFakeBoldText = r.active
++                setTextColor(if (r.active) Ui.gold(ctx) else android.graphics.Color.WHITE)
++                textAlignment = android.view.View.TEXT_ALIGNMENT_VIEW_START
++            }, LinearLayout.LayoutParams(0, -2, 1f))
++            if (r.active && r.arrow != null) row.addView(android.widget.TextView(ctx).apply {
++                text = r.arrow; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Ui.gold(ctx))
++            })
++            row.setOnClickListener { dlg.dismiss(); r.action() }
++            col.addView(row, LinearLayout.LayoutParams(-1, (54 * dp).toInt()))
++        }
++        dlg.setContentView(col)
++        dlg.setOnShowListener {
++            dlg.findViewById<android.view.View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
++            dlg.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
++        }
++        dlg.show()
++    }
++
+     fun show(ctx: Context, title: String, entries: List<Entry>) {
+         val parts = GlassDialog.build(ctx, title, null, null, null, null, null)
+         val dp = ctx.resources.displayMetrics.density
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 87a3036..26946a3 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -216,6 +216,134 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     private var hubView = HubView.AUDIO
+     private var openKey: String? = null
+     private var videoShuffle: List<LibItem>? = null
++
++    private fun hubSortOf(video: Boolean): HubSort {
++        val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
++        val n = sp.getString(if (video) "hub_sort_video" else "hub_sort_audio", null)
++        val m = HubSort.values().firstOrNull { it.name == n } ?: (if (video) HubSort.RANDOM else HubSort.NEWEST)
++        return if (!video && m == HubSort.RANDOM) HubSort.NEWEST else m
++    }
++
++    private fun hubSortLabel(m: HubSort) = context.getString(when (m) {
++        HubSort.NEWEST -> R.string.sort_newest; HubSort.OLDEST -> R.string.sort_oldest
++        HubSort.NAME -> R.string.sort_name; HubSort.NAME_REV -> R.string.sort_name_rev
++        HubSort.SIZE -> R.string.sort_size; HubSort.SIZE_REV -> R.string.sort_size_rev
++        HubSort.DUR -> R.string.sort_dur; HubSort.DUR_REV -> R.string.sort_dur_rev; HubSort.CUSTOM -> R.string.sort_custom
++        HubSort.PLAYS -> R.string.sort_plays; HubSort.PLAYS_REV -> R.string.sort_plays_rev
++        HubSort.TYPE -> R.string.sort_ext; HubSort.TYPE_REV -> R.string.sort_ext_rev
++        HubSort.RANDOM -> R.string.sort_random })
++
++    private fun myOrderKey(video: Boolean) = if (video) "my_order_video" else "my_order_audio"
++
++    private fun loadMyOrder(video: Boolean): List<String> =
++        (context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getString(myOrderKey(video), "") ?: "")
++            .split('\n').filter { it.isNotEmpty() }
++
++    /** The files of a Songs / Videos page in the order its sort button says. */
++    private fun hubOrdered(files: List<LibItem>, video: Boolean): List<LibItem> {
++        val m = hubSortOf(video)
++        if (m == HubSort.PLAYS || m == HubSort.PLAYS_REV) {
++            val c = PlayCounts.all(context)
++            val byCount = compareBy<LibItem> { c[it.uri.toString()] ?: 0 }
++            return files.sortedWith((if (m == HubSort.PLAYS) byCount.reversed() else byCount).thenByDescending { it.addedSec })
++        }
++        return if (m == HubSort.CUSTOM) customSorted(files, loadMyOrder(video)) else hubSorted(files, m)
++    }
++
++    /** Sort button > My order: a glass list with a drag handle on every song or video. The order is saved as you drop. */
++    private fun arrangeDialog(video: Boolean) {
++        val dp = context.resources.displayMetrics.density
++        val files = items.filter { it.kind == (if (video) FileKind.VIDEO else FileKind.AUDIO) }
++        val cur = customSorted(files, loadMyOrder(video)).toMutableList()
++        val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
++        fun save() { sp.edit().putString(myOrderKey(video), cur.joinToString("\n") { it.uri.toString() }).apply() }
++        val rv = androidx.recyclerview.widget.RecyclerView(context).apply {
++            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context); overScrollMode = View.OVER_SCROLL_NEVER
++        }
++        lateinit var touch: androidx.recyclerview.widget.ItemTouchHelper
++        class VH(v: View, val t: TextView, val handle: ImageView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
++        val ad = object : androidx.recyclerview.widget.RecyclerView.Adapter<VH>() {
++            override fun getItemCount() = cur.size
++            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
++                val t = TextView(context).apply {
++                    textSize = 14.5f; maxLines = 1; setTextColor(Color.WHITE)
++                    ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
++                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
++                }
++                val handle = ImageView(context).apply {
++                    setImageResource(R.drawable.ic_order); setColorFilter(Ui.gold(context))
++                    setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
++                    contentDescription = context.getString(R.string.arrange_handle)
++                }
++                val row = LinearLayout(context).apply {
++                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++                    layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
++                }
++                row.addView(handle, LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt()))
++                row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (4 * dp).toInt() })
++                return VH(row, t, handle)
++            }
++            override fun onBindViewHolder(h: VH, pos: Int) {
++                h.t.text = cur[pos].name
++                h.handle.setOnTouchListener { _, e ->
++                    if (e.actionMasked == MotionEvent.ACTION_DOWN) touch.startDrag(h)
++                    false
++                }
++            }
++        }
++        touch = androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
++            androidx.recyclerview.widget.ItemTouchHelper.UP or androidx.recyclerview.widget.ItemTouchHelper.DOWN, 0) {
++            override fun isLongPressDragEnabled() = false
++            override fun onMove(r: androidx.recyclerview.widget.RecyclerView, vh: androidx.recyclerview.widget.RecyclerView.ViewHolder, t: androidx.recyclerview.widget.RecyclerView.ViewHolder): Boolean {
++                val a = vh.bindingAdapterPosition; val b = t.bindingAdapterPosition
++                if (a < 0 || b < 0) return false
++                cur.add(b, cur.removeAt(a)); ad.notifyItemMoved(a, b)
++                return true
++            }
++            override fun onSwiped(vh: androidx.recyclerview.widget.RecyclerView.ViewHolder, direction: Int) {}
++            override fun clearView(r: androidx.recyclerview.widget.RecyclerView, vh: androidx.recyclerview.widget.RecyclerView.ViewHolder) {
++                super.clearView(r, vh); save()
++            }
++        })
++        rv.adapter = ad
++        touch.attachToRecyclerView(rv)
++        val parts = GlassDialog.build(context, context.getString(R.string.sort_custom), context.getString(R.string.arrange_hint),
++            context.getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
++        parts.body.addView(rv, LinearLayout.LayoutParams(-1, (340 * dp).toInt()))
++        parts.dialog.setOnDismissListener { save(); render() }
++        parts.dialog.show()
++    }
++
++    /** Glass sort button for the top of the Songs and Videos pages. */
++    private var hubSortBtn: ImageView? = null
++
++    /** One sort icon beside the "Player" title. Its menu lists Date, Size, Length, Type (and Name, Mixed, My order);
++     *  choosing the option that is already active flips its direction. Songs and Videos keep their own choice. */
++    private fun showHubSortMenu(video: Boolean) {
++        val cur = hubSortOf(video)
++        val groups = mutableListOf(
++            listOf(HubSort.NEWEST, HubSort.OLDEST), listOf(HubSort.SIZE, HubSort.SIZE_REV),
++            listOf(HubSort.DUR, HubSort.DUR_REV), listOf(HubSort.PLAYS, HubSort.PLAYS_REV), listOf(HubSort.TYPE, HubSort.TYPE_REV),
++            listOf(HubSort.NAME, HubSort.NAME_REV), listOf(HubSort.CUSTOM))
++        if (video) groups.add(listOf(HubSort.RANDOM))
++        fun arrowOf(m: HubSort): String? = when (m) {
++            HubSort.NEWEST, HubSort.SIZE, HubSort.DUR, HubSort.PLAYS, HubSort.TYPE_REV, HubSort.NAME_REV -> "\u2193"
++            HubSort.OLDEST, HubSort.SIZE_REV, HubSort.DUR_REV, HubSort.PLAYS_REV, HubSort.TYPE, HubSort.NAME -> "\u2191"
++            else -> null
++        }
++        GlassMenu.showSheet(context, context.getString(if (video) R.string.sort_title_videos else R.string.sort_title_songs), groups.map { g ->
++            val active = cur in g
++            val shown = if (active) cur else g[0]
++            GlassMenu.SheetRow(hubSortLabel(shown), active, arrowOf(shown)) {
++                val next = if (active && g.size > 1) g[(g.indexOf(cur) + 1) % g.size] else g[0]
++                context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
++                    .putString(if (video) "hub_sort_video" else "hub_sort_audio", next.name).apply()
++                if (next == HubSort.RANDOM) { videoShuffle = null; videoShuffleSrc = null }
++                render()
++                if (next == HubSort.CUSTOM && !active) arrangeDialog(video)
++            }
++        })
++    }
+     private var videoShuffleSrc: List<LibItem>? = null
+     private val hubChips = mutableListOf<Triple<Button, HubView, Int>>()   // accent 0 = round filter chip
+     private var miniBar: LinearLayout? = null
+@@ -270,6 +398,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+ 
+     enum class Sort { NEWEST, NAME, SIZE, TYPE, OLDEST, ARTIST, ALBUM, TOPIC }
+ 
++    /** Order of the Songs and Videos pages (the sort button next to Shuffle all / the video count). RANDOM is Videos only. */
++    enum class HubSort { NEWEST, OLDEST, NAME, NAME_REV, SIZE, SIZE_REV, DUR, DUR_REV, TYPE, TYPE_REV, PLAYS, PLAYS_REV, CUSTOM, RANDOM }
++
+     companion object {
+         /** Filter helper, kept pure for tests. */
+         fun filter(all: List<LibItem>, kind: FileKind?): List<LibItem> =
+@@ -287,6 +418,34 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             FileKind.OTHER -> 3
+         }
+ 
++        fun extOf(it: LibItem): String = it.name.substringAfterLast('.', "").lowercase()
++
++        /** Pure helper for the Songs / Videos sort button. Files whose length is not known yet always go last. */
++        fun hubSorted(all: List<LibItem>, m: HubSort): List<LibItem> = when (m) {
++            HubSort.NEWEST -> all.sortedByDescending { it.addedSec }
++            HubSort.OLDEST -> all.sortedBy { it.addedSec }
++            HubSort.NAME -> all.sortedBy { it.name.lowercase() }
++            HubSort.NAME_REV -> all.sortedByDescending { it.name.lowercase() }
++            HubSort.SIZE -> all.sortedByDescending { it.size }
++            HubSort.SIZE_REV -> all.sortedBy { it.size }
++            HubSort.DUR -> all.sortedWith(compareByDescending<LibItem> { it.durMs > 0 }.thenByDescending { it.durMs })
++            HubSort.DUR_REV -> all.sortedWith(compareByDescending<LibItem> { it.durMs > 0 }.thenBy { it.durMs })
++            HubSort.TYPE -> all.sortedWith(compareBy<LibItem> { extOf(it) }.thenBy { it.name.lowercase() })
++            HubSort.TYPE_REV -> all.sortedWith(compareByDescending<LibItem> { extOf(it) }.thenBy { it.name.lowercase() })
++            HubSort.PLAYS -> all
++            HubSort.PLAYS_REV -> all
++            HubSort.RANDOM -> all
++            HubSort.CUSTOM -> all
++        }
++
++        /** "My order": files in the order the user arranged. Files not arranged yet (new downloads) come first, newest first. */
++        fun customSorted(all: List<LibItem>, order: List<String>): List<LibItem> {
++            val pos = HashMap<String, Int>(order.size * 2)
++            order.forEachIndexed { i, u -> pos[u] = i }
++            val (known, fresh) = all.partition { pos.containsKey(it.uri.toString()) }
++            return fresh.sortedByDescending { it.addedSec } + known.sortedBy { pos[it.uri.toString()] ?: 0 }
++        }
++
+         fun sorted(all: List<LibItem>, sort: Sort, rev: Boolean = false): List<LibItem> = when (sort) {
+             Sort.NEWEST -> if (rev) all.sortedBy { it.addedSec } else all.sortedByDescending { it.addedSec }
+             Sort.OLDEST -> all.sortedBy { it.addedSec }
+@@ -414,7 +573,19 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val searchLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+             .apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0) }
+         if (hub) {
+-            root.addView(titleTv); root.addView(searchEdit, searchLp)
++            val sortBtn = ImageView(context).apply {
++                setImageResource(R.drawable.ic_filter); setColorFilter(Ui.gold(context))
++                val pd = (10 * dp).toInt(); setPadding(pd, pd, pd, pd)
++                contentDescription = context.getString(R.string.lib_sort); visibility = View.GONE
++                isClickable = true; isFocusable = true
++                setOnClickListener { showHubSortMenu(hubView == HubView.VIDEO) }
++                Press.apply(this)
++            }
++            hubSortBtn = sortBtn
++            val titleRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++            titleRow.addView(titleTv, LinearLayout.LayoutParams(-2, -2))
++            titleRow.addView(sortBtn, LinearLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt()).apply { topMargin = (10 * dp).toInt(); marginStart = (4 * dp).toInt() })
++            root.addView(titleRow); root.addView(searchEdit, searchLp)
+         } else {
+             // Downloads page, like the reference: a plain title with two small icons (sort / filter and trash); the search box stays
+             // where it was. Type filter and sorting live behind the sort icon.
+@@ -474,6 +645,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             // classification he asked for: the app sorts the videos and songs into topic folders itself.
+             val defsHub = listOf(
+                 Triple(HubView.VIDEO, R.string.hub_page_videos, 0), Triple(HubView.AUDIO, R.string.hub_songs, 0),
++                Triple(HubView.FAVS, R.string.lib_favorites, 0xFFE0708A.toInt()),
+                 Triple(HubView.PLAYLISTS, R.string.lib_playlists, 0xFF58B8AC.toInt()),
+                 Triple(HubView.TOPICS, R.string.hub_folders, 0xFFA48BE0.toInt()),
+                 Triple(HubView.ARTISTS, R.string.hub_artists, 0xFFE58C6A.toInt()),
+@@ -593,6 +765,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selShare = selBtn(R.string.menu_share) { shareSelected() }
+         selExport = selBtn(R.string.export_do) { exportSelectedNow() }.apply { visibility = View.GONE }
+         selAddPl = selBtn(R.string.pl_add_to) { addSelectedToPlaylist() }
++        val selQueue = selBtn(R.string.queue_add) { addSelectedToQueue() }
+         selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
+         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
+             setTextColor(0xFFF1E3CC.toInt())
+@@ -609,7 +782,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+         selMore = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+-        for (b in listOf(selAddPl, selFav))
++        for (b in listOf(selQueue, selAddPl, selFav))
+             selMore.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+         selBar.addView(selMore, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+         selRemovePl = selBtn(R.string.pl_remove) { removeSelectedFromPlaylist() }.apply { visibility = View.GONE }
+@@ -1163,6 +1336,34 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     }
+ 
+     /** Selection bar: add every selected file to one playlist (existing or a new one). */
++    /** Selection bar: put the selected songs at the end of the playing queue, or start playing them when nothing is playing. */
++    private fun addSelectedToQueue() {
++        val songs = shownNow.filter { it.kind == FileKind.AUDIO && it.uri.toString() in selected }
++            .ifEmpty { selectedItems().filter { it.kind == FileKind.AUDIO } }
++        queueSongs(songs)
++        selecting = false; exportMode = false; selected.clear(); render()
++    }
++
++    private fun queueSongs(songs: List<LibItem>) {
++        if (songs.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
++        val u = songs.map { it.uri.toString() }; val n = songs.map { it.name }
++        if (PlaybackBridge.player != null && PlaybackBridge.kind == FileKind.AUDIO.name && PlaybackBridge.queueUris.isNotEmpty()) {
++            val added = PlaybackBridge.addToQueue(u, n)
++            Toast.makeText(context, if (added > 0) context.getString(R.string.queue_added, added) else context.getString(R.string.queue_already), Toast.LENGTH_SHORT).show()
++            return
++        }
++        // Nothing is playing: start these songs as the queue.
++        context.startActivity(Intent(context, PlayerActivity::class.java)
++            .setData(songs[0].uri)
++            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(u))
++            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_NAMES, ArrayList(n))
++            .putExtra(PlayerActivity.EXTRA_QUEUE_INDEX, 0)
++            .putExtra(PlayerActivity.EXTRA_KIND, FileKind.AUDIO.name)
++            .putExtra(PlayerActivity.EXTRA_NAME, songs[0].name)
++            .putExtra(PlayerActivity.EXTRA_MIME, songs[0].mime))
++        Toast.makeText(context, context.getString(R.string.queue_started, songs.size), Toast.LENGTH_SHORT).show()
++    }
++
+     private fun addSelectedToPlaylist() {
+         val files = selectedItems().filter { !showTrash }
+         if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
+@@ -1257,6 +1458,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val video = base.filter { it.kind == FileKind.VIDEO }
+         // Chips: round for plain lists (Videos, Songs), tinted squares for collections.
+         for ((b, v, _) in hubChips) styleHubChip(b, v == hubView, dp, v == HubView.VIDEO)
++        hubSortBtn?.visibility = if (hubView == HubView.AUDIO || hubView == HubView.VIDEO) View.VISIBLE else View.GONE
+         hubChips.firstOrNull { it.second == hubView }?.first?.let { cur ->
+             (typeBar as? HorizontalScrollView)?.post {
+                 (typeBar as HorizontalScrollView).smoothScrollTo((cur.left - 24 * dp).toInt().coerceAtLeast(0), 0)
+@@ -1285,9 +1487,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         fun rows(files: List<LibItem>, emptyMsg: Int, grid: Boolean = false, flat: Boolean = false) {
+             shownNow = files
+             if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
+-            else if (grid) list.addView(TextView(context).apply {
+-                text = context.getString(R.string.vid_count_n, files.size); textSize = 14f; setTextColor(sub)
+-                setPadding(px(18), px(6), px(18), px(10))
++            else if (grid) list.addView(LinearLayout(context).apply {
++                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++                setPadding(px(18), px(6), px(16), px(10))
++                addView(TextView(context).apply {
++                    text = context.getString(R.string.vid_count_n, files.size); textSize = 14f; setTextColor(sub)
++                }, LinearLayout.LayoutParams(0, -2, 1f))
+             })
+             addRowsChunked(files, dp, sub, grid, flat)
+         }
+@@ -1314,13 +1519,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+ 
+         when (hubView) {
+             HubView.AUDIO -> {
+-                val songsNow = sorted(audio, Sort.NEWEST)
++                val songsNow = hubOrdered(audio, false)
+                 if (songsNow.isNotEmpty()) list.addView(shuffleAllRow(dp, songsNow))
+                 rows(songsNow, R.string.lib_empty, false, true)
+             }
+             HubView.VIDEO -> {
+-                if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
+-                rows(videoShuffle ?: video, R.string.lib_empty, true)
++                val vm = hubSortOf(true)
++                if (vm == HubSort.RANDOM) {
++                    if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
++                    rows(videoShuffle ?: video, R.string.lib_empty, true)
++                } else rows(hubOrdered(video, true), R.string.lib_empty, true)
+             }
+             HubView.FAVS -> rows(sorted(base.filter { it.kind == FileKind.AUDIO && it.uri.toString() in favs }, Sort.NEWEST), R.string.lib_fav_empty)
+             HubView.SHORTS -> {
+@@ -1990,15 +2198,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             contentDescription = context.getString(R.string.song_options)
+             setOnClickListener { itemMenu(item) }
+         }, FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(0, px(6), px(6), 0) })
++        if (!selecting) thumb.addView(ImageView(context).apply {
++            setImageResource(R.drawable.ic_play); setColorFilter(Color.WHITE); setPadding(px(7), px(7), px(7), px(7))
++            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x66FFFFFF) }
++            contentDescription = context.getString(R.string.vid_preview)
++            setOnClickListener { previewVideo(item) }
++        }, FrameLayout.LayoutParams(px(34), px(34), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6), px(6)) })
+         col.addView(thumb, LinearLayout.LayoutParams(cw, (cw * 9 / 16f).toInt()))
+         col.addView(TextView(context).apply {
+             text = item.name; maxLines = 1; textSize = 14.5f; paint.isFakeBoldText = true
+             setTextColor(Ui.primaryText(context)); ellipsize = android.text.TextUtils.TruncateAt.END
+             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
+-        val metaTv = TextView(context).apply { textSize = 12f; setTextColor(sub); maxLines = 1; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
+-        metaCache[key]?.let { metaTv.text = it } ?: artPool.execute { val t = videoInfo(item); ui.post { metaTv.text = t } }
+-        col.addView(metaTv, LinearLayout.LayoutParams(-1, -2))
++        // Quality and length sit on the picture as two small chips (bottom-left), like the reference.
++        val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
++        fun fillChips(t: String) {
++            chipRow.removeAllViews()
++            for (part in t.split(" | ").filter { it.isNotBlank() }) chipRow.addView(TextView(context).apply {
++                text = part; textSize = 11f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++                setPadding(px(7), px(2), px(7), px(2))
++                background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(0x99000000.toInt()) }
++            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(4) })
++        }
++        thumb.addView(chipRow, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(px(6), 0, 0, px(6)) })
++        metaCache[key]?.let { fillChips(it) } ?: artPool.execute { val t = videoInfo(item); ui.post { fillChips(t) } }
+         val paint: (Boolean) -> Unit = { on ->
+             tick.visibility = if (on) View.VISIBLE else View.GONE
+             thumb.alpha = if (on) 0.6f else 1f
+@@ -2008,6 +2231,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         return col
+     }
+ 
++    /** Quick look at a video: a muted clip from about a fifth in, looping, inside a glass card. "Open" goes to the full player. */
++    private fun previewVideo(item: LibItem) {
++        val vv = android.widget.VideoView(context)
++        val parts = GlassDialog.build(context, item.name, null,
++            context.getString(R.string.menu_open), { open(item) },
++            context.getString(R.string.prev_close), null,
++            positiveIcon = R.drawable.ic_play)
++        val box = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
++        box.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
++        val h = (context.resources.displayMetrics.widthPixels * 0.9f * 0.78f * 9f / 16f).toInt()
++        parts.body.addView(box, LinearLayout.LayoutParams(-1, h))
++        vv.setOnPreparedListener { mp ->
++            try { mp.setVolume(0f, 0f); mp.isLooping = true } catch (_: Exception) {}
++            val d = try { vv.duration } catch (_: Exception) { 0 }
++            if (d > 10_000) vv.seekTo(d / 5)
++            vv.start()
++        }
++        vv.setOnErrorListener { _, _, _ -> Toast.makeText(context, R.string.lib_cannot_open, Toast.LENGTH_SHORT).show(); parts.dialog.dismiss(); true }
++        parts.dialog.setOnDismissListener { try { vv.stopPlayback() } catch (_: Exception) {} }
++        parts.dialog.show()
++        vv.setVideoURI(item.uri)
++    }
++
+     /** The menu of one file (list row three-dot button or the grid's corner button). */
+     private fun itemMenu(item: LibItem) {
+                 val entries = if (showTrash) listOf(
+@@ -2015,6 +2261,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
+                 ) else listOf(
+                     GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
++                ) + (if (item.kind == FileKind.AUDIO) listOf(
++                    GlassMenu.Entry(R.drawable.ic_queue_order, context.getString(R.string.queue_add)) { queueSongs(listOf(item)) },
++                ) else emptyList()) + listOf(
+                     GlassMenu.Entry(R.drawable.ic_heart, context.getString(if (Favs.has(context, item.uri)) R.string.fav_remove else R.string.fav_add)) {
+                         Favs.toggle(context, item.uri); render()
+                     },
+@@ -2043,14 +2292,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             setOnClickListener {
+                 context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit().putBoolean("loop_video", false)
+                     .putBoolean("autoplay_next", true).putBoolean("play_shuffle", true).putBoolean("loop_all", false).apply()
+-                open(songs.random())
++                open(songs.random(), true)
+             }
+             Press.apply(this)
+         }
+         row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(Ui.gold(context)) }, LinearLayout.LayoutParams(px(26), px(26)))
+         row.addView(TextView(context).apply {
+             text = context.getString(R.string.shuffle_all); textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
+-        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(18) })
++        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(18) })
+         return row
+     }
+ 
+@@ -2404,7 +2653,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+     }
+ 
+-    private fun open(it: LibItem) {
++    private fun open(it: LibItem, shuffleStart: Boolean = false) {
+         if (it.kind == FileKind.OTHER) {
+             // No in-app viewer for arbitrary files: hand off, only on the user's tap.
+             try {
+@@ -2417,9 +2666,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+         // Queue for "auto-play next": the videos in the order currently shown.
+         // Songs: a fresh queue with the chosen song first and the other songs of this list (the open playlist, when inside one) in random order.
++        // A song tapped in the list plays the list as shown (the chosen sort); only "Shuffle all" starts a random order.
+         val queue = if (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))
+-            listOf(it) + shownNow.filter { v -> v.kind == FileKind.AUDIO && v.uri != it.uri }.shuffled()
++            (if (shuffleStart) listOf(it) + shownNow.filter { v -> v.kind == FileKind.AUDIO && v.uri != it.uri }.shuffled()
++                else shownNow.filter { v -> v.kind == FileKind.AUDIO })
+         else if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == it.kind } else emptyList()
++        // Shuffle stays on only when the user asked for it just now; a plain tap plays the list in order.
++        if (!shuffleStart && queue.isNotEmpty()) context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
++            .putBoolean("play_shuffle", false).apply()
+         context.startActivity(Intent(context, PlayerActivity::class.java)
+             .setData(it.uri)
+             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index b6f1bdf..52803b6 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -1142,6 +1142,7 @@ class MainActivity : AppCompatActivity() {
+         })
+         switchLine(inner, "sub_allow_auto", true, R.string.subs_allow_auto, R.string.subs_allow_auto_hint)
+         switchLine(inner, "sub_save_always", true, R.string.subs_save_always, R.string.subs_save_always_hint)
++        switchLine(inner, SubFiles.KEY_SHOW_AUTO, false, R.string.subs_show_auto, R.string.subs_show_auto_hint)
+         buildPacksRow(inner)
+         choiceButton(inner, R.string.subs_save_as, {
+             getString(when (prefs.getInt("sub_save", 2)) { 0 -> R.string.subs_save_embed; 1 -> R.string.subs_save_file; else -> R.string.subs_save_both })
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayCounts.kt b/android/app/src/main/java/com/vidgrab/app/PlayCounts.kt
+new file mode 100644
+index 0000000..96f5708
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/PlayCounts.kt
+@@ -0,0 +1,15 @@
++package com.vidgrab.app
++
++import android.content.Context
++
++/** How many times each song or video was started, counted from the update that added "Most played". */
++object PlayCounts {
++    private const val FILE = "vidgrab_plays"
++    fun bump(ctx: Context, uri: String) {
++        if (uri.isEmpty()) return
++        val sp = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
++        sp.edit().putInt(uri, sp.getInt(uri, 0) + 1).apply()
++    }
++    fun all(ctx: Context): Map<String, Int> =
++        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).all.mapNotNull { (k, v) -> (v as? Int)?.let { k to it } }.toMap()
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+index 483f31d..cefceec 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+@@ -25,8 +25,41 @@ object PlaybackBridge {
+     @Volatile var queueUris: List<String> = emptyList()
+     @Volatile var queueNames: List<String> = emptyList()
+     @Volatile var queueIdx: Int = -1
++    /** The queue in its natural (list) order while shuffle has mixed it; shuffle off puts it back. Null when not mixed. */
++    @Volatile var naturalUris: List<String>? = null
++    @Volatile var naturalNames: List<String>? = null
++
++    fun markNatural(u: List<String>, n: List<String>) { if (naturalUris == null) { naturalUris = ArrayList(u); naturalNames = ArrayList(n) } }
++
++    /** Shuffle was switched off: the queue returns to its list order, keeping the playing song. False when nothing was mixed. */
++    fun restoreNatural(): Boolean {
++        val nu = naturalUris ?: return false
++        val nn = naturalNames ?: emptyList()
++        val cur = queueUris.getOrNull(queueIdx)
++        naturalUris = null; naturalNames = null
++        queueUris = nu; queueNames = nn
++        queueIdx = if (cur == null) 0 else nu.indexOf(cur).coerceAtLeast(0)
++        return true
++    }
++
++    /** Appends songs to the end of the queue (songs already in it are skipped). Returns how many were added. */
++    fun addToQueue(u: List<String>, n: List<String>): Int {
++        val have = queueUris.toHashSet()
++        val au = ArrayList<String>(); val an = ArrayList<String>()
++        for (i in u.indices) if (u[i] !in have && u[i] !in au) { au.add(u[i]); an.add(n.getOrNull(i) ?: "") }
++        if (au.isEmpty()) return 0
++        val names = ArrayList(queueNames); while (names.size < queueUris.size) names.add("")
++        queueNames = names + an
++        queueUris = queueUris + au
++        naturalUris?.let { naturalUris = it + au; naturalNames = (naturalNames ?: emptyList()) + an }
++        return au.size
++    }
+     /** True while the full player screen is open; it then handles "next song" itself. */
+     @Volatile var screenOpen: Boolean = false
++    /** The player screen that currently owns [screenOpen]; an older screen being destroyed must not clear it. */
++    @Volatile var screenOwner: Any? = null
++    /** True while the background service is running (it follows the shared player by itself, so nobody needs to restart it). */
++    @Volatile var serviceUp: Boolean = false
+     /** Listeners the open player screen attached to the shared player; removed when that screen is recreated. */
+     val screenListeners = java.util.concurrent.CopyOnWriteArrayList<androidx.media3.common.Player.Listener>()
+ 
+@@ -79,6 +112,8 @@ object PlayQueue {
+         val m = mode(c)
+         if (m == 2) {
+             if (queue.size < 2) return -1
++            // The player already mixed this queue (the list the user sees): Next follows that order, wrapping at the end.
++            if (PlaybackBridge.naturalUris != null && queue === PlaybackBridge.queueUris) return if (idx + 1 < queue.size) idx + 1 else 0
+             if (leftFor !== queue || left.isEmpty()) { leftFor = queue; left.clear(); left.addAll(queue.indices.filter { it != idx }.shuffled()) }
+             return left.removeAt(0)
+         }
+@@ -164,6 +199,7 @@ class PlaybackService : Service() {
+         PlaybackBridge.title = label
+         PlaybackBridge.uri = q[i]
+         PlaybackBridge.queueIdx = i
++        PlayCounts.bump(this, q[i])
+         p.setMediaItem(if (PlaybackBridge.kind == FileKind.VIDEO.name) SubFiles.mediaItem(this, Uri.parse(q[i]), label)
+             else MediaItem.fromUri(Uri.parse(q[i])))
+         p.prepare()
+@@ -247,6 +283,7 @@ class PlaybackService : Service() {
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         Notifs.ensureChannel(this)
++        PlaybackBridge.serviceUp = true
+         val p = PlaybackBridge.player
+         // Android requires startForeground soon after the service starts, so call it first.
+         val first = try { notification(p) } catch (_: Exception) {
+@@ -274,6 +311,7 @@ class PlaybackService : Service() {
+     }
+ 
+     override fun onDestroy() {
++        PlaybackBridge.serviceUp = false
+         attached?.removeListener(listener)
+         attached = null
+         session?.release()
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 6ac7fc4..7a5307c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -88,6 +88,7 @@ class PlayerActivity : AppCompatActivity() {
+         queueAdapter?.notifyDataSetChanged()
+         p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
+             else MediaItem.fromUri(Uri.parse(queueUris[idx])))
++        captionsOffByDefault(p)
+         p.prepare()
+         beginPlayback(p, queueUris[idx])
+         navRefresh()
+@@ -97,6 +98,7 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     /** Starts playback. A video that was left part-way asks first: continue from that spot or start over. Songs just start. */
+     private fun beginPlayback(p: ExoPlayer, uri: String) {
++        PlayCounts.bump(this, uri)
+         val pos = if (kindNow == FileKind.VIDEO) savedPos(uri) else 0L
+         if (pos <= 5000L || isFinishing || isDestroyed) { p.playWhenReady = true; return }
+         p.playWhenReady = false
+@@ -176,11 +178,16 @@ class PlayerActivity : AppCompatActivity() {
+     private fun backgroundAudio() = kindNow == FileKind.AUDIO || audioOnlyMode
+ 
+     /** Audio (a song, or a video in audio-only mode) keeps playing in the background through a foreground service. */
++    /** Playing, or about to (loading the next song): the background service must stay up through that gap. */
++    private fun wantsToPlay(p: ExoPlayer) = p.isPlaying ||
++        (p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY))
++
+     private fun syncService() {
+         val p = player ?: return
+         val svc = Intent(this, PlaybackService::class.java)
+         if (backgroundAudio()) {
+-            if (p.isPlaying) try { androidx.core.content.ContextCompat.startForegroundService(this, svc) } catch (_: Exception) {}
++            // Already running: it follows the player by itself. Starting it again from the background can be refused by Android.
++            if (wantsToPlay(p) && !PlaybackBridge.serviceUp) try { androidx.core.content.ContextCompat.startForegroundService(this, svc) } catch (_: Exception) {}
+         } else {
+             stopService(svc)
+         }
+@@ -250,10 +257,25 @@ class PlayerActivity : AppCompatActivity() {
+         shuffleLeft.clear()
+         // Shuffle really mixes the queue: the song playing now goes first, everything else in a fresh random order.
+         if (m == MODE_SHUFFLE) shuffleQueue()
++        // Any other mode puts the queue back in its list order (the song playing stays the current one).
++        else if (PlaybackBridge.restoreNatural()) adoptBridgeQueue(true)
++    }
++
++    /** Take over the shared queue when it changed outside this screen (songs added to the queue, shuffle undone elsewhere). */
++    private fun adoptBridgeQueue(force: Boolean = false) {
++        if (player == null || PlaybackBridge.player !== player) return
++        val u = PlaybackBridge.queueUris
++        if (u.isEmpty()) return
++        if (!force && u.size == queueUris.size && u == queueUris) return
++        queueUris = u; queueNames = PlaybackBridge.queueNames; queueIdx = PlaybackBridge.queueIdx
++        shuffleLeft.clear(); history.clear()
++        queueAdapter?.notifyDataSetChanged()
++        navRefresh()
+     }
+ 
+     private fun shuffleQueue() {
+         if (queueIdx !in queueUris.indices || queueUris.size < 2) return
++        PlaybackBridge.markNatural(queueUris, queueNames)
+         val order = queueUris.indices.filter { it != queueIdx }.shuffled()
+         val u = ArrayList<String>(); val n = ArrayList<String>()
+         u.add(queueUris[queueIdx]); n.add(queueNames.getOrNull(queueIdx) ?: "")
+@@ -287,6 +309,7 @@ class PlayerActivity : AppCompatActivity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         PlaybackBridge.screenOpen = true
++        PlaybackBridge.screenOwner = this
+         getSharedPreferences("vidgrab_settings", MODE_PRIVATE).edit().putInt("boost_step", 0).putInt("fade_ms", 0).apply()
+         val uri: Uri = intent.data ?: run { finish(); return }
+         val kind = FileKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "VIDEO")
+@@ -387,6 +410,9 @@ class PlayerActivity : AppCompatActivity() {
+             PlaybackBridge.queueUris = queueUris
+             PlaybackBridge.queueNames = queueNames
+             PlaybackBridge.queueIdx = queueIdx
++            if (!intent.hasExtra(EXTRA_SEEK_MS)) { PlaybackBridge.naturalUris = null; PlaybackBridge.naturalNames = null }
++            // Reopened from the mini-player while shuffle is off: the queue goes back to its list order.
++            else if (playMode() != MODE_SHUFFLE && PlaybackBridge.restoreNatural()) adoptBridgeQueue(true)
+             // Shuffle already on when a list is opened: mix it now (a reopen from the mini-player keeps its queue as it was).
+             if (playMode() == MODE_SHUFFLE && !intent.hasExtra(EXTRA_SEEK_MS)) shuffleQueue()
+             // Repeat mode comes from the play mode (Settings > Player switches and the player's mode button).
+@@ -396,6 +422,7 @@ class PlayerActivity : AppCompatActivity() {
+         val screenL2 = object : Player.Listener {
+             override fun onPlaybackStateChanged(state: Int) {
+                 // Auto-play next (Settings > Player). On by default; only videos opened from the Files list have a queue.
++                if (state == Player.STATE_ENDED) adoptBridgeQueue()
+                 val next = if (state == Player.STATE_ENDED && (kind == FileKind.VIDEO || kind == FileKind.AUDIO)) nextIndex() else -1
+                 if (next >= 0) playAt(next, true)
+             }
+@@ -421,6 +448,7 @@ class PlayerActivity : AppCompatActivity() {
+         PlaybackBridge.screenListeners += screenL2
+         if (!reuse) {
+             p.setMediaItem(if (kind == FileKind.VIDEO) SubFiles.mediaItem(this, uri, name) else MediaItem.fromUri(uri))
++            captionsOffByDefault(p)
+             p.prepare()
+             val seekMs = intent.getLongExtra(EXTRA_SEEK_MS, 0)
+             if (seekMs > 0) { p.seekTo(seekMs); p.playWhenReady = true }
+@@ -430,6 +458,14 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     private var autoCaps = false
+ 
++    /** Saved captions stay attached to the video but are not shown until the user picks one with CC. */
++    private fun captionsOffByDefault(p: ExoPlayer) {
++        if (SubFiles.showAuto(this)) return   // the user chose "Show subtitles automatically"
++        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++            .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_TEXT)
++            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
++    }
++
+     /** Glass list of the caption tracks (the .srt files saved next to the video and any embedded ones), plus Off,
+      *  fetch-on-demand (from the link remembered at download time), translation, and word lookup. */
+     private fun showCaptionChooser(p: ExoPlayer) {
+@@ -710,6 +746,9 @@ class PlayerActivity : AppCompatActivity() {
+         val wasPlaying = p.playWhenReady
+         autoCaps = true
+         p.setMediaItem(SubFiles.mediaItem(this, uri, videoName, lang), pos)
++        // The user just asked for these captions, so they are shown (the chosen language is marked default).
++        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false).build()
+         p.prepare()
+         p.playWhenReady = wasPlaying
+     }
+@@ -787,10 +826,10 @@ class PlayerActivity : AppCompatActivity() {
+             p.addListener(object : Player.Listener {
+                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                     val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
+-                    // A video with embedded captions but no default flag: turn the first on once, the user can switch off.
++                    // Captions are only switched on here when "Show subtitles automatically" is on; otherwise the user uses CC.
+                     if (!autoCaps && text.isNotEmpty()) {
+                         autoCaps = true
+-                        if (text.none { it.isSelected }) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++                        if (SubFiles.showAuto(this@PlayerActivity) && text.none { it.isSelected }) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                             .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
+                     }
+@@ -1038,6 +1077,57 @@ class PlayerActivity : AppCompatActivity() {
+     }
+ 
+     private var lyricHead: View? = null
++    private var lyricMorphP = 0f          // 0 = lyrics open, 1 = cover screen
++    private var morphAnim: android.animation.ValueAnimator? = null
++    private var morphDragActive = false
++    private fun morphDist() = ((rootView?.height ?: resources.displayMetrics.heightPixels) * 0.45f).coerceAtLeast(1f)
++    private fun morphViews(vis: Int) { coverBox?.visibility = vis; titleTv?.visibility = vis; topRef?.visibility = vis; panelRef?.visibility = vis }
++
++    /** One value p (0 = lyrics, 1 = cover screen) drives everything: the header cover grows into the big cover, the header and the
++     *  lyrics sheet leave, and the title, controls and top bar come in. */
++    private fun applyMorph(p: Float) {
++        lyricMorphP = p
++        val cover = coverBox ?: return
++        val lp = cover.layoutParams as? FrameLayout.LayoutParams ?: return
++        val rw = rootView?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
++        val bigW = (rw - lp.leftMargin - lp.rightMargin).coerceAtLeast(1).toFloat()
++        val bigH = lp.height.coerceAtLeast(1).toFloat()
++        val sx = pu(103f) / bigW; val sy = pu(102f) / bigH
++        cover.pivotX = 0f; cover.pivotY = 0f
++        cover.scaleX = sx + (1f - sx) * p; cover.scaleY = sy + (1f - sy) * p
++        cover.translationX = (pu(25f) - lp.leftMargin) * (1f - p)
++        cover.translationY = (ph(88f) - lp.topMargin) * (1f - p)
++        cover.alpha = (p * 4f).coerceIn(0f, 1f)
++        val inA = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
++        titleTv?.alpha = inA; topRef?.alpha = inA; panelRef?.alpha = inA; iconRowView?.alpha = inA
++        panelRef?.translationY = (1f - inA) * px(24)
++        lyricHead?.alpha = (1f - p * 1.6f).coerceIn(0f, 1f)
++        lyricSheetBox?.let { it.translationY = p * morphDist(); it.alpha = (1f - p * 1.2f).coerceIn(0f, 1f) }
++    }
++
++    private fun animateMorph(to: Float, ms: Long, end: () -> Unit) {
++        morphAnim?.cancel()
++        val anim = android.animation.ValueAnimator.ofFloat(lyricMorphP, to)
++        anim.duration = ms; anim.interpolator = android.view.animation.DecelerateInterpolator(1.4f)
++        anim.addUpdateListener { applyMorph(it.animatedValue as Float) }
++        anim.addListener(object : android.animation.AnimatorListenerAdapter() {
++            private var cancelled = false
++            override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
++            override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) end() }
++        })
++        morphAnim = anim
++        anim.start()
++    }
++
++    private fun endMorph(showLyrics: Boolean) {
++        coverBox?.let { it.scaleX = 1f; it.scaleY = 1f; it.translationX = 0f; it.translationY = 0f; it.alpha = 1f }
++        titleTv?.alpha = 1f; topRef?.alpha = 1f; panelRef?.let { it.alpha = 1f; it.translationY = 0f }; iconRowView?.alpha = 1f
++        lyricHead?.alpha = 1f
++        lyricSheetBox?.let { it.translationY = 0f; it.alpha = 1f }
++        if (showLyrics) morphViews(View.GONE)
++        else { lyricHead?.visibility = View.GONE; lyricSheetBox?.visibility = View.GONE }
++        lyricMorphP = if (showLyrics) 0f else 1f
++    }
+     private var lyricsToggle: () -> Unit = {}
+     private var lyricHeadTitle: TextView? = null
+     private var lyricHeadSub: TextView? = null
+@@ -1202,6 +1292,18 @@ class PlayerActivity : AppCompatActivity() {
+                 }
+                 if (dragging) {
+                     dragDy = dy.coerceAtLeast(0f)
++                    // Lyrics open: the sheet follows the finger and the small header cover turns into the big cover.
++                    if (lyricsOn && lyricsSheet == null && lyricSheetBox != null) {
++                        if (!morphDragActive) { morphDragActive = true; morphAnim?.cancel(); morphViews(View.VISIBLE); applyMorph(0f) }
++                        applyMorph((dragDy / morphDist()).coerceIn(0f, 1f))
++                        return true
++                    }
++                    val lyr = lyricsSheet
++                    if (lyr != null) {
++                        val lf = (dragDy / dv.height.coerceAtLeast(1)).coerceIn(0f, 1f)
++                        lyr.translationY = dragDy; lyr.alpha = 1f - 0.6f * lf
++                        return true
++                    }
+                     // The screen follows the finger and shrinks a little as it goes down.
+                     val f = (dragDy / dv.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                     dv.pivotX = dv.width / 2f; dv.pivotY = 0f
+@@ -1219,11 +1321,19 @@ class PlayerActivity : AppCompatActivity() {
+                     dragTracker?.recycle(); dragTracker = null
+                     val h = dv.height.toFloat().coerceAtLeast(1f)
+                     val pulled = ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > h * 0.25f || vy > 1200f)
++                    if (lyricsOn && lyricsSheet == null && lyricSheetBox != null) {
++                        val go = ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > morphDist() * 0.3f || vy > 1200f)
++                        if (go) lyricsToggle() else { morphDragActive = false; animateMorph(0f, 260) { endMorph(true) } }
++                        return true
++                    }
+                     if (pulled && (lyricsSheet != null || lyricsOn)) {
+                         // Pulling down on the lyrics only closes the lyrics and shows the normal full player;
+                         // it never drops the player to the mini-player.
+-                        dv.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start()
+                         if (lyricsSheet != null) closeLyricsSheet() else lyricsToggle()
++                    } else if (!pulled && (lyricsSheet != null || lyricsOn)) {
++                        // Not far enough: only the lyrics panel springs back.
++                        (lyricsSheet ?: lyricSheetBox)?.animate()?.translationY(0f)?.alpha(1f)?.setDuration(280)
++                            ?.setInterpolator(android.view.animation.OvershootInterpolator(1.2f))?.start()
+                     } else if (pulled) {
+                         // Carries on in the direction of the finger; a faster flick takes less time.
+                         swipedAway = true
+@@ -1750,6 +1860,16 @@ class PlayerActivity : AppCompatActivity() {
+         val u = queueUris.toMutableList(); val n = queueNames.toMutableList()
+         u.removeAt(pos); if (pos < n.size) n.removeAt(pos)
+         if (pos < queueIdx) queueIdx--
++        val gone = queueUris[pos]
++        PlaybackBridge.naturalUris?.let { nu ->
++            val i = nu.indexOf(gone)
++            if (i >= 0) {
++                val nn = (PlaybackBridge.naturalNames ?: emptyList()).toMutableList()
++                PlaybackBridge.naturalUris = nu.toMutableList().also { it.removeAt(i) }
++                if (i < nn.size) nn.removeAt(i)
++                PlaybackBridge.naturalNames = nn
++            }
++        }
+         queueUris = u; queueNames = n
+         syncQueue()
+     }
+@@ -1760,7 +1880,7 @@ class PlayerActivity : AppCompatActivity() {
+         val root = rootView ?: return
+         queueSheet?.let { s ->
+             queueSheet = null; queueAdapter = null
+-            s.animate().translationY(px(360).toFloat()).alpha(0f).setDuration(200)
++            s.animate().translationY(maxOf(px(360).toFloat(), s.translationY)).alpha(0f).setDuration(200)
+                 .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { root.removeView(s) }.start()
+             return
+         }
+@@ -1783,6 +1903,32 @@ class PlayerActivity : AppCompatActivity() {
+             setImageResource(R.drawable.ic_close); setColorFilter(Color.WHITE); setPadding(px(10), px(10), px(10), px(10))
+             setOnClickListener { showQueue() }
+         }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
++        // Drag the top of the sheet down to close it (past about 120 dp or on a fling); otherwise it springs back.
++        var qY0 = 0f
++        var qVt: android.view.VelocityTracker? = null
++        head.setOnTouchListener { _, e ->
++            when (e.actionMasked) {
++                android.view.MotionEvent.ACTION_DOWN -> {
++                    qY0 = e.rawY; qVt?.recycle(); qVt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }; true
++                }
++                android.view.MotionEvent.ACTION_MOVE -> {
++                    qVt?.addMovement(e)
++                    val dy = (e.rawY - qY0).coerceAtLeast(0f)
++                    sheet.translationY = dy
++                    sheet.alpha = 1f - 0.5f * (dy / sheet.height.coerceAtLeast(1)).coerceIn(0f, 1f)
++                    true
++                }
++                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
++                    qVt?.addMovement(e); qVt?.computeCurrentVelocity(1000)
++                    val vy = qVt?.yVelocity ?: 0f
++                    qVt?.recycle(); qVt = null
++                    if (e.actionMasked == android.view.MotionEvent.ACTION_UP && (sheet.translationY > px(120) || vy > 1200f)) showQueue()
++                    else sheet.animate().translationY(0f).alpha(1f).setDuration(220).start()
++                    true
++                }
++                else -> false
++            }
++        }
+         sheet.addView(head)
+         fun updCount() { count.text = queueUris.size.toString() }
+         updCount()
+@@ -1881,8 +2027,9 @@ class PlayerActivity : AppCompatActivity() {
+         sheet.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = px(6) })
+         // Bottom row: repeat one, repeat all, shuffle (the open one is filled).
+         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+-        val defs = listOf(Triple(MODE_REPEAT, R.drawable.ic_repeat, R.string.mode_repeat), Triple(MODE_ALL, R.drawable.ic_repeat, R.string.mode_repeat_all),
+-            Triple(MODE_SHUFFLE, R.drawable.ic_shuffle, R.string.mode_shuffle))
++        // The three modes: in order (the list's own order), shuffle (mixes only this queue), repeat the same song.
++        val defs = listOf(Triple(MODE_REPEAT, R.drawable.ic_repeat, R.string.mode_repeat),
++            Triple(MODE_ORDER, R.drawable.ic_queue_order, R.string.mode_order), Triple(MODE_SHUFFLE, R.drawable.ic_shuffle, R.string.mode_shuffle))
+         val views = mutableListOf<Pair<Int, LinearLayout>>()
+         fun paintBtns() {
+             val m = playMode()
+@@ -1890,7 +2037,7 @@ class PlayerActivity : AppCompatActivity() {
+                 val on = m == mode
+                 v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) Ui.gold(this@PlayerActivity) else 0x22FFFFFF) }
+                 val fg = if (on) Ui.ink(this@PlayerActivity) else Color.WHITE
+-                (v.getChildAt(0) as ImageView).setColorFilter(fg); (v.getChildAt(1) as TextView).setTextColor(fg)
++                (v.getChildAt(0) as ImageView).setColorFilter(fg)
+             }
+         }
+         for ((mode, ic, lab) in defs) {
+@@ -1901,12 +2048,11 @@ class PlayerActivity : AppCompatActivity() {
+                     val on = mode == MODE_SHUFFLE || playMode() != mode
+                     savePlayMode(if (on) mode else MODE_ORDER); paintBtns(); modeRefresh()
+                     val nm = getString(if (on) lab else R.string.mode_order)
+-                    Toast.makeText(this@PlayerActivity, if (on) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
++                    Toast.makeText(this@PlayerActivity, if (on && mode == MODE_SHUFFLE) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
+                 }
+             }
+-            v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(20), px(20)))
+-            v.addView(TextView(this).apply { text = getString(lab); textSize = 12.5f; maxLines = 1; paint.isFakeBoldText = true },
+-                LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
++            v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(22), px(22)))
++            v.contentDescription = getString(lab)
+             Press.apply(v)
+             views.add(mode to v)
+             btns.addView(v, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
+@@ -2129,35 +2275,21 @@ class PlayerActivity : AppCompatActivity() {
+                 setPadding(px(22), px(8), px(22), px(8)); gravity = Gravity.CENTER
+                 setOnClickListener {
+                     val sh = lyricSheetBox ?: return@setOnClickListener
+-                    val show = sh.visibility != View.VISIBLE
+-                    coverBox?.visibility = if (show) View.GONE else View.VISIBLE
+-                    titleTv?.visibility = if (show) View.GONE else View.VISIBLE
+-                    // Lyrics view shows only the small header on top: the top bar and the big player are hidden.
+-                    top.visibility = if (show) View.GONE else View.VISIBLE
+-                    panel.visibility = if (show) View.GONE else View.VISIBLE
++                    val show = !lyricsOn
+                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
+                     lyricIdx = -1
+                     val headView = lyricHead
+-                    headView?.animate()?.cancel(); sh.animate().cancel()
++                    morphAnim?.cancel(); headView?.animate()?.cancel(); sh.animate().cancel()
++                    val startP = if (morphDragActive) lyricMorphP else if (show) 1f else 0f
++                    morphDragActive = false
+                     lyricsOn = show
++                    headView?.visibility = View.VISIBLE
++                    sh.visibility = View.VISIBLE
++                    // Both screens stay visible while the small cover and the big cover turn into each other.
++                    morphViews(View.VISIBLE)
+                     fitLyrics()
+-                    if (show) {
+-                        headView?.visibility = View.VISIBLE
+-                        headView?.alpha = 0f; headView?.translationY = px(14).toFloat()
+-                        headView?.animate()?.alpha(1f)?.translationY(0f)?.setDuration(200)
+-                            ?.setInterpolator(android.view.animation.DecelerateInterpolator())?.start()
+-                        sh.visibility = View.VISIBLE
+-                        sh.alpha = 0f; sh.translationY = px(34).toFloat()
+-                        sh.animate().alpha(1f).translationY(0f).setDuration(260)
+-                            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+-                    } else {
+-                        headView?.animate()?.alpha(0f)?.setDuration(260)?.withEndAction { headView.visibility = View.GONE }?.start()
+-                        // Gentle close: the sheet eases down and fades over about a third of a second.
+-                        sh.animate().alpha(0f).translationY(px(200).toFloat()).setDuration(340)
+-                            .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator()).withEndAction {
+-                            sh.visibility = View.GONE; sh.alpha = 1f; sh.translationY = 0f
+-                        }.start()
+-                    }
++                    applyMorph(startP)
++                    if (show) animateMorph(0f, 340) { endMorph(true) } else animateMorph(1f, 340) { endMorph(false) }
+                 }
+             }
+             lyricsToggle = { pill.performClick() }
+@@ -2534,7 +2666,9 @@ class PlayerActivity : AppCompatActivity() {
+     override fun onStart() {
+         super.onStart()
+         // Back on screen: the in-app controls take over from the notification.
+-        stopService(Intent(this, PlaybackService::class.java))
++        // (An older screen of a song that was replaced must not stop the service of the song now playing.)
++        if (player != null && PlaybackBridge.player === player) stopService(Intent(this, PlaybackService::class.java))
++        adoptBridgeQueue()
+         AppLock.onStart(this)
+     }
+ 
+@@ -2558,7 +2692,7 @@ class PlayerActivity : AppCompatActivity() {
+         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
+         // Songs and audio-only video keep playing in the background (the service shows the notification); video pauses,
+         // except in the floating (picture-in-picture) window, which is meant to keep playing over other apps.
+-        val keepPlaying = backgroundAudio() && player?.isPlaying == true
++        val keepPlaying = backgroundAudio() && player?.let { wantsToPlay(it) } == true
+         if (!isInPictureInPictureMode && !keepPlaying) player?.pause()
+         // Arm the foreground service again: onStart() stopped it when the screen came back, and without it Android
+         // may kill the process while the song plays in another app or with the screen off.
+@@ -2568,7 +2702,10 @@ class PlayerActivity : AppCompatActivity() {
+     override fun onDestroy() {
+         try { resumeDialog?.dismiss() } catch (_: Exception) {}
+         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
+-        PlaybackBridge.screenOpen = false
++        // Only the newest screen may clear this: an older one destroyed late would make the service and the new screen both advance the queue.
++        if (PlaybackBridge.screenOwner === this || PlaybackBridge.screenOwner == null) {
++            PlaybackBridge.screenOpen = false; PlaybackBridge.screenOwner = null
++        }
+         closeLyricsSheet()
+         stopViz()
+         handler.removeCallbacks(fadeRun)
+@@ -2578,11 +2715,16 @@ class PlayerActivity : AppCompatActivity() {
+         // and the background notification take over. Video stops with the screen as before.
+         // A paused song stays loaded too: collapsing the full player only minimizes it to the mini-player.
+         val keepPlaying = backgroundAudio() && player != null
+-        if (!keepPlaying) {
++        // An older screen whose song was already replaced no longer owns the shared player, the notification or the effects:
++        // touching them here used to remove the notification and the mini-player of the song that is playing now.
++        val ownsShared = PlaybackBridge.player === player
++        if (!keepPlaying && ownsShared) {
+             stopService(Intent(this, PlaybackService::class.java))
+             PlaybackBridge.player = null
+             PlaybackBridge.releaseEffects()
+             player?.release()
++        } else if (!keepPlaying && !ownsShared) {
++            try { player?.release() } catch (_: Exception) { }
+         }
+         player = null
+         super.onDestroy()
+diff --git a/android/app/src/main/java/com/vidgrab/app/SubFiles.kt b/android/app/src/main/java/com/vidgrab/app/SubFiles.kt
+index d808fdb..be6cc55 100644
+--- a/android/app/src/main/java/com/vidgrab/app/SubFiles.kt
++++ b/android/app/src/main/java/com/vidgrab/app/SubFiles.kt
+@@ -55,11 +55,19 @@ object SubFiles {
+         return out
+     }
+ 
+-    /** The media item with every found .srt attached. The first one is marked default so it shows at once. */
++    /** Settings > Subtitles > "Show subtitles automatically". Off by default: saved captions stay attached to the video
++     *  but are only shown after the user picks one with CC. */
++    const val KEY_SHOW_AUTO = "sub_show_auto"
++    fun showAuto(ctx: Context): Boolean =
++        ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean(KEY_SHOW_AUTO, false)
++
++    /** The media item with every found .srt attached. A caption is marked default (shown at once) only when
++     *  [preferLang] is given (the user just fetched or translated captions) or "Show subtitles automatically" is on. */
+     fun mediaItem(ctx: Context, uri: Uri, videoName: String, preferLang: String? = null): MediaItem {
+         val subs = find(ctx, videoName)
+         if (subs.isEmpty()) return MediaItem.fromUri(uri)
+-        val first = subs.indexOfFirst { preferLang != null && it.lang?.let { l -> Subs.base(l) } == preferLang }.let { if (it < 0) 0 else it }
++        val first = if (preferLang == null) { if (showAuto(ctx)) 0 else -1 }
++            else subs.indexOfFirst { it.lang?.let { l -> Subs.base(l) } == preferLang }.let { if (it < 0 && showAuto(ctx)) 0 else it }
+         val cfgs = subs.mapIndexed { i, f ->
+             MediaItem.SubtitleConfiguration.Builder(f.uri)
+                 .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+diff --git a/android/app/src/main/java/com/vidgrab/app/Updater.kt b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+index f0b61ca..a497a3e 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Updater.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+@@ -32,7 +32,9 @@ object Updater {
+ 
+     class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long,
+                   /** Every asset of the release: name -> (download url, size). The delta files are found here. */
+-                  val assets: Map<String, Pair<String, Long>> = emptyMap())
++                  val assets: Map<String, Pair<String, Long>> = emptyMap(),
++                  /** File name of the APK asset and its SHA-256 from the release API ("digest"), when GitHub gave one. */
++                  val apkName: String? = null, val apkDigest: String? = null)
+ 
+     /** Numbers in a version string, so "v1.2.3" -> [1, 2, 3]. */
+     fun parts(v: String): List<Int> = Regex("\\d+").findAll(v).map { it.value.toIntOrNull() ?: 0 }.toList()
+@@ -75,16 +77,19 @@ object Updater {
+         else if (code != 200) Fetch(null, ERR_OTHER) else {
+             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+             val suffix = apkSuffix(Build.SUPPORTED_ABIS)
+-            var url: String? = null; var size = 0L
++            var url: String? = null; var size = 0L; var apkName: String? = null; var apkDigest: String? = null
+             val all = HashMap<String, Pair<String, Long>>()
+             val assets = j.optJSONArray("assets")
+             if (assets != null) for (i in 0 until assets.length()) {
+                 val a = assets.getJSONObject(i)
+                 val name = a.optString("name")
+                 all[name] = Pair(a.optString("browser_download_url"), a.optLong("size"))
+-                if (suffix != null && name.endsWith(suffix)) { url = a.optString("browser_download_url"); size = a.optLong("size") }
++                if (suffix != null && name.endsWith(suffix)) {
++                    url = a.optString("browser_download_url"); size = a.optLong("size"); apkName = name
++                    apkDigest = a.optString("digest").lowercase().removePrefix("sha256:").takeIf { Regex("[0-9a-f]{64}").matches(it) }
++                }
+             }
+-            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size, all), ERR_NONE)
++            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size, all, apkName, apkDigest), ERR_NONE)
+         }
+     } catch (_: java.net.UnknownHostException) { Fetch(null, ERR_OFFLINE)
+     } catch (_: java.net.SocketTimeoutException) { Fetch(null, ERR_OFFLINE)
+@@ -156,7 +161,6 @@ object Updater {
+         val dir = File(act.cacheDir, "updates").apply { mkdirs() }
+         dir.listFiles()?.forEach { if (!it.name.endsWith(rel.tag + ".apk")) it.delete() }
+         val file = File(dir, "VidGrab-${rel.tag}.apk")
+-        if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) { install(act, file); return }
+ 
+         val bar = GlowProgress(act)
+         val label = TextView(act).apply {
+@@ -179,9 +183,17 @@ object Updater {
+                 }
+             }
+             var ok = false
++            var badHash = false
++            // The expected SHA-256 of the new APK: the release API digest, else a "<apk name>.sha256" file on the release.
++            val want = withContext(Dispatchers.IO) { expectedSha(rel) }
++            // A copy downloaded earlier is reused only when its size (and checksum, when known) match.
++            if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) {
++                ok = withContext(Dispatchers.IO) { want == null || hex(DeltaPatch.sha256(file)) == want }
++                if (!ok) file.delete()
++            }
+             // 1) Small delta file for the installed version: built on the phone, checked by SHA-256.
+             val d = deltaAsset(act, rel)
+-            if (d != null) ok = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, onPct) }
++            if (!ok && d != null) ok = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, want, onPct) }
+             // 2) No delta, or anything about it failed: the normal full APK download.
+             if (!ok && isActive) {
+                 onPct(0, false)
+@@ -189,16 +201,36 @@ object Updater {
+                     try {
+                         val tmp = File(dir, "download.part")
+                         if (!fetchTo(url, tmp, rel.apkSize) { onPct(it, false) }) { tmp.delete(); return@withContext false }
++                        // Check the file before the install screen can open.
++                        if (want != null && hex(DeltaPatch.sha256(tmp)) != want) { tmp.delete(); badHash = true; return@withContext false }
+                         file.delete(); tmp.renameTo(file)
+                     } catch (_: Exception) { false }
+                 }
+             }
+             dialog.dismiss()
+             if (ok) install(act, file)
+-            else if (isActive) Toast.makeText(act, R.string.update_failed, Toast.LENGTH_LONG).show()
++            else if (isActive) Toast.makeText(act, if (badHash) R.string.update_bad_hash else R.string.update_failed, Toast.LENGTH_LONG).show()
+         }
+     }
+ 
++    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
++
++    /** Expected SHA-256 (lower-case hex) of the release APK, or null when the release publishes none. */
++    private fun expectedSha(rel: Release): String? {
++        rel.apkDigest?.let { return it }
++        val name = rel.apkName ?: return null
++        val side = rel.assets["$name.sha256"] ?: return null
++        return try {
++            val c = (URL(side.first).openConnection() as HttpURLConnection).apply {
++                connectTimeout = 10000; readTimeout = 10000
++                setRequestProperty("User-Agent", "VidGrab-app")
++                instanceFollowRedirects = true
++            }
++            if (c.responseCode != 200) null
++            else Regex("[0-9a-fA-F]{64}").find(c.inputStream.bufferedReader().use { it.readText().take(4096) })?.value?.lowercase()
++        } catch (_: Exception) { null }
++    }
++
+     /** The delta asset for the installed version, or null (then the full APK is used). Needs a plain single-APK install. */
+     private fun deltaAsset(act: AppCompatActivity, rel: Release): Pair<String, Long>? {
+         if (!act.applicationInfo.splitSourceDirs.isNullOrEmpty()) return null   // split installs: the base file is not the whole app
+@@ -208,13 +240,14 @@ object Updater {
+         return rel.assets["delta-from-$cur-$suffix.vgd"]?.takeIf { it.first.isNotEmpty() && it.second > 0 }
+     }
+ 
+-    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, onPct: (Int, Boolean) -> Unit): Boolean {
++    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, want: String?, onPct: (Int, Boolean) -> Unit): Boolean {
+         val part = File(dir, "delta.part"); val built = File(dir, "apply.part")
+         return try {
+             if (!fetchTo(url, part, size) { onPct(it, false) }) return false
+             if (DeltaPatch.baseSizeOf(part) != base.length()) return false
+             onPct(0, true)
+             DeltaPatch.apply(base, part, built, { onPct(it, true) }, { isActive })   // throws if hashes differ
++            if (want != null && hex(DeltaPatch.sha256(built)) != want) return false  // not the file the release published: use the full download
+             file.delete(); built.renameTo(file)
+         } catch (_: Throwable) { false
+         } finally { part.delete(); built.delete() }
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 3e06dcc..1542d01 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -19,6 +19,7 @@ object WhatsNew {
+         Entry("1.5.33", listOf(R.string.wn_1533_1, R.string.wn_1533_2, R.string.wn_1533_3, R.string.wn_1533_4)),
+         Entry("1.5.34", listOf(R.string.wn_1534_1)),
+         Entry("1.5.35", listOf(R.string.wn_1535_1)),
++        Entry("1.5.36", listOf(R.string.wn_1536_1, R.string.wn_1536_2, R.string.wn_1536_3, R.string.wn_1536_4, R.string.wn_1536_5, R.string.wn_1536_6, R.string.wn_1536_7, R.string.wn_1536_8, R.string.wn_1536_9, R.string.wn_1536_10, R.string.wn_1536_11)),
+         Entry("1.5.31", listOf(R.string.wn_1531_1)),
+         Entry("1.5.30", listOf(R.string.wn_1530_1, R.string.wn_1530_2, R.string.wn_1530_3)),
+         Entry("1.5.29", listOf(R.string.wn_1529_1, R.string.wn_1529_2, R.string.wn_1529_3)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 3fa59e5..7e10df8 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت الأسئلة والتحديثات.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع WAGHA) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، WAGHA بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). WAGHA بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى WAGHA. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. زر الثلاث نقط على كل ملف فيه: إعادة التسمية، المفضلة، قوائم التشغيل، المشاركة، وتعيين الصوت كنغمة رنين. اضغط مطولاً على ملف لتحديده، وبعدين استخدم الشريط اللي تحت: إضافة لقايمة، المفضلة، مشاركة أو حذف (جوه القايمة فيه كمان إزالة من القايمة دي).\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: WAGHA بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. WAGHA بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. عدّل الكلمات من الإعدادات > التحميل > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > التحميل > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: WAGHA بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: WAGHA بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > التحميل > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالتنظيف\nالإعدادات > التنظيف. الملفات الكبيرة بتعرض أكبر الملفات على الموبايل، والملفات المكررة بتجمع النسخ المتطابقة (الاختيار التلقائي بيعلّم كل النسخ ما عدا واحدة من كل ملف)، وتسريع الهاتف بيمسح كاش WAGHA نفسه. دايماً بتشوف العدد والحجم الكلي وتأكد قبل أي حذف. WAGHA مش بيقدر يمسح كاش تطبيقات تانية.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nافتح الأغنية واضغط الكلمات، وبعدين إضافة الكلمات (أو تعديل الكلمات لو فيها كلمات أصلاً، حتى لو جت مع الأغنية) والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات. صفحة الكلمات بتاخد الشاشة كلها تحت هيدر صغير وبخط ومسافات مظبوطة مهما كان شكل الكلام المنسوخ. صفحة الكلمات فيها صف عنوان فيه زرار تعديل (قلم) وزرار مسح (سلة)؛ المسح بيمسح الكلمات اللي WAGHA حفظها بس، مش اللي جوه ملف الأغنية. وللكلمات اللي من غير توقيت، زرار التمرير التلقائي اللي فوق بيحركها مع الأغنية.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: WAGHA بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ WAGHA على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية بتعرض الغلاف والاسم وقلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة ومشاركة. تحت شريط التقدم: السابق وتشغيل/إيقاف والتالي. تحتهم: زر الكلمات وعلى اليمين زر قايمة التشغيل. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأزرار اللي تحت: تكرار واحد، تكرار الكل وعشوائي: اضغط على واحد يشتغل (بيتلون بالدهبي وفيه رسالة تأكيد)، واضغط تاني يرجع للترتيب العادي. لو الأغنية مالهاش كلمات اضغط الكلمات، وبعدين إضافة كلمات (كتابة أو لصق) أو البحث عن الكلمات في الإنترنت: البحث بيتفتح جوه WAGHA، وأول ما تنسخ الكلمات منه بترجع تلقائي وهي جاهزة للصق. لوحة الصوت: وإنت فاتح شاشة الأغنية، أزرار الصوت بتطلّع شريط صوت التطبيق بلون الثيم بدل شريط النظام. الشريط بيتحرك بنعومة وهو بيعلى وبيوطى، وكل ضغطة ليها رجة حركة خفيفة، وفيه هزة صغيرة لما توصل لـ100 وعند كل خطوة فوقيها. تعزيز الصوت: خلي صوت التليفون على الآخر واضغط رفع الصوت تاني لحد ٣ درجات زيادة (حوالي ٩٫٥ ديسيبل كحد أقصى)؛ وخفض الصوت بينزل التعزيز الأول. بيشتغل والشاشة مفتوحة، وبيبدأ من الصفر كل مرة تفتح المشغل، والصوت العالي ممكن يضر الودن والسماعات. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.\n\nصفحة القايمة\nافتح قايمة تشوف غلافها واسمها. تشغيل بيبدأها بالترتيب، وعشوائي بيبدأها بترتيب عشوائي. الترتيب (الزر اللي فوق جنب الاسم): الاسم أ إلى ي، الحجم، أو ترتيبي (اللي رتبته بنفسك). قايمة الثلاث نقط فيها: إضافة أغاني، إدارة الأغاني (اسحب المقبض لتغيير الترتيب، اضغط X لحذف أغنية)، مشاركة وحذف القايمة.\n\nصفحة الفيديوهات\nالفيديوهات بتظهر صور مصغرة، اتنين في السطر، وتحت كل واحد الاسم والجودة والمدة. اضغط على الصورة للتشغيل، اضغط مطولاً للتحديد، أو استخدم زر الثلاث نقط الصغير على الصورة.\n\nصفحة الأغاني\nالأغاني بتظهر في قايمة مسطحة فيها الغلاف والاسم والفنان. الأغنية الشغالة بلون دهبي. تشغيل الكل عشوائي فوق بيشغل كل الأغاني بترتيب عشوائي. الشريط اللي تحت هو المشغل المصغر.\n\nتحميلات جارية ومكتملة\nصفحة التحميلات فيها شاشتين: جارية بتعرض كل تحميل شغال في سطر لوحده بنسبته وسرعته الحية، وفيها زر إلغاء بيوقف كل حاجة. ومكتملة هي قايمة الملفات. الصفحة بتفتح على جارية لما يكون في تحميلات شغالة وبتتحول لمكتملة لوحدها لما آخر واحد يخلص. دوس على الزرارين فوق علشان تبدل بنفسك. التحميل اللي الموقع مش بيقول حجمه بيظهر الحجم غير معروف مع شريط متحرك بدل صفر في المية وهمي.\n\nالسحب بين الصفحات\nاسحب الصفحات الرئيسية يمين أو شمال بصباعك للتنقل بين تحميل والتحميلات والمشغل ويوتيوب ومشاركة والإعدادات: الصفحات بتتحرك مع صباعك. جوه يوتيوب والمشغل، الحركات الجانبية الخاصة بالصفحة نفسها لسه شغالة.\n\nالتحديثات\nالإعدادات > الأسئلة والتحديثات > شوف فيه تحديث: بيسأل GitHub عن أحدث إصدار من WAGHA. لو أحدث من إصدارك دوس تحديث: التطبيق بينزل الـ APK المناسب لموبايلك ويفتح شاشة التثبيت بتاعة أندرويد (أول مرة أندرويد بيطلب تسمح للتطبيق يثبت تطبيقات، اسمح وبعدين دوس تحديث تاني). لو انت على آخر إصدار بيقولك كده. من غير نت، أو لو GitHub حدد الطلبات، بتظهر رسالة.\n\nالتحديثات الصغيرة\nلو الإصدار الجديد عليه ملف تحديث صغير معمول لإصدارك، WAGHA بينزل الملف ده بس (غالبا كام ميجا بدل الـ APK كله)، ويبني الـ APK الجديد على موبايلك من اللي متسطب، ويتأكد منه ببصمة (SHA-256) وبعدين يفتح شاشة التثبيت بتاعة أندرويد. لو مفيش ملف صغير لإصدارك، أو الـ APK المتسطب مش ملف الإصدار الأصلي، أو التأكد فشل، التطبيق بينزل الـ APK الكامل لوحده. باقي الخطوات زي ما هي.\n\nالأسئلة والتحديثات\nالإعدادات > الأسئلة والتحديثات فيه تلات حاجات مع بعض: افتح الدليل (الدليل ده)، وإيه الجديد (ملاحظات آخر الإصدارات)، وشوف فيه تحديث. أي ميزة جديدة في WAGHA بتتشرح في الدليل ده.\n\nالمشغل الصغير\nمشغل الأغنية الصغير اللي تحت بيظهر في صفحة التنزيلات وصفحة المشغل بس. بيختفي في الرئيسية ويوتيوب والمشاركة والإعدادات، والأغنية بتفضل شغالة.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع WAGHA) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، WAGHA بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). WAGHA بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى WAGHA. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. زر الثلاث نقط على كل ملف فيه: إعادة التسمية، المفضلة، قوائم التشغيل، المشاركة، وتعيين الصوت كنغمة رنين. اضغط مطولاً على ملف لتحديده، وبعدين استخدم الشريط اللي تحت: إضافة لقايمة، المفضلة، مشاركة أو حذف (جوه القايمة فيه كمان إزالة من القايمة دي).\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: WAGHA بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. WAGHA بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. عدّل الكلمات من الإعدادات > التحميل > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > التحميل > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة مبتشتغلش لوحدها: اضغط CC في المشغل علشان تختار لغة أو توقفها تاني. ولو عايزها تظهر أول ما الفيديو يفتح، فعّل الإعدادات > الترجمة > إظهار الترجمة تلقائيا (مقفولة افتراضيا). لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: WAGHA بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: WAGHA بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > التحميل > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالتنظيف\nالإعدادات > التنظيف. الملفات الكبيرة بتعرض أكبر الملفات على الموبايل، والملفات المكررة بتجمع النسخ المتطابقة (الاختيار التلقائي بيعلّم كل النسخ ما عدا واحدة من كل ملف)، وتسريع الهاتف بيمسح كاش WAGHA نفسه. دايماً بتشوف العدد والحجم الكلي وتأكد قبل أي حذف. WAGHA مش بيقدر يمسح كاش تطبيقات تانية.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nافتح الأغنية واضغط الكلمات، وبعدين إضافة الكلمات (أو تعديل الكلمات لو فيها كلمات أصلاً، حتى لو جت مع الأغنية) والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات. صفحة الكلمات بتاخد الشاشة كلها تحت هيدر صغير وبخط ومسافات مظبوطة مهما كان شكل الكلام المنسوخ. صفحة الكلمات فيها صف عنوان فيه زرار تعديل (قلم) وزرار مسح (سلة)؛ المسح بيمسح الكلمات اللي WAGHA حفظها بس، مش اللي جوه ملف الأغنية. وللكلمات اللي من غير توقيت، زرار التمرير التلقائي اللي فوق بيحركها مع الأغنية.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: WAGHA بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ WAGHA على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية بتعرض الغلاف والاسم وقلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة ومشاركة. تحت شريط التقدم: السابق وتشغيل/إيقاف والتالي. تحتهم: زر الكلمات وعلى اليمين زر قايمة التشغيل. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأزرار اللي تحت: تكرار واحد، تكرار الكل وعشوائي: اضغط على واحد يشتغل (بيتلون بالدهبي وفيه رسالة تأكيد)، واضغط تاني يرجع للترتيب العادي. لو الأغنية مالهاش كلمات اضغط الكلمات، وبعدين إضافة كلمات (كتابة أو لصق) أو البحث عن الكلمات في الإنترنت: البحث بيتفتح جوه WAGHA، وأول ما تنسخ الكلمات منه بترجع تلقائي وهي جاهزة للصق. لوحة الصوت: وإنت فاتح شاشة الأغنية، أزرار الصوت بتطلّع شريط صوت التطبيق بلون الثيم بدل شريط النظام. الشريط بيتحرك بنعومة وهو بيعلى وبيوطى، وكل ضغطة ليها رجة حركة خفيفة، وفيه هزة صغيرة لما توصل لـ100 وعند كل خطوة فوقيها. تعزيز الصوت: خلي صوت التليفون على الآخر واضغط رفع الصوت تاني لحد ٣ درجات زيادة (حوالي ٩٫٥ ديسيبل كحد أقصى)؛ وخفض الصوت بينزل التعزيز الأول. بيشتغل والشاشة مفتوحة، وبيبدأ من الصفر كل مرة تفتح المشغل، والصوت العالي ممكن يضر الودن والسماعات. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.\n\nصفحة القايمة\nافتح قايمة تشوف غلافها واسمها. تشغيل بيبدأها بالترتيب، وعشوائي بيبدأها بترتيب عشوائي. الترتيب (الزر اللي فوق جنب الاسم): الاسم أ إلى ي، الحجم، أو ترتيبي (اللي رتبته بنفسك). قايمة الثلاث نقط فيها: إضافة أغاني، إدارة الأغاني (اسحب المقبض لتغيير الترتيب، اضغط X لحذف أغنية)، مشاركة وحذف القايمة.\n\nصفحة الفيديوهات\nالفيديوهات بتظهر صور مصغرة، اتنين في السطر، وتحت كل واحد الاسم والجودة والمدة. اضغط على الصورة للتشغيل، اضغط مطولاً للتحديد، أو استخدم زر الثلاث نقط الصغير على الصورة.\n\nصفحة الأغاني\nالأغاني بتظهر في قايمة مسطحة فيها الغلاف والاسم والفنان. الأغنية الشغالة بلون دهبي. تشغيل الكل عشوائي فوق بيشغل كل الأغاني بترتيب عشوائي. الشريط اللي تحت هو المشغل المصغر.\n\nتحميلات جارية ومكتملة\nصفحة التحميلات فيها شاشتين: جارية بتعرض كل تحميل شغال في سطر لوحده بنسبته وسرعته الحية، وفيها زر إلغاء بيوقف كل حاجة. ومكتملة هي قايمة الملفات. الصفحة بتفتح على جارية لما يكون في تحميلات شغالة وبتتحول لمكتملة لوحدها لما آخر واحد يخلص. دوس على الزرارين فوق علشان تبدل بنفسك. التحميل اللي الموقع مش بيقول حجمه بيظهر الحجم غير معروف مع شريط متحرك بدل صفر في المية وهمي.\n\nالسحب بين الصفحات\nاسحب الصفحات الرئيسية يمين أو شمال بصباعك للتنقل بين تحميل والتحميلات والمشغل ويوتيوب ومشاركة والإعدادات: الصفحات بتتحرك مع صباعك. جوه يوتيوب والمشغل، الحركات الجانبية الخاصة بالصفحة نفسها لسه شغالة.\n\nالتحديثات\nالإعدادات > الأسئلة والتحديثات > شوف فيه تحديث: بيسأل GitHub عن أحدث إصدار من WAGHA. لو أحدث من إصدارك دوس تحديث: التطبيق بينزل الـ APK المناسب لموبايلك ويفتح شاشة التثبيت بتاعة أندرويد (أول مرة أندرويد بيطلب تسمح للتطبيق يثبت تطبيقات، اسمح وبعدين دوس تحديث تاني). لو انت على آخر إصدار بيقولك كده. من غير نت، أو لو GitHub حدد الطلبات، بتظهر رسالة.\n\nالتحديثات الصغيرة\nلو الإصدار الجديد عليه ملف تحديث صغير معمول لإصدارك، WAGHA بينزل الملف ده بس (غالبا كام ميجا بدل الـ APK كله)، ويبني الـ APK الجديد على موبايلك من اللي متسطب، ويتأكد منه ببصمة (SHA-256) وبعدين يفتح شاشة التثبيت بتاعة أندرويد. لو مفيش ملف صغير لإصدارك، أو الـ APK المتسطب مش ملف الإصدار الأصلي، أو التأكد فشل، التطبيق بينزل الـ APK الكامل لوحده. قبل ما شاشة التثبيت تفتح، WAGHA بيتأكد من الـ APK ببصمة الإصدار (SHA-256)، والملف اللي مش مطابق بيتمسح ومبيتثبتش. باقي الخطوات زي ما هي.\n\nالترتيب والمعاينة والأغنية التالية\nفي الأغاني والفيديوهات فيه زرار ترتيب واحد فوق جنب كلمة المشغل (بيظهر في صفحتي الأغاني والفيديوهات). اضغط عليه واختار التاريخ أو الحجم أو المدة أو النوع (صيغة الملف) أو الاسم أو ترتيبي، وفي الفيديوهات كمان الترتيب العشوائي. اختار نفس الاختيار تاني يعكسه: الأحدث/الأقدم، الأكبر/الأصغر، الأطول/الأقصر، النوع أ-ي/ي-أ، الاسم أ-ي/ي-أ. والفيديوهات ممكن تتعرض كمان بترتيب عشوائي. اختيارك بيتحفظ. الملفات اللي مدتها لسه مش معروفة بتيجي في الآخر لما ترتب بالمدة. في الفيديوهات، زرار التشغيل الصغير في ركن كل صورة بيفتح معاينة سريعة من غير صوت، وادوس افتح جواها عشان تشوف الفيديو كله. الأغنية التالية دايما هي اللي بعدها في القايمة اللي شايفها. التشغيل العشوائي بس من زرار تشغيل عشوائي (أو زرار العشوائي في المشغل الصغير)، ولما تدوس على أغنية في القايمة العشوائي بيتقفل وتتشغل القايمة بالترتيب. قوائم التشغيل ليها ترتيبها الخاص وتقدر تظبطه بإيدك.\n\nالطابور وأوضاع التشغيل\nعشان تشغل أغاني بعد اللي شغالة، دوس مطول على أغنية عشان تتحدد (وبعدين دوس على أغاني تانية)، وبعدين دوس ضيف للطابور: بتروح آخر طابور الأغنية الشغالة. لو مفيش حاجة شغالة بتبدأ تشتغل. قايمة التلات نقط بتاعة الأغنية فيها كمان ضيف للطابور. ضيف لقايمة تشغيل والمفضلة في نفس شريط التحديد. الطابور فيه تلات أوضاع: بالترتيب (ترتيب القايمة نفسه)، عشوائي (بيخلط أغاني الطابور ده بس ومبيشغلش أي أغنية من بره)، وكرر نفس الأغنية. لما تقفل العشوائي الطابور بيرجع بترتيب القايمة.\n\nالأكثر تشغيلاً وقايمة الترتيب\nقايمة الترتيب بتطلع من تحت، والاختيار الشغال جنبه سهم (لتحت: الأحدث والأكبر والأطول والأكثر تشغيلاً وي-أ، ولفوق العكس). الأكثر تشغيلاً بيحسب كل مرة بتشغل فيها أغنية أو فيديو من التحديث ده، والتشغيلات القديمة مش معروفة. في الفيديوهات الجودة والمدة بيظهروا مربعات صغيرة على الصورة.\n\nترتيبي\nمن زرار الترتيب جنب كلمة المشغل اختار ترتيبي، وبعدين اسحب مقبض أي أغنية أو فيديو وحطه في المكان اللي عايزه. الترتيب بيتحفظ لما تسيبه. التالي في الأغاني بيمشي على الترتيب ده. الملفات اللي بتنزلها بعد كده بتظهر فوق لحد ما تحركها. تقدر تختار أي ترتيب تاني في أي وقت، وترتيبك بيفضل محفوظ ويرجع لما تختار ترتيبي تاني.\n\nالمفضلة\nالمفضلة زرار في تبويب المشغل بعد الأغاني على طول. بيعرض كل أغنية ضفتها بالقلب أو بزرار المفضلة في شريط التحديد.\n\nالأسئلة والتحديثات\nالإعدادات > الأسئلة والتحديثات فيه تلات حاجات مع بعض: افتح الدليل (الدليل ده)، وإيه الجديد (ملاحظات آخر الإصدارات)، وشوف فيه تحديث. أي ميزة جديدة في WAGHA بتتشرح في الدليل ده.\n\nالمشغل الصغير\nمشغل الأغنية الصغير اللي تحت بيظهر في صفحة التنزيلات وصفحة المشغل بس. بيختفي في الرئيسية ويوتيوب والمشاركة والإعدادات، والأغنية بتفضل شغالة.</string>
+     <string name="more_title">من صنع أحمد</string>
+     <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وWAGHA واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+@@ -755,6 +755,38 @@
+     <string name="wn_1533_4">الشريط السفلي بقى مستطيل زجاجي بحواف مدورة ماشي مع الثيم بدل الشريط الأسود الصلب.</string>
+     <string name="wn_1534_1">التحديثات ممكن تبقى صغيرة: لو الإصدار الجديد عليه ملف فرق لإصدارك، WAGHA بينزله بس ويبني الـ APK الجديد على موبايلك ويتأكد منه، ولو أي حاجة مش مطابقة بينزل الـ APK الكامل.</string>
+     <string name="wn_1535_1">حجم الـ APK أصغر (نسخ الـ release بقت بتتضغط)، وفحص عند التشغيل إن التطبيق شهادة توقيعه الرسمية.</string>
++    <string name="subs_show_auto">إظهار الترجمة تلقائيا</string>
++    <string name="subs_show_auto_hint">مقفول: الترجمة بتفضل محفوظة مع الفيديو وبتظهر بس لما تشغلها بزر CC في المشغل. مفتوح: بتظهر أول ما الفيديو يفتح.</string>
++    <string name="wn_1536_1">الترجمة المحفوظة مع الفيديو مبقتش بتشتغل لوحدها. شغّلها بزر CC في المشغل، أو فعّل الإعدادات > الترجمة > إظهار الترجمة تلقائيا.</string>
++    <string name="update_bad_hash">ملف التحديث مش مطابق لبصمته (checksum)، فمتثبّتش. جرب تاني بعدين، أو نزّله من صفحة الإصدارات.</string>
++    <string name="wn_1536_2">التحديث دلوقتي بيتأكد من الـ APK اللي نزل ببصمة الإصدار (SHA-256) قبل ما يفتح شاشة التثبيت.</string>
+     <string name="cert_bad_title">مش نسخة WAGHA الرسمية</string>
+     <string name="cert_bad_body">النسخة دي من WAGHA مش النسخة الرسمية: شهادة التوقيع مش مطابقة. من فضلك نزّل WAGHA من صفحة الإصدارات الرسمية بس (github.com/AhmedDevX/vidgrab/releases). التطبيق هيتقفل دلوقتي.</string>
++    <string name="sort_dur">المدة (الأطول أولاً)</string>
++    <string name="sort_dur_rev">المدة (الأقصر أولاً)</string>
++    <string name="sort_random">ترتيب عشوائي</string>
++    <string name="vid_preview">معاينة</string>
++    <string name="prev_close">إغلاق</string>
++    <string name="wn_1536_3">في الأغاني والفيديوهات فيه زرار ترتيب واحد فوق جنب كلمة المشغل. اضغط عليه واختار التاريخ أو الحجم أو المدة أو النوع أو الاسم، واختار نفس الاختيار تاني يعكس الاتجاه. وكمان في الفيديوهات زرار تشغيل صغير على كل صورة بيعرض معاينة سريعة من غير صوت قبل ما تفتح الفيديو.</string>
++    <string name="wn_1536_4">الأغنية التالية بقت هي اللي بعدها في القايمة اللي قدامك (وحسب الترتيب اللي اخترته)، والتشغيل العشوائي بس من زرار تشغيل عشوائي. وإصلاحات لأغنية بتقف لوحدها أو بتشتغل من غير ما تظهر على الشاشة أو في الإشعار.</string>
++    <string name="queue_add">ضيف للطابور</string>
++    <string name="queue_added">اتضاف %1$d للطابور</string>
++    <string name="queue_already">موجودة في الطابور أصلا</string>
++    <string name="queue_started">تشغيل %1$d أغنية</string>
++    <string name="wn_1536_5">دلوقتي تقدر تحدد أغاني وتدوس ضيف للطابور (وكمان من قايمة الأغنية) عشان تتحط بعد الأغنية اللي شغالة. وضيف لقايمة تشغيل في نفس شريط التحديد.</string>
++    <string name="wn_1536_6">أوضاع التشغيل بقت تلات أزرار في الطابور: بالترتيب، عشوائي، وكرر نفس الأغنية. العشوائي بيخلط أغاني الطابور الحالي بس، ولما تقفله الطابور بيرجع لترتيب القايمة.</string>
++    <string name="wn_1536_7">المفضلة بقى ليها زرار خاص في تبويب المشغل جنب الأغاني، فالأغاني اللي ضفتها للمفضلة سهل تلاقيها.</string>
++    <string name="sort_custom">ترتيبي</string>
++    <string name="arrange_hint">اسحب المقبض عشان تحرك أغنية أو فيديو. الترتيب بيتحفظ أول ما تسيبه.</string>
++    <string name="arrange_handle">اسحب للتحريك</string>
++    <string name="wn_1536_8">ترتيبي، في نفس زرار الترتيب: اختاره وبعدين اسحب مقبض أي أغنية أو فيديو وظبطهم زي ما تحب. التنزيلات الجديدة بتظهر فوق لحد ما تحركها.</string>
++    <string name="sort_ext">النوع (أ-ي)</string>
++    <string name="sort_ext_rev">النوع (ي-أ)</string>
++    <string name="wn_1536_9">سحب الكلمات لتحت بقى بيحرّك لوحة الكلمات بس. الشريط اللي فوق بيفضل ثابت، وأزرار المشغل بترجع مكانها بحركة ناعمة وهي بتكبر.</string>
++    <string name="sort_plays">الأكثر تشغيلاً</string>
++    <string name="sort_plays_rev">الأقل تشغيلاً</string>
++    <string name="sort_title_videos">ترتيب الفيديوهات</string>
++    <string name="sort_title_songs">ترتيب الأغاني</string>
++    <string name="wn_1536_10">قايمة الترتيب بقت بتطلع من تحت وفيها سهم للاتجاه. جديد: الأكثر تشغيلاً (بيتحسب من التحديث ده). الفيديوهات بتعرض الجودة والمدة في مربعات صغيرة على الصورة. الطابور: اسحب أعلاه لتحت يقفل، وأوضاع التشغيل التلاتة أيقونات بالترتيب: تكرار أغنية، بالترتيب، عشوائي.</string>
++    <string name="wn_1536_11">لما تقفل الكلمات الصورة الصغيرة اللي فوق بتتحول للصورة الكبيرة، ولما تفتحها ترجع تاني، وبتتحرك مع صباعك.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 4a9aad8..00b6b48 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under FAQ &amp; Updates.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nCLEANER\nSettings > Cleaner. Large files lists the biggest files on the phone, Duplicate files groups identical copies (Auto select ticks all but one copy of each), and Phone boost clears WAGHA\'s own cache. You always see the count and total size and confirm before anything is deleted. WAGHA cannot clear other apps\' cache.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics. The lyrics view uses the whole screen under a small header, with its own font and spacing whatever the pasted text looked like. The lyrics page has a title row with an edit (pencil) button and a remove (bin) button; remove only deletes lyrics WAGHA saved, not lyrics stored inside the song file. For words without times, the Auto-scroll button at the top scrolls them along with the song.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: the search opens inside WAGHA, and the moment you copy the words there you come straight back with them ready to paste. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.\n\nRUNNING AND COMPLETED DOWNLOADS\nThe Downloads page has two views. Running shows every active download on its own line with a live percent and speed, and a Cancel button to stop everything. Completed is the file list. The page opens on Running while downloads are active and moves to Completed by itself when the last one finishes. Tap the two pills to switch by hand. A download whose size the site does not tell shows size unknown with a moving bar instead of a fake 0 percent.\n\nSWIPING BETWEEN PAGES\nDrag the main pages sideways with your finger to move between Download, Downloads, Player, YouTube, Share and Settings: the pages follow your finger. Inside YouTube and the Player, sideways moves that belong to the page itself still work.\n\nUPDATES\nSettings > FAQ &amp; Updates > Check for updates asks GitHub for the newest WAGHA release. If it is newer than yours, tap Update: WAGHA downloads the APK for your phone and opens Android\'s install screen (the first time, Android asks you to allow WAGHA to install apps, then press Update again). If you are up to date it says so. With no internet, or when GitHub limits requests, it shows a message instead.\n\nSMALL UPDATES\nWhen the new release has a small update file made for your installed version, WAGHA downloads only that file (usually a few MB instead of the whole APK), builds the new APK on your phone from the one already installed, checks it against a fingerprint (SHA-256) and then opens Android\'s install screen. If there is no small file for your version, the installed APK is not the original release file, or the check fails, WAGHA quietly downloads the full APK instead. Nothing else changes: the same install screen appears.\n\nFAQ &amp; UPDATES\nSettings > FAQ &amp; Updates keeps three things together: Open guide (this guide), What\'s new (the notes of the latest versions) and Check for updates. Every new feature of WAGHA is explained in this guide.\n\nMINI PLAYER\nThe small song player at the bottom shows only on the Downloads page and the Player page. It hides on Home, YouTube, Share and Settings, and the song keeps playing.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video. The captions do not turn on by themselves: tap CC in the player to choose a language or turn them off again. To have them show when a video opens, turn on Settings > Subtitles > Show subtitles automatically (off by default). If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nCLEANER\nSettings > Cleaner. Large files lists the biggest files on the phone, Duplicate files groups identical copies (Auto select ticks all but one copy of each), and Phone boost clears WAGHA\'s own cache. You always see the count and total size and confirm before anything is deleted. WAGHA cannot clear other apps\' cache.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics. The lyrics view uses the whole screen under a small header, with its own font and spacing whatever the pasted text looked like. The lyrics page has a title row with an edit (pencil) button and a remove (bin) button; remove only deletes lyrics WAGHA saved, not lyrics stored inside the song file. For words without times, the Auto-scroll button at the top scrolls them along with the song.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: the search opens inside WAGHA, and the moment you copy the words there you come straight back with them ready to paste. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.\n\nRUNNING AND COMPLETED DOWNLOADS\nThe Downloads page has two views. Running shows every active download on its own line with a live percent and speed, and a Cancel button to stop everything. Completed is the file list. The page opens on Running while downloads are active and moves to Completed by itself when the last one finishes. Tap the two pills to switch by hand. A download whose size the site does not tell shows size unknown with a moving bar instead of a fake 0 percent.\n\nSWIPING BETWEEN PAGES\nDrag the main pages sideways with your finger to move between Download, Downloads, Player, YouTube, Share and Settings: the pages follow your finger. Inside YouTube and the Player, sideways moves that belong to the page itself still work.\n\nUPDATES\nSettings > FAQ &amp; Updates > Check for updates asks GitHub for the newest WAGHA release. If it is newer than yours, tap Update: WAGHA downloads the APK for your phone and opens Android\'s install screen (the first time, Android asks you to allow WAGHA to install apps, then press Update again). If you are up to date it says so. With no internet, or when GitHub limits requests, it shows a message instead.\n\nSMALL UPDATES\nWhen the new release has a small update file made for your installed version, WAGHA downloads only that file (usually a few MB instead of the whole APK), builds the new APK on your phone from the one already installed, checks it against a fingerprint (SHA-256) and then opens Android\'s install screen. If there is no small file for your version, the installed APK is not the original release file, or the check fails, WAGHA quietly downloads the full APK instead. Before the install screen opens, WAGHA checks the new APK against the checksum (SHA-256) published with the release; a file that does not match is deleted and not installed. Otherwise nothing changes: the same install screen appears.\n\nSORTING, PREVIEW AND NEXT SONG\nSongs and Videos have a sort button at the top, next to the word Player (it shows on the Songs and Videos pages). Tap it and pick Date, Size, Length, Type (file format), Name, My order, or on Videos Mixed order. Pick the same option again to flip it: Newest/Oldest, Large/Small, Long/Short, Type A-Z/Z-A, Name A-Z/Z-A. Videos can also be shown in a mixed order. Your choice is remembered. Files whose length is not known yet go last when sorting by length. On Videos, the small play button at the corner of each picture opens a quick muted preview; tap Open in it to watch the full video. The next song is always the one after it in the list you see. Only Shuffle all (or the shuffle button of the mini player) plays in random order; tapping a song in the list switches shuffle off and plays the list in order. Playlists keep their own order, which you can arrange by hand.\n\nQUEUE AND PLAY MODES\nTo play songs next, long-press a song to select it (tap more songs to add them), then tap Add to queue: they go to the end of the queue of the song that is playing. If nothing is playing they start playing. A song\'s three-dot menu also has Add to queue. Add to playlist and Favorites are in the same selection bar. The queue shows three play modes: In order (the list\'s own order), Shuffle (mixes only the songs of this queue, never songs from outside it) and Repeat one (the same song again and again). Turning Shuffle off puts the queue back in the order of the list.\n\nMOST PLAYED AND THE SORT MENU\nThe sort menu slides up from the bottom. The active option shows an arrow (down: newest, largest, longest, most played, Z-A; up: the opposite). Most played counts every time a song or video is started, beginning with this update; older plays are not known. On Videos, the quality and length show as small chips on the picture.\n\nMY ORDER\nIn the sort button next to Player choose My order, then drag the handle of any song or video to put it where you want. The order is saved when you drop. Skipping to the next song follows this order. Files you download later appear at the top until you move them. Choose another sort at any time; your own order is kept and comes back when you choose My order again.\n\nFAVORITES\nFavorites is a button in the Player tab, right after Songs. It lists every song you added with the heart or with Favorites in the selection bar.\n\nFAQ &amp; UPDATES\nSettings > FAQ &amp; Updates keeps three things together: Open guide (this guide), What\'s new (the notes of the latest versions) and Check for updates. Every new feature of WAGHA is explained in this guide.\n\nMINI PLAYER\nThe small song player at the bottom shows only on the Downloads page and the Player page. It hides on Home, YouTube, Share and Settings, and the song keeps playing.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. WAGHA is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+@@ -755,6 +755,38 @@
+     <string name="wn_1533_4">The bottom bar is now a rounded glass bar that follows your theme instead of a solid black strip.</string>
+     <string name="wn_1534_1">Updates can now be small: if the new release has a delta file for your version, WAGHA downloads only that, builds the new APK on your phone, verifies it, and falls back to the full APK if anything does not match.</string>
+     <string name="wn_1535_1">Smaller APK (release builds are now shrunk) and a startup check that the app carries the official signing certificate.</string>
++    <string name="subs_show_auto">Show subtitles automatically</string>
++    <string name="subs_show_auto_hint">Off: saved subtitles stay with the video but only show when you turn them on with CC in the player. On: they show when the video opens.</string>
++    <string name="wn_1536_1">Subtitles saved with a video no longer turn on by themselves. Turn them on with CC in the player, or switch on Settings > Subtitles > Show subtitles automatically.</string>
++    <string name="update_bad_hash">The update file did not match its checksum, so it was not installed. Try again later, or get it from the releases page.</string>
++    <string name="wn_1536_2">The updater now checks the downloaded APK against the release checksum (SHA-256) before opening the install screen.</string>
+     <string name="cert_bad_title">Not the official WAGHA</string>
+     <string name="cert_bad_body">This copy of WAGHA is not the official build: its signing certificate does not match. Please install WAGHA only from the official releases page (github.com/AhmedDevX/vidgrab/releases). The app will close now.</string>
++    <string name="sort_dur">Length (long first)</string>
++    <string name="sort_dur_rev">Length (short first)</string>
++    <string name="sort_random">Mixed order</string>
++    <string name="vid_preview">Preview</string>
++    <string name="prev_close">Close</string>
++    <string name="wn_1536_3">Songs and Videos have one sort button at the top, next to the word Player. Tap it and choose date, size, length, type or name; choose the same option again to flip the direction. Videos also have a small play button on each picture that shows a quick muted preview before you open it.</string>
++    <string name="wn_1536_4">Next song now follows the list you see (and the chosen sort); only Shuffle all plays in random order. Fixes for a song that stops by itself or plays without showing on the screen or in the notification.</string>
++    <string name="queue_add">Add to queue</string>
++    <string name="queue_added">%1$d added to the queue</string>
++    <string name="queue_already">Already in the queue</string>
++    <string name="queue_started">Playing %1$d songs</string>
++    <string name="wn_1536_5">You can now select songs and tap Add to queue (also in a song\'s menu) to put them after the song that is playing. Add to playlist is in the same selection bar.</string>
++    <string name="wn_1536_6">Play modes are now three buttons in the queue: In order, Shuffle and Repeat one. Shuffle only mixes the songs of the current queue, and turning it off puts the queue back in its list order.</string>
++    <string name="wn_1536_7">Favorites now has its own button in the Player tab, next to Songs, so the songs you add to Favorites are easy to find.</string>
++    <string name="sort_custom">My order</string>
++    <string name="arrange_hint">Drag the handle to move a song or video. The order is saved as you drop it.</string>
++    <string name="arrange_handle">Drag to move</string>
++    <string name="wn_1536_8">My order, in the same sort button: pick it, then drag the handle of any song or video to arrange them your way. New downloads appear at the top until you move them.</string>
++    <string name="sort_ext">Type (A-Z)</string>
++    <string name="sort_ext_rev">Type (Z-A)</string>
++    <string name="wn_1536_9">Dragging the lyrics down now moves only the lyrics panel. The top header stays still, and the player controls settle back into place with a smooth grow animation.</string>
++    <string name="sort_plays">Most played</string>
++    <string name="sort_plays_rev">Least played</string>
++    <string name="sort_title_videos">Videos sort</string>
++    <string name="sort_title_songs">Songs sort</string>
++    <string name="wn_1536_10">The sort menu now slides up from the bottom with an arrow for the direction. New: Most played (counted from this update). Videos show quality and length as small chips on the picture. Queue: drag the top of the queue down to close it; the three play modes are icons, in the order repeat one, in order, shuffle.</string>
++    <string name="wn_1536_11">Closing the lyrics now moves the small cover at the top into the big cover, and opening them moves it back, following your finger.</string>
+ </resources>

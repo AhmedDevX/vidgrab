@@ -1,0 +1,192 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 143a5c2..7464158 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.3
++- "What's new" popup: after an update, the first time the app opens it lists what was added in that version (English and Arabic, glass look, shown once per version).
++- Fix: the Nearby code dialogs no longer fail to compile (setTextColor on a View).
++
+ ## v1.5.2
+ - Subtitles: when the video is saved without subtitles, the app first reads the chosen subtitle directly (one short request, converted to .srt), and only then runs the slower second pass. A rate limit is reported at once instead of after a long wait.
+ - Downloads: the selection bar is now a solid dark panel with gold buttons, clearly different from the top bar.
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 3e146b1..93aa6f8 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -311,7 +311,10 @@ class MainActivity : AppCompatActivity() {
+         }
+         if (!prefs.getBoolean("welcome_shown", false)) {
+             prefs.edit().putBoolean("welcome_shown", true).apply()
++            WhatsNew.markSeen(this)
+             showWelcome()
++        } else {
++            WhatsNew.showWhenReady(this)
+         }
+ 
+         handleIntent(intent)
+@@ -2076,7 +2079,7 @@ class MainActivity : AppCompatActivity() {
+                     getString(R.string.code_matches), { if (cont.isActive) cont.resume(true) },
+                     getString(R.string.code_mismatch), { if (cont.isActive) cont.resume(false) },
+                     positiveIcon = R.drawable.ic_check)
+-                parts.body.addView(codeView(digits).apply { setTextColor(0xFFFFFFFF.toInt()) })
++                parts.body.addView(codeView(digits))
+                 parts.dialog.setOnCancelListener { if (cont.isActive) cont.resume(false) }
+                 parts.dialog.show()
+                 codeDialog = parts.dialog
+@@ -2106,7 +2109,7 @@ class MainActivity : AppCompatActivity() {
+                 startService(Intent(this, ReceiveService::class.java)
+                     .setAction(ReceiveService.ACTION_CODE_DECLINE))
+             }, positiveIcon = R.drawable.ic_check)
+-        parts.body.addView(codeView(digits).apply { setTextColor(0xFFFFFFFF.toInt()) })
++        parts.body.addView(codeView(digits))
+         parts.dialog.setOnCancelListener {
+             startService(Intent(this, ReceiveService::class.java)
+                 .setAction(ReceiveService.ACTION_CODE_DECLINE))
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+new file mode 100644
+index 0000000..c910d1f
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -0,0 +1,88 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.os.Handler
++import android.os.Looper
++import android.view.View
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import androidx.appcompat.app.AppCompatActivity
++
++/** "What's new" popup: shown once after an update, listing what each new version added. Add an Entry for every release. */
++object WhatsNew {
++    private class Entry(val version: String, val items: List<Int>)
++
++    /** Newest first. Version names are the app's versionName (the tag without the "v"). */
++    private val entries = listOf(
++        Entry("1.5.3", listOf(R.string.wn_153_1)),
++        Entry("1.5.2", listOf(
++            R.string.wn_152_1, R.string.wn_152_2, R.string.wn_152_3, R.string.wn_152_4, R.string.wn_152_5,
++            R.string.wn_152_6, R.string.wn_152_7, R.string.wn_152_8, R.string.wn_152_9, R.string.wn_152_10,
++            R.string.wn_152_11, R.string.wn_152_12)),
++    )
++
++    private const val KEY = "whatsnew_seen"
++    private fun prefs(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
++
++    /** The version the user is running now (the app's versionName). Note: versionCode is not used because a dotted tag such as v1.5.2 builds with the same code. */
++    private fun current(c: Context): String = try {
++        c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: ""
++    } catch (_: Exception) { "" }
++
++    /** Entries newer than the last one the user saw, up to the running version. Empty when there is nothing to show. */
++    private fun pending(c: Context): List<Entry> {
++        val order = entries.map { it.version }
++        val ci = order.indexOf(current(c))
++        if (ci < 0) return emptyList()
++        val last = prefs(c).getString(KEY, null)
++        val li = if (last == null) order.size else order.indexOf(last).let { if (it < 0) order.size else it }
++        return if (ci < li) entries.subList(ci, li) else emptyList()
++    }
++
++    /** A fresh install sees the welcome message instead: remember this version so nothing old is listed later. */
++    fun markSeen(c: Context) { prefs(c).edit().putString(KEY, current(c)).apply() }
++
++    /** Shows the popup once for a new version. Waits while the app lock screen is showing. */
++    fun showWhenReady(act: AppCompatActivity) {
++        if (pending(act).isEmpty()) { markSeen(act); return }
++        val h = Handler(Looper.getMainLooper())
++        var tries = 0
++        val r = object : Runnable {
++            override fun run() {
++                if (act.isFinishing || act.isDestroyed) return
++                if (AppLock.locked() && tries++ < 240) { h.postDelayed(this, 500); return }
++                show(act)
++            }
++        }
++        h.postDelayed(r, 800)
++    }
++
++    private fun show(act: AppCompatActivity) {
++        val list = pending(act)
++        if (list.isEmpty()) return
++        markSeen(act)   // once per version, even if the popup is dismissed by tapping outside
++        val dp = act.resources.displayMetrics.density
++        val parts = GlassDialog.build(act, act.getString(R.string.wn_title, current(act)), null,
++            act.getString(R.string.wn_close), null, null, null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check)
++        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
++        for (e in list) {
++            if (list.size > 1) col.addView(TextView(act).apply {
++                text = act.getString(R.string.wn_version, e.version); textSize = 15f; paint.isFakeBoldText = true
++                setTextColor(0xFFE3C99F.toInt()); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
++            })
++            for (id in e.items) col.addView(TextView(act).apply {
++                text = "\u2022  " + act.getString(id); textSize = 14.5f; setTextColor(0xFFD9CDBF.toInt())
++                setPadding(0, (5 * dp).toInt(), 0, (5 * dp).toInt())
++            })
++        }
++        val sv = object : ScrollView(act) {
++            override fun onMeasure(w: Int, h: Int) {
++                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec((resources.displayMetrics.heightPixels * 0.5f).toInt(), View.MeasureSpec.AT_MOST))
++            }
++        }
++        sv.addView(col)
++        parts.body.addView(sv, LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.show()
++    }
++}
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 2beec5d..3c0fb7e 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -422,4 +422,20 @@
+     <string name="wa_save_all">احفظ الكل</string>
+     <string name="wa_saving">بيحفظ...</string>
+     <string name="wa_saved">اتحفظ %1$d</string>
++    <string name="wn_title">الجديد في VidGrab %1$s</string>
++    <string name="wn_close">تمام</string>
++    <string name="wn_version">الإصدار %1$s</string>
++    <string name="wn_153_1">النافذة دي: بعد كل تحديث، VidGrab بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.</string>
++    <string name="wn_152_1">الإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض، وحد للسرعة، وواي فاي بس.</string>
++    <string name="wn_152_2">صفحة التحميلات: غيّر أسماء الملفات، حط مفضلة، اعمل قوائم تشغيل، وفلتر الشورتس.</string>
++    <string name="wn_152_3">رتّب حسب الفنان أو الألبوم أو الموضوع. المواضيع بتتجمع بالكلمات وتقدر تعدلها من الإعدادات > المواضيع.</string>
++    <string name="wn_152_4">الخزنة المحمية: انقل ملفات من التحميلات لخزنة خاصة بتتفتح بقفل التطبيق.</string>
++    <string name="wn_152_5">حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظها.</string>
++    <string name="wn_152_6">قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.</string>
++    <string name="wn_152_7">المشغل: زراير السابق والتالي، تحكم أصغر، اضغط مطولا علشان تشغل 2x، وتخطي بالضغط المزدوج المتكرر.</string>
++    <string name="wn_152_8">حط ملف صوتي كنغمة رنين من قايمته.</string>
++    <string name="wn_152_9">الترجمة بتتقرا أسرع، وحد الطلبات بيتبلغ عنه فورا.</string>
++    <string name="wn_152_10">العناوين الطويلة (عربي، إيموجي، هاشتاج) مبقتش بتبوّظ اسم الملف.</string>
++    <string name="wn_152_11">تحميلات الصوت بتحفظ دلوقتي وسوم الفنان والألبوم لما الموقع يوفرها.</string>
++    <string name="wn_152_12">رسائل التأكيد بقت بشكل الزجاج، وشريط التحديد بقى أوضح.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index abb0e47..142f339 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -422,4 +422,20 @@
+     <string name="wa_save_all">Save all</string>
+     <string name="wa_saving">Saving...</string>
+     <string name="wa_saved">Saved %1$d</string>
++    <string name="wn_title">What\'s new in VidGrab %1$s</string>
++    <string name="wn_close">Got it</string>
++    <string name="wn_version">Version %1$s</string>
++    <string name="wn_153_1">This popup: after an update, VidGrab shows what was added once, the first time you open it.</string>
++    <string name="wn_152_1">Settings > Downloads: choose the download folder, how many downloads run at once, a speed limit, and Wi-Fi only.</string>
++    <string name="wn_152_2">Downloads page: rename files, mark favorites, make your own playlists, and filter Shorts.</string>
++    <string name="wn_152_3">Sort by Artist, Album or Topic. Topics group by words, and you can edit the words in Settings > Topics.</string>
++    <string name="wn_152_4">Protected vault: move files out of Downloads into a private vault opened with your app lock.</string>
++    <string name="wn_152_5">WhatsApp statuses: see statuses you viewed in WhatsApp and save them.</string>
++    <string name="wn_152_6">App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.</string>
++    <string name="wn_152_7">Player: Previous and Next buttons, smaller controls, hold the screen to play at 2x, and repeated double-tap skipping.</string>
++    <string name="wn_152_8">Set an audio file as your ringtone from its menu.</string>
++    <string name="wn_152_9">Subtitles are read faster, and a rate limit is reported at once.</string>
++    <string name="wn_152_10">Long titles (Arabic, emojis, hashtags) no longer break the file name.</string>
++    <string name="wn_152_11">Audio downloads now save artist and album tags when the site gives them.</string>
++    <string name="wn_152_12">Confirmations use the glass look, and the selection bar is clearer.</string>
+ </resources>

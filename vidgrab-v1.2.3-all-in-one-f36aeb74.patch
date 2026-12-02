@@ -1,0 +1,2377 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index b1dcc3b..8914266 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -5,6 +5,7 @@
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+ 
+@@ -24,6 +25,11 @@
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" android:maxSdkVersion="31" />
+     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" android:maxSdkVersion="31" />
+ 
++    <queries>
++        <package android:name="com.egyptianbanks.instapay" />
++        <package android:name="com.orange.mobinilandme" />
++    </queries>
++
+     <application
+         android:label="@string/app_name"
+         android:extractNativeLibs="true"
+@@ -61,6 +67,16 @@
+             android:name=".ShareActivity"
+             android:exported="false" />
+ 
++        <provider
++            android:name="androidx.core.content.FileProvider"
++            android:authorities="${applicationId}.updates"
++            android:exported="false"
++            android:grantUriPermissions="true">
++            <meta-data
++                android:name="android.support.FILE_PROVIDER_PATHS"
++                android:resource="@xml/update_paths" />
++        </provider>
++
+         <service
+             android:name=".DownloadService"
+             android:exported="false"
+diff --git a/android/app/src/main/java/com/vidgrab/app/ColorWheelView.kt b/android/app/src/main/java/com/vidgrab/app/ColorWheelView.kt
+new file mode 100644
+index 0000000..e77479b
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/ColorWheelView.kt
+@@ -0,0 +1,82 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.RadialGradient
++import android.graphics.Shader
++import android.graphics.SweepGradient
++import android.view.MotionEvent
++import android.view.View
++import kotlin.math.atan2
++import kotlin.math.hypot
++import kotlin.math.min
++
++/** Hue/saturation colour wheel. Brightness is set separately (value 0 = black). */
++class ColorWheelView(context: Context) : View(context) {
++    private val hsv = floatArrayOf(30f, 0.5f, 1f)
++    private val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val satPaint = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f; color = Color.WHITE }
++    private val ringShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 7f; color = Color.BLACK }
++    private var cx = 0f
++    private var cy = 0f
++    private var radius = 0f
++    var onChange: ((Int) -> Unit)? = null
++
++    val color: Int get() = Color.HSVToColor(hsv)
++
++    fun setColor(c: Int) {
++        Color.colorToHSV(c, hsv)
++        invalidate()
++    }
++
++    fun setBrightness(v: Float) {
++        hsv[2] = v.coerceIn(0f, 1f)
++        invalidate()
++        onChange?.invoke(color)
++    }
++
++    val brightness: Float get() = hsv[2]
++
++    override fun onMeasure(w: Int, h: Int) {
++        val size = min(MeasureSpec.getSize(w), (300 * resources.displayMetrics.density).toInt())
++        setMeasuredDimension(size, size)
++    }
++
++    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
++        cx = w / 2f; cy = h / 2f; radius = min(w, h) / 2f - 8f
++        val hues = IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) }
++        wheelPaint.shader = SweepGradient(cx, cy, hues, null)
++        satPaint.shader = RadialGradient(cx, cy, radius, Color.WHITE, 0x00FFFFFF, Shader.TileMode.CLAMP)
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        canvas.drawCircle(cx, cy, radius, wheelPaint)
++        canvas.drawCircle(cx, cy, radius, satPaint)
++        // darken the wheel as brightness goes down
++        dimPaint.color = Color.argb(((1f - hsv[2]) * 255).toInt(), 0, 0, 0)
++        canvas.drawCircle(cx, cy, radius, dimPaint)
++        val a = Math.toRadians(hsv[0].toDouble())
++        val r = hsv[1] * radius
++        val px = cx + (r * Math.cos(a)).toFloat()
++        val py = cy + (r * Math.sin(a)).toFloat()
++        canvas.drawCircle(px, py, 14f, ringShadow)
++        canvas.drawCircle(px, py, 14f, ring)
++    }
++
++    override fun onTouchEvent(e: MotionEvent): Boolean {
++        if (e.action == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
++        val dx = e.x - cx
++        val dy = e.y - cy
++        var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
++        if (deg < 0) deg += 360f
++        hsv[0] = deg
++        hsv[1] = (hypot(dx, dy) / radius).coerceIn(0f, 1f)
++        invalidate()
++        onChange?.invoke(color)
++        return true
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index a8927da..46d4020 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -24,8 +24,10 @@ class DownloadService : Service() {
+ 
+     companion object {
+         const val EXTRA_URL = "url"
++        const val EXTRA_URLS = "urls"
+         const val EXTRA_FORMAT = "format"
+         const val EXTRA_AUDIO_ONLY = "audioOnly"
++        const val EXTRA_AUDIO_FORMAT = "audioFormat"
+         const val EXTRA_DIRECT = "direct"
+         const val EXTRA_USER_AGENT = "userAgent"
+         const val EXTRA_COOKIE = "cookie"
+@@ -42,8 +44,11 @@ class DownloadService : Service() {
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         val url = intent?.getStringExtra(EXTRA_URL)
++        val urls = intent?.getStringArrayExtra(EXTRA_URLS)?.toList()?.takeIf { it.isNotEmpty() }
++            ?: listOfNotNull(url)
+         val format = intent?.getStringExtra(EXTRA_FORMAT) ?: "bv*+ba/b"
+         val audioOnly = intent?.getBooleanExtra(EXTRA_AUDIO_ONLY, false) ?: false
++        val audioFmt = intent?.getStringExtra(EXTRA_AUDIO_FORMAT) ?: "mp3"
+         if (url == null) {
+             stopSelf()
+             return START_NOT_STICKY
+@@ -63,7 +68,7 @@ class DownloadService : Service() {
+                 intent.getStringExtra(EXTRA_USER_AGENT),
+                 intent.getStringExtra(EXTRA_COOKIE),
+                 intent.getStringExtra(EXTRA_REFERER),
+-            ) else doDownload(url, format, audioOnly)
++            ) else doDownload(urls, format, audioOnly, audioFmt)
+         }
+         return START_STICKY
+     }
+@@ -112,7 +117,7 @@ class DownloadService : Service() {
+                                 ).take(90)))
+                             startForeground(NOTIF_ID, Notifs.builder(this@DownloadService)
+                                 .setContentTitle("VidGrab downloading")
+-                                .setContentText("${pct.toInt()}%")
++                                .setContentText(batchLabel + "${pct.toInt()}%")
+                                 .setProgress(100, pct.toInt(), total <= 0)
+                                 .setOngoing(true)
+                                 .build())
+@@ -146,26 +151,68 @@ class DownloadService : Service() {
+         }
+     }
+ 
+-    private fun doDownload(url: String, format: String, audioOnly: Boolean) {
++    @Volatile private var batchLabel: String = ""
++    @Volatile private var nightlyTried = false
++
++    /** Downloads each URL in turn (one URL = a normal single download). */
++    private fun doDownload(urls: List<String>, format: String, audioOnly: Boolean, audioFmt: String) {
+         try {
+             Engine.ensureInit(this)
+             if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
++            nightlyTried = false
++            var ok = 0
++            var failed = 0
++            var lastName = ""
++            var lastErr: Exception? = null
++            for ((i, u) in urls.withIndex()) {
++                batchLabel = if (urls.size > 1) "[${i + 1}/${urls.size}] " else ""
++                try {
++                    lastName = downloadOne(u, format, audioOnly, audioFmt)
++                    ok++
++                } catch (e: Exception) {
++                    if (urls.size == 1) throw e
++                    failed++
++                    lastErr = e
++                }
++            }
++            batchLabel = ""
++            if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
++            val summary = if (urls.size == 1) "Saved to Downloads/VidGrab/$lastName"
++            else "Saved $ok of ${urls.size} to Downloads/VidGrab" +
++                (if (failed > 0) " ($failed failed)" else "")
++            ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
++            notifyDone("Download complete", if (urls.size == 1) lastName else summary)
++        } catch (e: Exception) {
++            val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
++            ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
++            notifyDone("Download failed", msg.take(200))
++        } finally {
++            batchLabel = ""
++            running = false
++            wakeLock?.let { if (it.isHeld) it.release() }
++            stopForeground(STOP_FOREGROUND_REMOVE)
++            stopSelf()
++        }
++    }
+ 
++    /** One yt-dlp download into the temp folder, then copy to Downloads. Returns the saved name. */
++    private fun downloadOne(url: String, format: String, audioOnly: Boolean, audioFmt: String): String {
+             val tmpDir = File(cacheDir, "dl").apply { deleteRecursively(); mkdirs() }
+             val request = YoutubeDLRequest(url)
+             Engine.jsRuntimeOption(this)?.let { request.addOption(it.first, it.second) }
++            request.addOption("--no-playlist")
+             request.addOption("-f", format)
+             request.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
+             if (audioOnly) {
+                 request.addOption("-x")
+-                request.addOption("--audio-format", "mp3")
++                request.addOption("--audio-format", audioFmt)
+             }
+             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
+                 val pct = if (progress < 0) 0f else progress
+-                ProgressBus.post(ProgressBus.State(true, pct, line.take(80)))
++                ProgressBus.post(ProgressBus.State(true, pct, batchLabel + line.take(80)))
+                 val n = Notifs.builder(this)
+                     .setContentTitle("VidGrab downloading")
+-                    .setContentText("${pct.toInt()}%")
++                    .setContentText(batchLabel + "${pct.toInt()}%")
+                     .setProgress(100, pct.toInt(), false)
+                     .setOngoing(true)
+                     .build()
+@@ -179,11 +226,12 @@ class DownloadService : Service() {
+                 for (sel in selectors) {
+                     val req = YoutubeDLRequest(url)
+                     Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
++                    req.addOption("--no-playlist")
+                     if (sel != null) req.addOption("-f", sel)
+                     req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
+                     if (audioOnly) {
+                         req.addOption("-x")
+-                        req.addOption("--audio-format", "mp3")
++                        req.addOption("--audio-format", audioFmt)
+                     }
+                     try {
+                         YoutubeDL.getInstance().execute(req, "vidgrab", onProg)
+@@ -200,6 +248,8 @@ class DownloadService : Service() {
+                 runWithFormatFallback()
+             } catch (first: Exception) {
+                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
++                if (nightlyTried) throw first
++                nightlyTried = true
+                 ProgressBus.post(ProgressBus.State(true, 0f, "Retrying with nightly yt-dlp..."))
+                 try {
+                     Engine.update(this, nightly = true)
+@@ -214,18 +264,7 @@ class DownloadService : Service() {
+                 ?: throw IllegalStateException("No output file produced")
+             val savedName = copyToDownloads(produced)
+             tmpDir.deleteRecursively()
+-            ProgressBus.post(ProgressBus.State(false, 100f, "Saved to Downloads/VidGrab/$savedName", done = true))
+-            notifyDone("Download complete", savedName)
+-        } catch (e: Exception) {
+-            val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
+-            ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
+-            notifyDone("Download failed", msg.take(200))
+-        } finally {
+-            running = false
+-            wakeLock?.let { if (it.isHeld) it.release() }
+-            stopForeground(STOP_FOREGROUND_REMOVE)
+-            stopSelf()
+-        }
++            return savedName
+     }
+ 
+     private fun copyToDownloads(file: File): String {
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index cfded27..adc3c71 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -3,6 +3,7 @@ package com.vidgrab.app
+ import android.app.AlertDialog
+ import android.content.ContentUris
+ import android.content.Context
++import android.content.ContentValues
+ import android.content.Intent
+ import android.net.Uri
+ import android.provider.MediaStore
+@@ -41,12 +42,33 @@ class LibraryPage(private val context: Context) {
+     private var filter: FileKind? = null
+     private var items: List<LibItem> = emptyList()
+     private var query: String = ""
++    private var trashItems: List<LibItem> = emptyList()
++    private var shownNow: List<LibItem> = emptyList()
++    private var showTrash = false
++    private var sort = Sort.NEWEST
++    private lateinit var typeBar: View
++    private lateinit var sortBtn: Button
++    private lateinit var trashBtn: Button
++    private lateinit var emptyTrashBtn: Button
++
++    enum class Sort { NEWEST, NAME, SIZE, TYPE }
+ 
+     companion object {
+         /** Filter helper, kept pure for tests. */
+         fun filter(all: List<LibItem>, kind: FileKind?): List<LibItem> =
+             if (kind == null) all else all.filter { it.kind == kind }
+ 
++        private const val LIVE_PATH = "Download/VidGrab/"
++        private const val TRASH_PATH = "Download/.VidGrabTrash/"
++
++        /** Pure sorting helper. TYPE groups videos, then audio, then images, then other, each A to Z. */
++        fun sorted(all: List<LibItem>, sort: Sort): List<LibItem> = when (sort) {
++            Sort.NEWEST -> all.sortedByDescending { it.addedSec }
++            Sort.NAME -> all.sortedBy { it.name.lowercase() }
++            Sort.SIZE -> all.sortedByDescending { it.size }
++            Sort.TYPE -> all.sortedWith(compareBy<LibItem> { it.kind.ordinal }.thenBy { it.name.lowercase() })
++        }
++
+         fun humanSize(n: Long): String = when {
+             n >= 1_000_000_000L -> "%.1f GB".format(n / 1e9)
+             n >= 1_000_000L -> "%.1f MB".format(n / 1e6)
+@@ -54,7 +76,7 @@ class LibraryPage(private val context: Context) {
+             else -> "$n B"
+         }
+ 
+-        fun query(context: Context): List<LibItem> {
++        fun query(context: Context, trash: Boolean = false): List<LibItem> {
+             val out = mutableListOf<LibItem>()
+             val proj = arrayOf(
+                 MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+@@ -63,7 +85,7 @@ class LibraryPage(private val context: Context) {
+             context.contentResolver.query(
+                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
+                 "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING}=0",
+-                arrayOf("Download/VidGrab%"),
++                arrayOf(if (trash) "Download/.VidGrabTrash%" else "Download/VidGrab%"),
+                 "${MediaStore.Downloads.DATE_ADDED} DESC",
+             )?.use { c ->
+                 while (c.moveToNext()) {
+@@ -124,9 +146,42 @@ class LibraryPage(private val context: Context) {
+                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                 .apply { marginEnd = (6 * dp).toInt() })
+         }
+-        root.addView(HorizontalScrollView(context).apply {
++        typeBar = HorizontalScrollView(context).apply {
+             isHorizontalScrollBarEnabled = false
+             addView(bar)
++        }
++        root.addView(typeBar)
++        fun toolBtn(onClick: (View) -> Unit) = Button(context).apply {
++            isAllCaps = false
++            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
++            textSize = 13.5f; paint.isFakeBoldText = true
++            setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
++            stateListAnimator = null
++            setTextColor(Ui.primaryText(context))
++            background = GradientDrawable().apply {
++                cornerRadius = 20 * dp; setColor(context.getColor(R.color.card_fill))
++                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
++            }
++            setOnClickListener(onClick)
++        }
++        sortBtn = toolBtn { v ->
++            PopupMenu(context, v).apply {
++                menu.add(0, 0, 0, R.string.sort_newest)
++                menu.add(0, 1, 1, R.string.sort_name)
++                menu.add(0, 2, 2, R.string.sort_size)
++                menu.add(0, 3, 3, R.string.sort_type)
++                setOnMenuItemClickListener { m -> sort = Sort.values()[m.itemId]; render(); true }
++            }.show()
++        }
++        trashBtn = toolBtn { showTrash = !showTrash; render() }
++        emptyTrashBtn = toolBtn { confirmEmptyTrash() }
++        emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
++        root.addView(LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL
++            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
++            addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
++            addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
++            addView(emptyTrashBtn)
+         })
+         empty.apply {
+             text = context.getString(R.string.lib_empty)
+@@ -146,6 +201,7 @@ class LibraryPage(private val context: Context) {
+ 
+     fun refresh() {
+         items = try { query(context) } catch (_: Exception) { emptyList() }
++        trashItems = try { query(context, trash = true) } catch (_: Exception) { emptyList() }
+         render()
+     }
+ 
+@@ -177,19 +233,40 @@ class LibraryPage(private val context: Context) {
+             }
+             b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+         }
+-        val shown = filter(items, filter).filter {
+-            query.isEmpty() || it.name.contains(query, ignoreCase = true) }
++        typeBar.visibility = if (showTrash) View.GONE else View.VISIBLE
++        emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
++        sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
++            Sort.NEWEST -> R.string.sort_newest; Sort.NAME -> R.string.sort_name
++            Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type })
++        trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
++            else context.getString(R.string.lib_trash) + " " + trashItems.size
++        val source = if (showTrash) trashItems else filter(items, filter)
++        val shown = sorted(source.filter {
++            query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort)
++        shownNow = shown
+         list.removeAllViews()
++        empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else R.string.lib_empty)
+         empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+-        shown.forEach { item -> list.addView(rowFor(item, dp, sub)) }
++        var lastKind: FileKind? = null
++        shown.forEach { item ->
++            if (sort == Sort.TYPE && item.kind != lastKind) {
++                lastKind = item.kind
++                list.addView(TextView(context).apply {
++                    text = kindLabel(item.kind); textSize = 14f; paint.isFakeBoldText = true
++                    setTextColor(primary)
++                    setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (2 * dp).toInt())
++                })
++            }
++            list.addView(rowFor(item, dp, sub))
++        }
+     }
+ 
+     private fun rowFor(item: LibItem, dp: Float, sub: Int): View {
+         fun px(n: Int) = (n * dp).toInt()
+         val card = MaterialCardView(context).apply {
+             isClickable = true; isFocusable = true
+-            setOnClickListener { open(item) }
+-            setOnLongClickListener { confirmDelete(item); true }
++            setOnClickListener { if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item) }
++            setOnLongClickListener { if (showTrash) confirmDeleteForever(item) else confirmDelete(item); true }
+             layoutParams = LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+             ).apply { setMargins(px(16), px(5), px(16), px(5)) }
+@@ -236,11 +313,20 @@ class LibraryPage(private val context: Context) {
+             setPadding(px(8), px(8), px(8), px(8))
+             setOnClickListener { v ->
+                 PopupMenu(context, v).apply {
+-                    menu.add(0, 1, 0, R.string.menu_open)
+-                    menu.add(0, 2, 1, R.string.menu_share)
+-                    menu.add(0, 3, 2, R.string.lib_delete)
++                    if (showTrash) {
++                        menu.add(0, 4, 0, R.string.lib_restore)
++                        menu.add(0, 5, 1, R.string.lib_delete_forever)
++                    } else {
++                        menu.add(0, 1, 0, R.string.menu_open)
++                        menu.add(0, 2, 1, R.string.menu_share)
++                        menu.add(0, 3, 2, R.string.lib_delete)
++                    }
+                     setOnMenuItemClickListener { m ->
+-                        when (m.itemId) { 1 -> open(item); 2 -> share(item); else -> confirmDelete(item) }
++                        when (m.itemId) {
++                            1 -> open(item); 2 -> share(item); 3 -> confirmDelete(item)
++                            4 -> moveTo(item, LIVE_PATH, R.string.lib_restored)
++                            else -> confirmDeleteForever(item)
++                        }
+                         true
+                     }
+                 }.show()
+@@ -273,22 +359,64 @@ class LibraryPage(private val context: Context) {
+             }
+             return
+         }
++        // Queue for "auto-play next": the videos in the order currently shown.
++        val queue = if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == FileKind.VIDEO } else emptyList()
+         context.startActivity(Intent(context, PlayerActivity::class.java)
+             .setData(it.uri)
++            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
++            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_NAMES, ArrayList(queue.map { v -> v.name }))
++            .putExtra(PlayerActivity.EXTRA_QUEUE_INDEX, queue.indexOfFirst { v -> v.uri == it.uri })
+             .putExtra(PlayerActivity.EXTRA_KIND, it.kind.name)
+             .putExtra(PlayerActivity.EXTRA_NAME, it.name)
+             .putExtra(PlayerActivity.EXTRA_MIME, it.mime))
+     }
+ 
++    /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.
++     *  Works for files this install created; files from an older install may refuse (shown as a message). */
++    private fun moveTo(it: LibItem, path: String, doneMsg: Int) {
++        try {
++            val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, path) }
++            if (context.contentResolver.update(it.uri, v, null, null) > 0) {
++                Toast.makeText(context, doneMsg, Toast.LENGTH_SHORT).show()
++            } else {
++                Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
++            }
++        } catch (_: Exception) {
++            Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
++        }
++        refresh()
++    }
++
+     private fun confirmDelete(it: LibItem) {
++        AlertDialog.Builder(context)
++            .setTitle(R.string.lib_trash_title)
++            .setMessage(it.name)
++            .setPositiveButton(R.string.lib_move_to_trash) { _, _ -> moveTo(it, TRASH_PATH, R.string.lib_moved) }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun confirmDeleteForever(it: LibItem) {
+         AlertDialog.Builder(context)
+             .setTitle(R.string.lib_delete_title)
+             .setMessage(it.name)
+-            .setPositiveButton(R.string.lib_delete) { _, _ ->
++            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
+                 try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {}
+                 refresh()
+             }
+             .setNegativeButton(android.R.string.cancel, null)
+             .show()
+     }
++
++    private fun confirmEmptyTrash() {
++        AlertDialog.Builder(context)
++            .setTitle(R.string.lib_empty_trash)
++            .setMessage(R.string.lib_empty_trash_confirm)
++            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
++                trashItems.forEach { try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {} }
++                refresh()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
+ }
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 6fb6dc8..0c7133b 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -39,6 +39,28 @@ import kotlin.coroutines.resume
+ 
+ class MainActivity : AppCompatActivity() {
+ 
++    companion object {
++        private const val GITHUB_URL = "https://github.com/AhmedDevX"
++        private const val REPO_URL = "https://github.com/AhmedDevX/vidgrab"
++        // ---- Support page details. PLACEHOLDERS: empty values hide the matching button.
++        // These are public in this open-source app; keep them out of README and release notes.
++        /** InstaPay payment link from InstaPay > Request money > share link (looks like https://ipn.eg/S/name/instapay/...). */
++        private const val INSTAPAY_LINK = "https://ipn.eg/S/ahmed01280443768/instapay/0OMfMX"
++        /** InstaPay address (IPA), copied to the clipboard on tap (looks like name@instapay). */
++        private const val INSTAPAY_IPA = "ahmed01280443768@instapay"
++        /** Wallet provider name shown on the button (for example "Vodafone Cash"). */
++        private const val WALLET_PROVIDER = "Orange Cash"
++        /** Wallet number, copied to the clipboard on tap. */
++        private const val WALLET_NUMBER = "01280443768"
++        /** Optional USSD code opened in the dialer (Orange Cash menu on Orange lines, from orange.eg). Empty = no dial option. */
++        private const val WALLET_USSD = "#7115#"
++        private const val INSTAPAY_PACKAGE = "com.egyptianbanks.instapay"
++        /** My Orange Egypt / Orange Max it app. */
++        private const val WALLET_APP_PACKAGE = "com.orange.mobinilandme"
++        /** Rabt repo and releases (the repo is named "rapt"). If empty, the Rabt button opens the GitHub profile. */
++        private const val RABT_URL = "https://github.com/AhmedDevX/rapt/releases/latest"
++    }
++
+     private val urlRegex = Regex("https?://\\S+")
+ 
+     private lateinit var urlInput: EditText
+@@ -122,6 +144,8 @@ class MainActivity : AppCompatActivity() {
+         QUALITIES.forEachIndexed { index, q ->
+             val row = QualityRow(this, q) { selectQuality(index) }
+             qualityGroup.addView(row.view)
++            row.view.translationY = 36f
++            row.view.animate().translationY(0f).setDuration(280).setStartDelay(index * 45L).start()
+             qualityRows += row
+         }
+         selectQuality(0)
+@@ -153,6 +177,30 @@ class MainActivity : AppCompatActivity() {
+         findViewById<TextView>(R.id.versionPill).text =
+             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+         showOwnFingerprint()
++        Updater.checkOnOpen(this)
++
++        findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
++        findViewById<Button>(R.id.githubButton).setOnClickListener { openLink(GITHUB_URL) }
++        findViewById<Button>(R.id.starButton).setOnClickListener { openLink(REPO_URL) }
++        findViewById<Button>(R.id.instapayButton).apply {
++            visibility = if (INSTAPAY_IPA.isEmpty() && INSTAPAY_LINK.isEmpty()) View.GONE else View.VISIBLE
++            text = getString(R.string.support_instapay) + if (INSTAPAY_IPA.isEmpty()) "" else "\n" + INSTAPAY_IPA
++            setOnClickListener { supportInstaPay() }
++        }
++        findViewById<Button>(R.id.walletButton).apply {
++            visibility = if (WALLET_NUMBER.isEmpty()) View.GONE else View.VISIBLE
++            text = getString(R.string.support_wallet) + "\n" +
++                (if (WALLET_PROVIDER.isEmpty()) "" else "$WALLET_PROVIDER: ") + WALLET_NUMBER
++            setOnClickListener { supportWallet() }
++        }
++        // Rabt button: opens the Rabt releases page; falls back to the GitHub profile if RABT_URL is empty.
++        findViewById<Button>(R.id.rabtButton).setOnClickListener {
++            openLink(if (RABT_URL.isNotEmpty()) RABT_URL else GITHUB_URL)
++        }
++        if (!prefs.getBoolean("welcome_shown", false)) {
++            prefs.edit().putBoolean("welcome_shown", true).apply()
++            showWelcome()
++        }
+ 
+         handleIntent(intent)
+         lifecycleScope.launch {
+@@ -189,6 +237,7 @@ class MainActivity : AppCompatActivity() {
+     }
+ 
+     private var browser: BrowserPage? = null
++    private var youtube: YouTubePage? = null
+ 
+     private fun setupBrowser() {
+         val b = BrowserPage(
+@@ -209,6 +258,8 @@ class MainActivity : AppCompatActivity() {
+     override fun onBackPressed() {
+         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
+         if (onBrowse && browser?.onBack() == true) return
++        val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
++        if (onYoutube && youtube?.onBack() == true) return
+         super.onBackPressed()
+     }
+ 
+@@ -253,7 +304,12 @@ class MainActivity : AppCompatActivity() {
+             }
+             res.onSuccess { hits ->
+                 status.text = if (hits.isEmpty()) getString(R.string.search_none) else ""
+-                hits.forEach { box.addView(resultRow(it)) }
++                hits.forEachIndexed { i, h ->
++                    val r = resultRow(h)
++                    r.alpha = 0f
++                    r.animate().alpha(1f).setDuration(220).setStartDelay(i * 30L).start()
++                    box.addView(r)
++                }
+             }
+         }
+     }
+@@ -283,9 +339,10 @@ class MainActivity : AppCompatActivity() {
+         row.addView(tv, android.widget.LinearLayout.LayoutParams(
+             0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+         row.setOnClickListener {
++            collapseResults(row)
+             urlInput.setText(h.url)
+             fetchInfo()
+-            findViewById<View>(R.id.pageDownload).let { (it as? android.widget.ScrollView)?.smoothScrollTo(0, 0) }
++            findViewById<android.widget.ScrollView>(R.id.downloadScroll).smoothScrollTo(0, 0)
+         }
+         lifecycleScope.launch {
+             val bmp = withContext(Dispatchers.IO) {
+@@ -302,6 +359,7 @@ class MainActivity : AppCompatActivity() {
+ 
+     override fun onDestroy() {
+         browser?.destroy()
++        youtube?.destroy()
+         offerDialog?.dismiss()
+         offerDialog = null
+         nsd?.close()
+@@ -321,17 +379,22 @@ class MainActivity : AppCompatActivity() {
+     private fun setupBottomNav() {
+         val pages = listOf(
+             findViewById<View>(R.id.pageDownload),
++            findViewById<View>(R.id.pageYoutube),
+             findViewById<View>(R.id.pageLibrary),
+             findViewById<View>(R.id.pageBrowse),
+             findViewById<View>(R.id.pageSend),
+             findViewById<View>(R.id.pageReceive),
+             findViewById<View>(R.id.pageSettings),
+         )
++        val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
++        youtube = yt
++        findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
+         val lib = LibraryPage(this).also { it.build() }
+         library = lib
+         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
+         navBar = NavBar(this, listOf(
+             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
++            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
+             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
+             NavBar.Item(R.id.nav_browse, R.drawable.ic_compass, R.string.tab_browse),
+             NavBar.Item(R.id.nav_send, R.drawable.ic_send, R.string.tab_send),
+@@ -339,8 +402,10 @@ class MainActivity : AppCompatActivity() {
+             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
+         )) { idx ->
+             pages.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
+-            if (idx == 1) library?.refresh()
+-            if (idx == 3) ensureDiscovery()
++            pages.getOrNull(idx)?.let { it.alpha = 0f; it.animate().alpha(1f).setDuration(180).start() }
++            if (idx == 1) openYoutubeTab()
++            if (idx == 2) library?.refresh()
++            if (idx == 4) ensureDiscovery()
+         }
+         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
+         navBar.select(0)
+@@ -361,16 +426,64 @@ class MainActivity : AppCompatActivity() {
+             else -> {
+                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                 setTheme(R.style.Theme_VidGrab)
++                // Custom colour: also try Material's tonal palette from the picked colour (Android 11+, best effort).
++                val accent = Ui.customAccent(this)
++                if (prefs.getString("theme", "dark") == "custom" && accent != null && Build.VERSION.SDK_INT >= 30) {
++                    try {
++                        com.google.android.material.color.DynamicColors.applyToActivityIfAvailable(
++                            this,
++                            com.google.android.material.color.DynamicColorsOptions.Builder().setContentBasedSource(accent).build()
++                        )
++                    } catch (_: Throwable) { }
++                }
+             }
+         }
+     }
+ 
++    private fun showColorPicker() {
++        val dp = resources.displayMetrics.density
++        val wheel = ColorWheelView(this)
++        Ui.customAccent(this)?.let { wheel.setColor(it) }
++        val preview = View(this).apply { setBackgroundColor(wheel.color) }
++        val seek = android.widget.SeekBar(this).apply {
++            max = 100
++            progress = (wheel.brightness * 100).toInt()
++            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
++                override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
++                    wheel.setBrightness(p / 100f)
++                }
++                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
++                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
++            })
++        }
++        wheel.onChange = { preview.setBackgroundColor(it) }
++        val box = android.widget.LinearLayout(this).apply {
++            orientation = android.widget.LinearLayout.VERTICAL
++            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
++            addView(wheel, android.widget.LinearLayout.LayoutParams(-1, -2))
++            addView(TextView(context).apply { text = getString(R.string.accent_brightness) })
++            addView(seek)
++            addView(preview, android.widget.LinearLayout.LayoutParams(-1, (28 * dp).toInt()))
++        }
++        AlertDialog.Builder(this)
++            .setTitle(R.string.accent_title)
++            .setView(box)
++            .setPositiveButton(R.string.accent_apply) { _, _ ->
++                prefs.edit().putInt("accent_color", wheel.color).putString("theme", "custom").apply()
++                recreate()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
+     private fun setupSettings() {
+         when (prefs.getString("theme", "dark")) {
+             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
+             "glass" -> findViewById<RadioButton>(R.id.themeGlass).isChecked = true
++            "custom" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
+             else -> findViewById<RadioButton>(R.id.themeDark).isChecked = true
+         }
++        findViewById<View>(R.id.accentPickBtn).setOnClickListener { showColorPicker() }
+         val isArabic = resources.configuration.locales[0]?.language == "ar"
+         findViewById<RadioButton>(if (isArabic) R.id.langAr else R.id.langEn).isChecked = true
+ 
+@@ -378,13 +491,21 @@ class MainActivity : AppCompatActivity() {
+             isChecked = autoPasteEnabled()
+             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autopaste", on).apply() }
+         }
++        findViewById<android.widget.CompoundButton>(R.id.autoplaySwitch).apply {
++            isChecked = prefs.getBoolean("autoplay_next", true)
++            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autoplay_next", on).apply() }
++        }
++        findViewById<android.widget.CompoundButton>(R.id.loopSwitch).apply {
++            isChecked = prefs.getBoolean("loop_video", false)
++            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("loop_video", on).apply() }
++        }
+         findViewById<RadioGroup>(R.id.themeGroup).setOnCheckedChangeListener { _, id ->
+             val name = when (id) {
+                 R.id.themeLight -> "light"
+                 R.id.themeGlass -> "glass"
+                 else -> "dark"
+             }
+-            if (name != prefs.getString("theme", "dark")) {
++            if (id != -1 && name != prefs.getString("theme", "dark")) {
+                 prefs.edit().putString("theme", name).apply()
+                 recreate()
+             }
+@@ -398,6 +519,171 @@ class MainActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** After a search result is tapped, hide the other results so the options and Download are in view. */
++    private fun collapseResults(keep: View) {
++        val box = findViewById<android.widget.LinearLayout>(R.id.searchResults)
++        for (i in 0 until box.childCount) {
++            val c = box.getChildAt(i)
++            if (c !== keep) c.visibility = View.GONE
++        }
++        val status = findViewById<TextView>(R.id.searchStatus)
++        status.text = getString(R.string.search_show_all)
++        status.setOnClickListener {
++            for (i in 0 until box.childCount) box.getChildAt(i).visibility = View.VISIBLE
++            status.text = ""
++            status.setOnClickListener(null)
++        }
++    }
++
++    // ------------------------------------------------------------- playlists
++
++    private var playlistUrl: String? = null
++    private var playlistPicked: List<String>? = null
++
++    /** A pure YouTube playlist link (youtube.com/playlist?list=...). A watch link with &list= is treated as one video. */
++    private fun isPlaylistUrl(u: String): Boolean {
++        val uri = Uri.parse(u)
++        val host = (uri.host ?: return false).lowercase()
++        val yt = host == "youtube.com" || host.endsWith(".youtube.com")
++        return yt && (uri.path ?: "").startsWith("/playlist") &&
++            !uri.getQueryParameter("list").isNullOrEmpty()
++    }
++
++    private fun loadPlaylist(url: String) {
++        infoText.text = getString(R.string.playlist_loading)
++        lifecycleScope.launch {
++            val res = withContext(Dispatchers.IO) {
++                try { Result.success(Search.playlist(this@MainActivity, url)) }
++                catch (e: Exception) { Result.failure(e) }
++            }
++            res.onFailure {
++                infoText.text = getString(R.string.playlist_failed, (it.message ?: "").take(200))
++            }
++            res.onSuccess { hits ->
++                if (hits.isEmpty()) {
++                    infoText.text = getString(R.string.playlist_empty)
++                } else {
++                    showPlaylistPicker(url, hits)
++                }
++            }
++        }
++    }
++
++    private fun showPlaylistPicker(url: String, hits: List<SearchHit>) {
++        infoText.text = getString(R.string.playlist_found, hits.size)
++        val labels = hits.mapIndexed<SearchHit, CharSequence> { i, h ->
++            val d = Search.formatDuration(h.durationSec)
++            "${i + 1}. ${h.title}" + if (d.isEmpty()) "" else "  ($d)"
++        }.toTypedArray()
++        val dialog = AlertDialog.Builder(this)
++            .setTitle(getString(R.string.playlist_found, hits.size))
++            .setMultiChoiceItems(labels, null, null)
++            .setPositiveButton(R.string.playlist_download_selected, null)
++            .setNeutralButton(R.string.playlist_select_all, null)
++            .setNegativeButton(R.string.playlist_cancel, null)
++            .create()
++        dialog.setOnShowListener {
++            val lv = dialog.listView
++            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
++                val all = lv.checkedItemCount < hits.size
++                for (i in hits.indices) lv.setItemChecked(i, all)
++            }
++            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
++                val chosen = hits.indices.filter { lv.isItemChecked(it) }.map { hits[it].url }
++                if (chosen.isEmpty()) {
++                    toast(getString(R.string.playlist_none_selected))
++                } else {
++                    playlistUrl = url
++                    playlistPicked = chosen
++                    infoText.text = getString(R.string.playlist_selected, chosen.size, hits.size)
++                    dialog.dismiss()
++                }
++            }
++        }
++        dialog.show()
++    }
++
++    // ------------------------------------------------------------- help
++
++    private fun copyText(t: String) {
++        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
++        cm.setPrimaryClip(ClipData.newPlainText("VidGrab", t))
++        toast(getString(R.string.support_copied, t))
++    }
++
++    /** Copies the IPA, then opens the InstaPay payment link, or the InstaPay app (or its Play page). */
++    private fun supportInstaPay() {
++        if (INSTAPAY_IPA.isNotEmpty()) copyText(INSTAPAY_IPA)
++        if (INSTAPAY_LINK.isNotEmpty()) {
++            openLink(INSTAPAY_LINK)
++            return
++        }
++        val launch = packageManager.getLaunchIntentForPackage(INSTAPAY_PACKAGE)
++        if (launch != null) {
++            try { startActivity(launch) } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
++        } else {
++            openLink("https://play.google.com/store/apps/details?id=$INSTAPAY_PACKAGE")
++        }
++    }
++
++    /** Copies the wallet number, then offers: open the provider app, dial its USSD menu, or just keep the copy. */
++    private fun supportWallet() {
++        copyText(WALLET_NUMBER)
++        val items = mutableListOf<String>()
++        val actions = mutableListOf<() -> Unit>()
++        items += getString(R.string.support_wallet_app)
++        actions += {
++            val launch = packageManager.getLaunchIntentForPackage(WALLET_APP_PACKAGE)
++            if (launch != null) {
++                try { startActivity(launch) } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
++            } else {
++                openLink("https://play.google.com/store/apps/details?id=$WALLET_APP_PACKAGE")
++            }
++        }
++        if (WALLET_USSD.isNotEmpty()) {
++            items += getString(R.string.support_wallet_dial, WALLET_USSD)
++            actions += {
++                try {
++                    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(WALLET_USSD))))
++                } catch (_: Exception) { toast(getString(R.string.link_open_failed)) }
++            }
++        }
++        AlertDialog.Builder(this)
++            .setTitle(getString(R.string.support_wallet_title, WALLET_PROVIDER, WALLET_NUMBER))
++            .setItems(items.toTypedArray()) { _, which -> actions[which]() }
++            .setNegativeButton(R.string.support_wallet_done, null)
++            .show()
++    }
++
++    private fun openLink(url: String) {
++        try {
++            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
++        } catch (_: Exception) {
++            toast(getString(R.string.link_open_failed))
++        }
++    }
++
++    private fun showHelp() {
++        AlertDialog.Builder(this)
++            .setTitle(R.string.help_title)
++            .setMessage(R.string.help_body)
++            .setPositiveButton(R.string.help_close, null)
++            .show()
++    }
++
++    private fun showWelcome() {
++        AlertDialog.Builder(this)
++            .setTitle(R.string.welcome_title)
++            .setMessage(R.string.welcome_body)
++            .setPositiveButton(R.string.welcome_open_help) { _, _ ->
++                navBar.select(6)   // Settings tab, where the Help card lives
++                showHelp()
++            }
++            .setNegativeButton(R.string.welcome_close, null)
++            .setCancelable(true)
++            .show()
++    }
++
+     // ------------------------------------------------------------- download
+ 
+     private fun handleIntent(intent: Intent?) {
+@@ -416,7 +702,13 @@ class MainActivity : AppCompatActivity() {
+     private fun fetchInfo() {
+         val url = currentUrl() ?: return
+         directUrl = null
++        playlistUrl = null
++        playlistPicked = null
+         applySizes(null, 0)
++        if (isPlaylistUrl(url)) {
++            loadPlaylist(url)
++            return
++        }
+         infoText.text = getString(R.string.fetching)
+         lifecycleScope.launch {
+             val result = withContext(Dispatchers.IO) {
+@@ -425,6 +717,7 @@ class MainActivity : AppCompatActivity() {
+                 try {
+                     val req = YoutubeDLRequest(url)
+                     Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
++                    req.addOption("--no-playlist")
+                     val info = YoutubeDL.getInstance().getInfo(req)
+                     val mins = info.duration.let { if (it > 0) " - ${it / 60} min" else "" }
+                     val fmts = (info.formats ?: arrayListOf()).map { SizeEstimate.fromVideoFormat(it) }
+@@ -491,6 +784,18 @@ class MainActivity : AppCompatActivity() {
+     private fun startDownload() {
+         val url = currentUrl() ?: return
+         val quality = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)]
++        val picked = playlistPicked
++        if (isPlaylistUrl(url) && (picked == null || playlistUrl != url)) {
++            fetchInfo()   // playlist link: list the videos first so the user can choose
++            return
++        }
++        val urls: Array<String> =
++            if (picked != null && playlistUrl == url) picked.toTypedArray() else arrayOf(url)
++        startDownloadFor(urls, quality, directUrl == url)
++        statusText.text = getString(R.string.download_starting)
++    }
++
++    private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean) {
+         if (Build.VERSION.SDK_INT >= 33 &&
+             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+         ) {
+@@ -498,12 +803,51 @@ class MainActivity : AppCompatActivity() {
+         }
+         startService(
+             Intent(this, DownloadService::class.java)
+-                .putExtra(DownloadService.EXTRA_URL, url)
++                .putExtra(DownloadService.EXTRA_URL, urls[0])
++                .putExtra(DownloadService.EXTRA_URLS, urls)
+                 .putExtra(DownloadService.EXTRA_FORMAT, quality.format)
+                 .putExtra(DownloadService.EXTRA_AUDIO_ONLY, quality.audioOnly)
+-                .putExtra(DownloadService.EXTRA_DIRECT, directUrl == url)
++                .putExtra(DownloadService.EXTRA_AUDIO_FORMAT, quality.audioFormat)
++                .putExtra(DownloadService.EXTRA_DIRECT, direct)
+         )
+-        statusText.text = getString(R.string.download_starting)
++    }
++
++    private fun qualityLabel(q: Quality): String = when (q.label) {
++        "Best quality" -> getString(R.string.q_best_quality)
++        "Audio MP3" -> getString(R.string.q_audio_mp3)
++        "Audio M4A" -> getString(R.string.q_audio_m4a)
++        else -> q.label
++    }
++
++    /** From the YouTube tab: pick a quality (video sizes and both audio formats), then download. */
++    private fun showDownloadPicker(url: String) {
++        val labels = QUALITIES.map { qualityLabel(it) }.toTypedArray()
++        AlertDialog.Builder(this)
++            .setTitle(R.string.yt_pick_quality)
++            .setItems(labels) { _, which ->
++                startDownloadFor(arrayOf(url), QUALITIES[which], false)
++                toast(getString(R.string.download_starting))
++            }
++            .setNegativeButton(R.string.playlist_cancel, null)
++            .show()
++    }
++
++    /** First open: explain the sign-in, then load YouTube Home. */
++    private fun openYoutubeTab() {
++        val yt = youtube ?: return
++        if (prefs.getBoolean("yt_notice_shown", false)) {
++            yt.ensureLoaded()
++            return
++        }
++        AlertDialog.Builder(this)
++            .setTitle(R.string.yt_notice_title)
++            .setMessage(R.string.yt_notice_body)
++            .setPositiveButton(R.string.yt_notice_ok) { _, _ ->
++                prefs.edit().putBoolean("yt_notice_shown", true).apply()
++                yt.ensureLoaded()
++            }
++            .setNegativeButton(R.string.playlist_cancel, null)
++            .show()
+     }
+ 
+     private fun refreshEngineVersion() {
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index b391f4a..ffb3cf8 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -33,6 +33,9 @@ class PlayerActivity : AppCompatActivity() {
+         const val EXTRA_KIND = "kind"
+         const val EXTRA_NAME = "name"
+         const val EXTRA_MIME = "mime"
++        const val EXTRA_QUEUE_URIS = "queue_uris"
++        const val EXTRA_QUEUE_NAMES = "queue_names"
++        const val EXTRA_QUEUE_INDEX = "queue_index"
+         val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
+         fun clock(ms: Long): String {
+             val s = (ms.coerceAtLeast(0) / 1000).toInt()
+@@ -44,6 +47,10 @@ class PlayerActivity : AppCompatActivity() {
+     private var playerView: PlayerView? = null
+     private val handler = Handler(Looper.getMainLooper())
+     private var ticker: Runnable? = null
++    private var nameView: TextView? = null
++    private var queueUris: List<String> = emptyList()
++    private var queueNames: List<String> = emptyList()
++    private var queueIdx = -1
+ 
+     private fun px(n: Int) = (n * resources.displayMetrics.density).toInt()
+ 
+@@ -105,7 +112,27 @@ class PlayerActivity : AppCompatActivity() {
+         }
+         root.addView(err, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+ 
++        val settings = getSharedPreferences("vidgrab_settings", MODE_PRIVATE)
++        if (kind == FileKind.VIDEO) {
++            queueUris = intent.getStringArrayListExtra(EXTRA_QUEUE_URIS) ?: emptyList()
++            queueNames = intent.getStringArrayListExtra(EXTRA_QUEUE_NAMES) ?: emptyList()
++            queueIdx = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1)
++            // Loop video setting (Settings > Player). Off by default.
++            if (settings.getBoolean("loop_video", false)) p.repeatMode = Player.REPEAT_MODE_ONE
++        }
+         p.addListener(object : Player.Listener {
++            override fun onPlaybackStateChanged(state: Int) {
++                // Auto-play next (Settings > Player). On by default; only videos opened from the Files list have a queue.
++                if (state == Player.STATE_ENDED && kind == FileKind.VIDEO &&
++                    settings.getBoolean("autoplay_next", true) &&
++                    queueIdx >= 0 && queueIdx + 1 < queueUris.size) {
++                    queueIdx += 1
++                    nameView?.text = queueNames.getOrNull(queueIdx) ?: ""
++                    p.setMediaItem(MediaItem.fromUri(Uri.parse(queueUris[queueIdx])))
++                    p.prepare()
++                    p.playWhenReady = true
++                }
++            }
+             override fun onPlayerError(error: PlaybackException) {
+                 msg.text = getString(R.string.player_error, error.errorCodeName)
+                 err.visibility = View.VISIBLE
+@@ -133,6 +160,7 @@ class PlayerActivity : AppCompatActivity() {
+             setOnClickListener { finish() }
+         }, LinearLayout.LayoutParams(px(44), px(44)))
+         bar.addView(TextView(this).apply {
++            nameView = this
+             text = name; maxLines = 1; textSize = 15f; paint.isFakeBoldText = true
+             setTextColor(Color.WHITE)
+             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+@@ -235,9 +263,10 @@ class PlayerActivity : AppCompatActivity() {
+                 intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
+             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
+         }
+-        var repeat = false
++        var repeat = p.repeatMode == Player.REPEAT_MODE_ONE
+         val rep = ImageView(this).apply {
+-            setImageResource(R.drawable.ic_repeat); setColorFilter(0x88FFFFFF.toInt())
++            setImageResource(R.drawable.ic_repeat)
++            setColorFilter(if (repeat) 0xFFD9BC90.toInt() else 0x88FFFFFF.toInt())
+             setPadding(px(8), px(8), px(8), px(8))
+             setOnClickListener {
+                 repeat = !repeat
+diff --git a/android/app/src/main/java/com/vidgrab/app/Quality.kt b/android/app/src/main/java/com/vidgrab/app/Quality.kt
+index 31633f6..0e7fb6e 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Quality.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Quality.kt
+@@ -4,6 +4,8 @@ data class Quality(
+     val label: String,
+     val format: String,
+     val audioOnly: Boolean = false,
++    /** Target container for audioOnly: "mp3" or "m4a" (MP4 audio). */
++    val audioFormat: String = "mp3",
+ )
+ 
+ /** yt-dlp format selectors presented to the user as quality choices. */
+@@ -13,5 +15,6 @@ val QUALITIES = listOf(
+     Quality("720p", "bv*[height<=720]+ba/b[height<=720]"),
+     Quality("480p", "bv*[height<=480]+ba/b[height<=480]"),
+     Quality("360p", "bv*[height<=360]+ba/b[height<=360]"),
+-    Quality("Audio only (MP3)", "ba/b", audioOnly = true),
++    Quality("Audio MP3", "ba/b", audioOnly = true, audioFormat = "mp3"),
++    Quality("Audio M4A", "ba[ext=m4a]/ba/b", audioOnly = true, audioFormat = "m4a"),
+ )
+diff --git a/android/app/src/main/java/com/vidgrab/app/QualityRow.kt b/android/app/src/main/java/com/vidgrab/app/QualityRow.kt
+index 3324e47..29ab647 100644
+--- a/android/app/src/main/java/com/vidgrab/app/QualityRow.kt
++++ b/android/app/src/main/java/com/vidgrab/app/QualityRow.kt
+@@ -47,7 +47,8 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
+         mid.addView(TextView(ctx).apply {
+             text = when (q.label) {
+                 "Best quality" -> ctx.getString(R.string.q_best_quality)
+-                "Audio only (MP3)" -> ctx.getString(R.string.q_audio_mp3)
++                "Audio MP3" -> ctx.getString(R.string.q_audio_mp3)
++                "Audio M4A" -> ctx.getString(R.string.q_audio_m4a)
+                 else -> q.label
+             }; textSize = 20f; paint.isFakeBoldText = true
+             setTextColor(Ui.primaryText(ctx))
+diff --git a/android/app/src/main/java/com/vidgrab/app/Search.kt b/android/app/src/main/java/com/vidgrab/app/Search.kt
+index 19df086..a4c722a 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Search.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Search.kt
+@@ -51,6 +51,20 @@ object Search {
+         return hits
+     }
+ 
++    /** List the videos of a playlist URL without downloading (flat extraction). */
++    fun playlist(context: Context, url: String, max: Int = 200): List<SearchHit> {
++        Engine.ensureInit(context)
++        if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
++        val req = YoutubeDLRequest(url)
++        Engine.jsRuntimeOption(context)?.let { req.addOption(it.first, it.second) }
++        req.addOption("--flat-playlist")
++        req.addOption("--dump-json")
++        req.addOption("--no-warnings")
++        req.addOption("--playlist-end", max.toString())
++        val resp = YoutubeDL.getInstance().execute(req, null, null)
++        return parseLines(resp.out)
++    }
++
+     fun run(context: Context, query: String, count: Int = 15): List<SearchHit> {
+         val q = query.trim()
+         if (q.isEmpty()) return emptyList()
+diff --git a/android/app/src/main/java/com/vidgrab/app/Ui.kt b/android/app/src/main/java/com/vidgrab/app/Ui.kt
+index df9ebac..e474643 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Ui.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Ui.kt
+@@ -17,6 +17,7 @@ object Ui {
+ 
+     fun background(ctx: Context): Drawable {
+         val t = themeName(ctx)
++        if (t == "custom") return customBackground(ctx)
+         val (top, bottom, glowA, glowB) = when (t) {
+             "light" -> listOf(0xFFFAF6EF.toInt(), 0xFFEDE3D3.toInt(), 0x338A6D4F, 0x33C9A97A)
+             "glass" -> listOf(0xFF1A1315.toInt(), 0xFF3A2B2E.toInt(), 0x66C9A0A0, 0x55D9B38C)
+@@ -36,6 +37,36 @@ object Ui {
+         return layers
+     }
+ 
++    /** The accent picked on the colour wheel, or null when no custom colour is set. */
++    fun customAccent(ctx: Context): Int? {
++        val p = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
++        return if (p.contains("accent_color")) p.getInt("accent_color", 0) else null
++    }
++
++    /** Black pick = pure black (AMOLED). Any other colour = a dark-to-light tonal range of that hue. */
++    private fun customBackground(ctx: Context): Drawable {
++        val accent = customAccent(ctx) ?: 0xFFD9BC90.toInt()
++        val hsv = FloatArray(3)
++        Color.colorToHSV(accent, hsv)
++        if (hsv[2] < 0.06f) return android.graphics.drawable.ColorDrawable(Color.BLACK)
++        fun tone(s: Float, v: Float) = Color.HSVToColor(floatArrayOf(hsv[0], s.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
++        fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
++        val top = tone(hsv[1] * 0.8f + 0.1f, 0.07f + 0.09f * hsv[2])
++        val bottom = tone(hsv[1] * 0.7f + 0.1f, 0.16f + 0.2f * hsv[2])
++        val glowA = withAlpha(tone(hsv[1], 0.5f + 0.5f * hsv[2]), 0x66)
++        val glowB = withAlpha(tone(hsv[1] * 0.55f, 0.75f + 0.25f * hsv[2]), 0x44)
++        val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
++        fun glow(color: Int) = GradientDrawable().apply {
++            gradientType = GradientDrawable.RADIAL_GRADIENT
++            gradientRadius = 520f
++            colors = intArrayOf(color, color and 0x00FFFFFF)
++            shape = GradientDrawable.RECTANGLE
++        }
++        val a = glow(glowA); val b = glow(glowB)
++        a.setGradientCenter(0.1f, 0.12f); b.setGradientCenter(0.9f, 0.8f)
++        return LayerDrawable(arrayOf(base, a, b))
++    }
++
+     fun isLight(ctx: Context) = themeName(ctx) == "light"
+ 
+     fun primaryText(ctx: Context) = ContextCompat.getColor(ctx, R.color.text_primary)
+diff --git a/android/app/src/main/java/com/vidgrab/app/Updater.kt b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+new file mode 100644
+index 0000000..1b20dd9
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+@@ -0,0 +1,178 @@
++package com.vidgrab.app
++
++import android.app.AlertDialog
++import android.content.Context
++import android.content.Intent
++import android.net.Uri
++import android.os.Build
++import android.provider.Settings
++import android.view.View
++import android.widget.LinearLayout
++import android.widget.ProgressBar
++import android.widget.TextView
++import android.widget.Toast
++import androidx.core.content.FileProvider
++import androidx.lifecycle.lifecycleScope
++import androidx.appcompat.app.AppCompatActivity
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import org.json.JSONObject
++import java.io.File
++import java.net.HttpURLConnection
++import java.net.URL
++
++/** Checks the latest GitHub release of the app's own repo and offers an in-app update (Android APK). */
++object Updater {
++    private const val API = "https://api.github.com/repos/AhmedDevX/vidgrab/releases/latest"
++    private var checked = false
++
++    class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long)
++
++    /** Numbers in a version string, so "v1.2.3" -> [1, 2, 3]. */
++    fun parts(v: String): List<Int> = Regex("\\d+").findAll(v).map { it.value.toIntOrNull() ?: 0 }.toList()
++
++    fun isNewer(latest: String, current: String): Boolean {
++        val a = parts(latest); val b = parts(current)
++        if (a.isEmpty() || b.isEmpty()) return false
++        for (i in 0 until maxOf(a.size, b.size)) {
++            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
++            if (x != y) return x > y
++        }
++        return false
++    }
++
++    /** The asset suffix matching this phone's main ABI, or null (e.g. x86 emulators). */
++    fun apkSuffix(abis: Array<String>): String? {
++        val first = abis.firstOrNull() ?: return null
++        return when {
++            first.startsWith("arm64") -> "phone-64bit.apk"
++            first.startsWith("armeabi") -> "phone-32bit.apk"
++            else -> null
++        }
++    }
++
++    /** Null on any failure (no internet, rate limit, bad JSON): the check is silent. */
++    private fun fetchLatest(): Release? = try {
++        val c = (URL(API).openConnection() as HttpURLConnection).apply {
++            connectTimeout = 8000; readTimeout = 8000
++            setRequestProperty("Accept", "application/vnd.github+json")
++            setRequestProperty("User-Agent", "VidGrab-app")
++        }
++        if (c.responseCode != 200) null else {
++            val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
++            val suffix = apkSuffix(Build.SUPPORTED_ABIS)
++            var url: String? = null; var size = 0L
++            val assets = j.optJSONArray("assets")
++            if (assets != null && suffix != null) for (i in 0 until assets.length()) {
++                val a = assets.getJSONObject(i)
++                if (a.optString("name").endsWith(suffix)) { url = a.optString("browser_download_url"); size = a.optLong("size") }
++            }
++            Release(j.optString("tag_name"), j.optString("html_url"), url, size)
++        }
++    } catch (_: Exception) { null }
++
++    /** Call once from MainActivity.onCreate. Runs once per app process. */
++    fun checkOnOpen(act: AppCompatActivity) {
++        if (checked) return
++        checked = true
++        act.lifecycleScope.launch {
++            val rel = withContext(Dispatchers.IO) { fetchLatest() } ?: return@launch
++            val current = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
++            if (rel.tag.isEmpty() || !isNewer(rel.tag, current)) return@launch
++            if (act.isFinishing || act.isDestroyed) return@launch
++            AlertDialog.Builder(act)
++                .setTitle(R.string.update_title)
++                .setMessage(act.getString(R.string.update_message, rel.tag, "v$current"))
++                .setPositiveButton(R.string.update_btn) { _, _ -> startUpdate(act, rel) }
++                .setNegativeButton(R.string.update_later, null)
++                .show()
++        }
++    }
++
++    private fun startUpdate(act: AppCompatActivity, rel: Release) {
++        val url = rel.apkUrl
++        if (url == null) {
++            // No matching APK for this device: send the user to the release page instead.
++            Toast.makeText(act, R.string.update_no_apk, Toast.LENGTH_LONG).show()
++            try { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.pageUrl))) } catch (_: Exception) {}
++            return
++        }
++        val dir = File(act.cacheDir, "updates").apply { mkdirs() }
++        dir.listFiles()?.forEach { if (!it.name.endsWith(rel.tag + ".apk")) it.delete() }
++        val file = File(dir, "VidGrab-${rel.tag}.apk")
++        if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) { install(act, file); return }
++
++        val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
++        val label = TextView(act).apply { text = act.getString(R.string.update_downloading, 0) }
++        val box = LinearLayout(act).apply {
++            orientation = LinearLayout.VERTICAL
++            val p = (20 * act.resources.displayMetrics.density).toInt()
++            setPadding(p, p, p, 0)
++            addView(label); addView(bar)
++        }
++        var job: Job? = null
++        val dialog = AlertDialog.Builder(act)
++            .setTitle(R.string.update_title).setView(box).setCancelable(false)
++            .setNegativeButton(android.R.string.cancel) { _, _ -> job?.cancel() }
++            .show()
++        job = act.lifecycleScope.launch {
++            val ok = withContext(Dispatchers.IO) {
++                try {
++                    val tmp = File(dir, "download.part")
++                    val c = (URL(url).openConnection() as HttpURLConnection).apply {
++                        connectTimeout = 15000; readTimeout = 20000
++                        setRequestProperty("User-Agent", "VidGrab-app")
++                        instanceFollowRedirects = true
++                    }
++                    if (c.responseCode != 200) return@withContext false
++                    val total = if (c.contentLengthLong > 0) c.contentLengthLong else rel.apkSize
++                    var done = 0L; var lastPct = -1
++                    c.inputStream.use { ins ->
++                        tmp.outputStream().use { out ->
++                            val buf = ByteArray(64 * 1024)
++                            while (isActive) {
++                                val n = ins.read(buf)
++                                if (n < 0) break
++                                out.write(buf, 0, n); done += n
++                                if (total > 0) {
++                                    val pct = (done * 100 / total).toInt()
++                                    if (pct != lastPct) {
++                                        lastPct = pct
++                                        withContext(Dispatchers.Main) { bar.progress = pct; label.text = act.getString(R.string.update_downloading, pct) }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                    if (!isActive || (total > 0 && done != total)) { tmp.delete(); return@withContext false }
++                    file.delete(); tmp.renameTo(file)
++                } catch (_: Exception) { false }
++            }
++            dialog.dismiss()
++            if (ok) install(act, file)
++            else if (isActive) Toast.makeText(act, R.string.update_failed, Toast.LENGTH_LONG).show()
++        }
++    }
++
++    private fun install(act: AppCompatActivity, file: File) {
++        if (!act.packageManager.canRequestPackageInstalls()) {
++            // First time: Android needs the user to allow installs from this app. The APK stays downloaded.
++            Toast.makeText(act, R.string.update_allow_install, Toast.LENGTH_LONG).show()
++            try {
++                act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + act.packageName)))
++            } catch (_: Exception) {}
++            return
++        }
++        try {
++            val uri = FileProvider.getUriForFile(act, act.packageName + ".updates", file)
++            act.startActivity(Intent(Intent.ACTION_VIEW)
++                .setDataAndType(uri, "application/vnd.android.package-archive")
++                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
++        } catch (_: Exception) {
++            Toast.makeText(act, R.string.update_failed, Toast.LENGTH_LONG).show()
++        }
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt b/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
+new file mode 100644
+index 0000000..0622296
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
+@@ -0,0 +1,266 @@
++package com.vidgrab.app
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.drawable.GradientDrawable
++import android.net.Uri
++import android.os.Handler
++import android.os.Looper
++import android.view.Gravity
++import android.view.View
++import android.webkit.CookieManager
++import android.webkit.JavascriptInterface
++import android.webkit.WebChromeClient
++import android.webkit.WebResourceRequest
++import android.webkit.WebSettings
++import android.webkit.WebView
++import android.webkit.WebViewClient
++import android.widget.FrameLayout
++import android.widget.LinearLayout
++import android.widget.ProgressBar
++import android.widget.TextView
++
++/**
++ * YouTube tab: the normal m.youtube.com site inside a WebView, so the user signs in
++ * the usual way and sees their own Home and Subscriptions. VidGrab never sees the
++ * password; cookies stay in this app's WebView storage on the phone.
++ *
++ * Downloading: (1) a floating Download button shows on a video page; (2) a small
++ * injected script adds a round download button on video thumbnails in the feeds
++ * (best effort, YouTube can change its page and break it). Both only report a
++ * video id; the app then builds the URL and shows its quality list.
++ */
++class YouTubePage(
++    private val context: Context,
++    private val onDownload: (String) -> Unit,
++) {
++    val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
++    private val web = WebView(context)
++    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
++    private val floatBtn = LinearLayout(context)
++    private val homeTab = TextView(context)
++    private val subsTab = TextView(context)
++    private val main = Handler(Looper.getMainLooper())
++    private var loaded = false
++    private var showingSubs = false
++    private var lastClickMs = 0L
++
++    companion object {
++        const val HOME = "https://m.youtube.com/"
++        const val SUBS = "https://m.youtube.com/feed/subscriptions"
++        private val ID_RE = Regex("^[A-Za-z0-9_-]{11}$")
++        private val URL_ID_RE = Regex("(?:[?&]v=|/shorts/)([A-Za-z0-9_-]{11})(?:[&?/]|$)")
++
++        /** Adds a round download button on video thumbnails; calls VidGrabYT.download(id). */
++        private val SCRIPT = """
++(function(){
++ if(window.__vg) return; window.__vg=1;
++ var RE=/(?:[?&]v=|\/shorts\/)([A-Za-z0-9_-]{11})(?:[&?\/]|${'$'})/;
++ var st=document.createElement('style');
++ st.textContent='.vg-btn{position:absolute;top:6px;right:6px;z-index:2147483000;width:34px;height:34px;border-radius:17px;background:#D8BC92;color:#2A1F14;font:700 18px/34px sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.5)}';
++ (document.head||document.documentElement).appendChild(st);
++ function scan(){
++  var as=document.querySelectorAll('a[href]');
++  for(var i=0;i<as.length;i++){
++   var a=as[i]; if(a.__vg) continue;
++   var m=RE.exec(a.getAttribute('href')||''); if(!m) continue;
++   var r=a.getBoundingClientRect(); if(r.width<110||r.height<55) continue;
++   a.__vg=1;
++   if(a.querySelector('.vg-btn')) continue;
++   if(getComputedStyle(a).position==='static') a.style.position='relative';
++   var b=document.createElement('span'); b.className='vg-btn'; b.textContent='\u2193'; b.setAttribute('data-id',m[1]);
++   a.appendChild(b);
++  }
++ }
++ var last=0;
++ function hit(e){
++  var t=e.target&&e.target.closest?e.target.closest('.vg-btn'):null;
++  if(!t) return;
++  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
++  var now=Date.now(); if(now-last<700) return; last=now;
++  try{ VidGrabYT.download(t.getAttribute('data-id')); }catch(x){}
++ }
++ document.addEventListener('click',hit,true);
++ document.addEventListener('touchend',hit,true);
++ var tm=null;
++ new MutationObserver(function(){ clearTimeout(tm); tm=setTimeout(scan,400); }).observe(document.documentElement,{childList:true,subtree:true});
++ setInterval(scan,2000); scan();
++})();
++"""
++    }
++
++    private inner class Bridge {
++        @JavascriptInterface
++        fun download(id: String?) {
++            val vid = id ?: return
++            if (!ID_RE.matches(vid)) return
++            main.post {
++                val host = try { Uri.parse(web.url).host ?: "" } catch (_: Exception) { "" }
++                if (host == "youtube.com" || host.endsWith(".youtube.com")) {
++                    onDownload("https://www.youtube.com/watch?v=$vid")
++                }
++            }
++        }
++    }
++
++    private fun glass(radius: Float, dp: Float) = GradientDrawable().apply {
++        cornerRadius = radius * dp
++        setColor(context.getColor(R.color.card_fill))
++        setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
++    }
++
++    private fun styleTabs() {
++        val dp = context.resources.displayMetrics.density
++        fun style(t: TextView, on: Boolean) {
++            t.background = if (on) GradientDrawable().apply {
++                cornerRadius = 22 * dp; setColor(0xFFD8BC92.toInt())
++            } else glass(22f, dp)
++            t.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
++        }
++        style(homeTab, !showingSubs)
++        style(subsTab, showingSubs)
++    }
++
++    @SuppressLint("SetJavaScriptEnabled")
++    fun build() {
++        val dp = context.resources.displayMetrics.density
++        fun px(n: Int) = (n * dp).toInt()
++
++        fun tab(t: TextView, text: String, onClick: () -> Unit) = t.apply {
++            this.text = text
++            textSize = 15f; paint.isFakeBoldText = true
++            gravity = Gravity.CENTER
++            setPadding(px(10), px(10), px(10), px(10))
++            isClickable = true
++            setOnClickListener { onClick() }
++        }
++        tab(homeTab, context.getString(R.string.yt_home)) { open(false) }
++        tab(subsTab, context.getString(R.string.yt_subs)) { open(true) }
++        val tabs = LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL
++            addView(homeTab, LinearLayout.LayoutParams(0, -2, 1f))
++            addView(subsTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8) })
++        }
++        progress.apply {
++            max = 100
++            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
++            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
++        }
++
++        floatBtn.apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
++            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
++                intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = 26 * dp }
++            setPadding(px(14), px(12), px(16), px(12))
++            isClickable = true
++            visibility = View.GONE
++            setOnClickListener {
++                val id = videoId(web.url)
++                if (id != null) onDownload("https://www.youtube.com/watch?v=$id")
++            }
++            addView(android.widget.ImageView(context).apply {
++                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
++            }, LinearLayout.LayoutParams(px(20), px(20)))
++            addView(TextView(context).apply {
++                text = context.getString(R.string.download); textSize = 15f; paint.isFakeBoldText = true
++                setTextColor(0xFF2A1F14.toInt())
++            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
++        }
++
++        val webHost = FrameLayout(context).apply {
++            background = GradientDrawable().apply { cornerRadius = 22 * dp; setColor(android.graphics.Color.BLACK) }
++            clipToOutline = true
++            outlineProvider = object : android.view.ViewOutlineProvider() {
++                override fun getOutline(v: View, o: android.graphics.Outline) {
++                    o.setRoundRect(0, 0, v.width, v.height, 22 * dp)
++                }
++            }
++        }
++        webHost.addView(web, FrameLayout.LayoutParams(-1, -1))
++        webHost.addView(floatBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END)
++            .apply { setMargins(0, 0, px(12), px(12)) })
++
++        root.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(14), px(40), px(14), 0) })
++        root.addView(progress, LinearLayout.LayoutParams(-1, px(3)).apply { setMargins(px(30), px(3), px(30), px(3)) })
++        root.addView(webHost, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(px(10), 0, px(10), px(4)) })
++        styleTabs()
++        setupWeb()
++    }
++
++    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
++    private fun setupWeb() {
++        web.settings.apply {
++            javaScriptEnabled = true
++            domStorageEnabled = true
++            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
++            allowFileAccess = false
++            allowContentAccess = false
++            // Google often refuses sign-in inside a WebView whose user agent says "wv".
++            // Present the plain mobile Chrome user agent instead (not guaranteed to be accepted).
++            userAgentString = userAgentString
++                .replace("; wv", "")
++                .replace(Regex("Version/\\d+\\.\\d+\\s"), "")
++        }
++        CookieManager.getInstance().apply {
++            setAcceptCookie(true)
++            setAcceptThirdPartyCookies(web, true)
++        }
++        web.addJavascriptInterface(Bridge(), "VidGrabYT")
++        web.webViewClient = object : WebViewClient() {
++            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
++                val s = request.url.scheme?.lowercase()
++                return s != "http" && s != "https"
++            }
++
++            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
++                updateFloat(url)
++            }
++
++            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
++                updateFloat(url)
++            }
++
++            override fun onPageFinished(view: WebView, url: String?) {
++                updateFloat(url)
++                val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
++                if (host == "youtube.com" || host.endsWith(".youtube.com")) {
++                    view.evaluateJavascript(SCRIPT, null)
++                }
++                CookieManager.getInstance().flush()
++            }
++        }
++        web.webChromeClient = object : WebChromeClient() {
++            override fun onProgressChanged(view: WebView, newProgress: Int) {
++                progress.progress = newProgress
++                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
++            }
++        }
++    }
++
++    private fun videoId(url: String?): String? =
++        if (url == null) null else URL_ID_RE.find(url)?.groupValues?.get(1)
++
++    private fun updateFloat(url: String?) {
++        val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
++        val onYt = host == "youtube.com" || host.endsWith(".youtube.com")
++        floatBtn.visibility = if (onYt && videoId(url) != null) View.VISIBLE else View.GONE
++    }
++
++    private fun open(subs: Boolean) {
++        showingSubs = subs
++        styleTabs()
++        loaded = true
++        web.loadUrl(if (subs) SUBS else HOME)
++    }
++
++    /** Load Home the first time the tab is opened. */
++    fun ensureLoaded() {
++        if (!loaded) open(false)
++    }
++
++    /** Returns true when it consumed the back press. */
++    fun onBack(): Boolean = if (web.canGoBack()) { web.goBack(); true } else false
++
++    fun destroy() = web.destroy()
++}
+diff --git a/android/app/src/main/res/drawable/ic_heart.xml b/android/app/src/main/res/drawable/ic_heart.xml
+new file mode 100644
+index 0000000..bd167d3
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_heart.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></vector>
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index 6a64dfb..ca8dbd9 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -11,10 +11,17 @@
+         android:layout_weight="1">
+ 
+         <!-- ============================ DOWNLOAD ============================ -->
+-        <ScrollView
++        <LinearLayout
+             android:id="@+id/pageDownload"
+             android:layout_width="match_parent"
+-            android:layout_height="match_parent">
++            android:layout_height="match_parent"
++            android:orientation="vertical">
++
++        <ScrollView
++            android:id="@+id/downloadScroll"
++            android:layout_width="match_parent"
++            android:layout_height="0dp"
++            android:layout_weight="1">
+ 
+             <LinearLayout
+                 android:layout_width="match_parent"
+@@ -182,6 +189,23 @@
+                     android:text="@string/size_note"
+                     android:textAppearance="?attr/textAppearanceBodySmall" />
+ 
++                <Button
++                    android:id="@+id/updateEngineButton"
++                    style="?attr/materialButtonOutlinedStyle"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="12dp"
++                    android:text="@string/update_engine" />
++            </LinearLayout>
++        </ScrollView>
++
++            <LinearLayout
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:orientation="vertical"
++                android:paddingHorizontal="16dp"
++                android:paddingTop="4dp"
++                android:paddingBottom="6dp">
+                 <Button
+                     android:id="@+id/downloadButton"
+                     android:layout_width="match_parent"
+@@ -201,18 +225,17 @@
+                     android:id="@+id/statusText"
+                     android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
++                    android:maxLines="2"
+                     android:layout_marginTop="4dp"
+                     android:textIsSelectable="true" />
+-
+-                <Button
+-                    android:id="@+id/updateEngineButton"
+-                    style="?attr/materialButtonOutlinedStyle"
+-                    android:layout_width="match_parent"
+-                    android:layout_height="wrap_content"
+-                    android:layout_marginTop="12dp"
+-                    android:text="@string/update_engine" />
+             </LinearLayout>
+-        </ScrollView>
++        </LinearLayout>
++
++        <FrameLayout
++            android:id="@+id/pageYoutube"
++            android:layout_width="match_parent"
++            android:layout_height="match_parent"
++            android:visibility="gone" />
+ 
+         <FrameLayout
+             android:id="@+id/pageLibrary"
+@@ -587,13 +610,11 @@
+                                 android:layout_width="wrap_content"
+                                 android:layout_height="wrap_content"
+                                 android:text="@string/theme_light" />
+-
+                             <RadioButton
+                                 android:id="@+id/themeDark"
+                                 android:layout_width="wrap_content"
+                                 android:layout_height="wrap_content"
+                                 android:text="@string/theme_dark" />
+-
+                             <RadioButton
+                                 android:id="@+id/themeGlass"
+                                 android:layout_width="wrap_content"
+@@ -601,8 +622,29 @@
+                                 android:text="@string/theme_glass" />
+                         </RadioGroup>
+ 
++                        <com.google.android.material.button.MaterialButton
++                            android:id="@+id/accentPickBtn"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/accent_pick" />
++                    </LinearLayout>
++                </com.google.android.material.card.MaterialCardView>
++
++                <com.google.android.material.card.MaterialCardView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    app:cardCornerRadius="24dp"
++                    app:cardUseCompatPadding="true">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:orientation="vertical"
++                        android:padding="16dp">
++
+                         <LinearLayout
+-                            android:layout_marginTop="16dp"
+                             android:layout_width="match_parent"
+                             android:layout_height="wrap_content"
+                             android:gravity="center_vertical"
+@@ -642,29 +684,327 @@
+                                 android:layout_width="wrap_content"
+                                 android:layout_height="wrap_content"
+                                 android:text="English" />
+-
+                             <RadioButton
+                                 android:id="@+id/langAr"
+                                 android:layout_width="wrap_content"
+                                 android:layout_height="wrap_content"
+                                 android:text="العربية" />
+                         </RadioGroup>
++                    </LinearLayout>
++                </com.google.android.material.card.MaterialCardView>
++
++                <com.google.android.material.card.MaterialCardView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    app:cardCornerRadius="24dp"
++                    app:cardUseCompatPadding="true">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:orientation="vertical"
++                        android:padding="16dp">
++
++                        <LinearLayout
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:gravity="center_vertical"
++                            android:orientation="horizontal">
++
++                            <FrameLayout
++                                android:layout_width="40dp"
++                                android:layout_height="40dp"
++                                android:background="@drawable/tile_teal">
++
++                                <ImageView
++                                    android:layout_width="22dp"
++                                    android:layout_height="22dp"
++                                    android:layout_gravity="center"
++                                    android:importantForAccessibility="no"
++                                    android:src="@drawable/ic_clip"
++                                    app:tint="#FF2A1F14" />
++                            </FrameLayout>
++
++                            <TextView
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:layout_marginStart="12dp"
++                                android:text="@string/autopaste_title"
++                                android:textAppearance="?attr/textAppearanceTitleMedium"
++                                android:textStyle="bold" />
++                        </LinearLayout>
+ 
+                         <com.google.android.material.materialswitch.MaterialSwitch
+                             android:id="@+id/autoPasteSwitch"
+                             android:layout_width="match_parent"
+                             android:layout_height="wrap_content"
+-                            android:layout_marginTop="12dp"
++                            android:layout_marginTop="8dp"
+                             android:text="@string/autopaste" />
+ 
+                         <TextView
+                             android:layout_width="match_parent"
+                             android:layout_height="wrap_content"
+-                            android:layout_marginTop="12dp"
++                            android:layout_marginTop="8dp"
+                             android:text="@string/open_downloads"
+                             android:textAppearance="?attr/textAppearanceBodySmall" />
+                     </LinearLayout>
+                 </com.google.android.material.card.MaterialCardView>
++
++                <com.google.android.material.card.MaterialCardView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    app:cardCornerRadius="24dp"
++                    app:cardUseCompatPadding="true">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:orientation="vertical"
++                        android:padding="16dp">
++
++                        <LinearLayout
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:gravity="center_vertical"
++                            android:orientation="horizontal">
++
++                            <FrameLayout
++                                android:layout_width="40dp"
++                                android:layout_height="40dp"
++                                android:background="@drawable/tile_orange">
++
++                                <ImageView
++                                    android:layout_width="22dp"
++                                    android:layout_height="22dp"
++                                    android:layout_gravity="center"
++                                    android:importantForAccessibility="no"
++                                    android:src="@drawable/ic_play"
++                                    app:tint="#FF2A1F14" />
++                            </FrameLayout>
++
++                            <TextView
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:layout_marginStart="12dp"
++                                android:text="@string/player_title"
++                                android:textAppearance="?attr/textAppearanceTitleMedium"
++                                android:textStyle="bold" />
++                        </LinearLayout>
++
++                        <com.google.android.material.materialswitch.MaterialSwitch
++                            android:id="@+id/autoplaySwitch"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/player_autoplay" />
++
++                        <com.google.android.material.materialswitch.MaterialSwitch
++                            android:id="@+id/loopSwitch"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:text="@string/player_loop" />
++                    </LinearLayout>
++                </com.google.android.material.card.MaterialCardView>
++
++                <com.google.android.material.card.MaterialCardView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    app:cardCornerRadius="24dp"
++                    app:cardUseCompatPadding="true">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:orientation="vertical"
++                        android:padding="16dp">
++
++                        <LinearLayout
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:gravity="center_vertical"
++                            android:orientation="horizontal">
++
++                            <FrameLayout
++                                android:layout_width="40dp"
++                                android:layout_height="40dp"
++                                android:background="@drawable/tile_blue">
++
++                                <ImageView
++                                    android:layout_width="22dp"
++                                    android:layout_height="22dp"
++                                    android:layout_gravity="center"
++                                    android:importantForAccessibility="no"
++                                    android:src="@drawable/ic_note"
++                                    app:tint="#FF2A1F14" />
++                            </FrameLayout>
++
++                            <TextView
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:layout_marginStart="12dp"
++                                android:text="@string/help_title"
++                                android:textAppearance="?attr/textAppearanceTitleMedium"
++                                android:textStyle="bold" />
++                        </LinearLayout>
++
++                        <TextView
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/help_card_hint"
++                            android:textAppearance="?attr/textAppearanceBodySmall" />
++
++                        <Button
++                            android:id="@+id/helpButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/help_open" />
++                    </LinearLayout>
++                </com.google.android.material.card.MaterialCardView>
++
++                <com.google.android.material.card.MaterialCardView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    app:cardCornerRadius="24dp"
++                    app:cardUseCompatPadding="true">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:orientation="vertical"
++                        android:padding="16dp">
++
++                        <LinearLayout
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:gravity="center_vertical"
++                            android:orientation="horizontal">
++
++                            <FrameLayout
++                                android:layout_width="40dp"
++                                android:layout_height="40dp"
++                                android:background="@drawable/tile_yellow">
++
++                                <ImageView
++                                    android:layout_width="22dp"
++                                    android:layout_height="22dp"
++                                    android:layout_gravity="center"
++                                    android:importantForAccessibility="no"
++                                    android:src="@drawable/ic_bolt"
++                                    app:tint="#FF2A1F14" />
++                            </FrameLayout>
++
++                            <TextView
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:layout_marginStart="12dp"
++                                android:text="@string/more_title"
++                                android:textAppearance="?attr/textAppearanceTitleMedium"
++                                android:textStyle="bold" />
++                        </LinearLayout>
++
++                        <TextView
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/more_bio"
++                            android:textAppearance="?attr/textAppearanceBodySmall" />
++
++                        <Button
++                            android:id="@+id/githubButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/more_github" />
++
++                        <Button
++                            android:id="@+id/rabtButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/more_rabt" />
++                    </LinearLayout>
++                </com.google.android.material.card.MaterialCardView>
++
++                <com.google.android.material.card.MaterialCardView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    app:cardCornerRadius="24dp"
++                    app:cardUseCompatPadding="true">
++
++                    <LinearLayout
++                        android:layout_width="match_parent"
++                        android:layout_height="wrap_content"
++                        android:orientation="vertical"
++                        android:padding="16dp">
++
++                        <LinearLayout
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:gravity="center_vertical"
++                            android:orientation="horizontal">
++
++                            <FrameLayout
++                                android:layout_width="40dp"
++                                android:layout_height="40dp"
++                                android:background="@drawable/tile_orange">
++
++                                <ImageView
++                                    android:layout_width="22dp"
++                                    android:layout_height="22dp"
++                                    android:layout_gravity="center"
++                                    android:importantForAccessibility="no"
++                                    android:src="@drawable/ic_heart"
++                                    app:tint="#FF2A1F14" />
++                            </FrameLayout>
++
++                            <TextView
++                                android:layout_width="wrap_content"
++                                android:layout_height="wrap_content"
++                                android:layout_marginStart="12dp"
++                                android:text="@string/support_title"
++                                android:textAppearance="?attr/textAppearanceTitleMedium"
++                                android:textStyle="bold" />
++                        </LinearLayout>
++
++                        <TextView
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/support_body"
++                            android:textAppearance="?attr/textAppearanceBodySmall" />
++
++                        <Button
++                            android:id="@+id/starButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/support_star" />
++
++                        <Button
++                            android:id="@+id/instapayButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:visibility="gone"
++                            android:text="@string/support_instapay" />
++
++                        <Button
++                            android:id="@+id/walletButton"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:visibility="gone"
++                            android:text="@string/support_wallet" />
++                    </LinearLayout>
++                </com.google.android.material.card.MaterialCardView>
+             </LinearLayout>
+         </ScrollView>
+     </FrameLayout>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index e8dfab1..6afc575 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -115,7 +115,7 @@
+     <string name="menu_open">فتح</string>
+     <string name="menu_share">مشاركة</string>
+     <string name="player_speed">السرعة</string>
+-<string name="q_best_quality">أفضل جودة</string><string name="q_audio_mp3">صوت فقط (MP3)</string>
++<string name="q_best_quality">أفضل جودة</string><string name="q_audio_mp3">صوت فقط (MP3)</string><string name="q_audio_m4a">صوت فقط (M4A / صوت MP4)</string>
+     <string name="shield_pill_on">الدرع %1$d</string>
+     <string name="shield_pill_off">الدرع متوقف</string>
+     <string name="browse_empty_title">تصفح الإنترنت</string>
+@@ -136,4 +136,79 @@
+     <string name="nearby_code_notification">%1$s يريد الاتصال. افتح فيدجراب وتأكد من الرمز %2$s.</string>
+     <string name="receive_active_nearby">ظاهر للهواتف القريبة بالبلوتوث والواي فاي دايركت، ولأجهزة فيدجراب على نفس الواي فاي باسم \"%1$s\".</string>
+     <string name="identity_title">بصمة الجهاز</string>
++    <string name="search_show_all">اضغط هنا لإظهار كل النتائج</string>
++    <string name="playlist_loading">جاري قراءة قائمة التشغيل...</string>
++    <string name="playlist_failed">تعذرت قراءة القائمة: %1$s</string>
++    <string name="playlist_empty">مفيش فيديوهات أقدر أقراها في القائمة دي.</string>
++    <string name="playlist_found">قائمة تشغيل: %1$d فيديو</string>
++    <string name="playlist_selected">تم اختيار %1$d من %2$d فيديو. اختار الجودة واضغط تحميل.</string>
++    <string name="playlist_download_selected">استخدم المختار</string>
++    <string name="playlist_select_all">الكل / لا شيء</string>
++    <string name="playlist_cancel">إلغاء</string>
++    <string name="playlist_none_selected">اختار فيديو واحد على الأقل</string>
++    <string name="help_title">المساعدة والأسئلة الشائعة</string>
++    <string name="help_card_hint">شرح بسيط لكل جزء في VidGrab.</string>
++    <string name="help_open">افتح الدليل</string>
++    <string name="help_close">إغلاق</string>
++    <string name="welcome_title">أهلا بيك في VidGrab</string>
++    <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت المساعدة والأسئلة الشائعة.</string>
++    <string name="welcome_open_help">افتح المساعدة</string>
++    <string name="welcome_close">إلغاء</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع VidGrab) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، VidGrab بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). VidGrab بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى VidGrab. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ VidGrab على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
++    <string name="more_title">من صنع أحمد</string>
++    <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وVidGrab واحد منهم. هضيف المزيد عني قريب.</string>
++    <string name="more_github">حسابي على GitHub: AhmedDevX</string>
++    <string name="more_rabt">جرب Rabt: اربط موبايلك بالكمبيوتر</string>
++    <string name="link_open_failed">تعذر فتح الرابط</string>
++    <string name="tab_youtube">يوتيوب</string>
++    <string name="yt_home">الرئيسية</string>
++    <string name="yt_subs">الاشتراكات</string>
++    <string name="yt_pick_quality">حمّل الفيديو بصيغة</string>
++    <string name="yt_notice_title">يوتيوب داخل VidGrab</string>
++    <string name="yt_notice_body">التبويب ده بيفتح موقع يوتيوب العادي، فبتسجل دخولك بالطريقة المعتادة وتشوف الرئيسية والاشتراكات بتاعتك. VidGrab مبيشوفش الباسورد، وتسجيل الدخول بيفضل على موبايلك. ممكن جوجل ما تسمحش بتسجيل الدخول جوه تطبيق، ويوتيوب ممكن يغير صفحته فأزرار التحميل الصغيرة على الفيديوهات ممكن تقف. نصيحة: استخدم حساب جوجل جانبي لو تحب. وتقدر تفتح أي فيديو وتستخدم زرار التحميل اللي تحت.</string>
++    <string name="yt_notice_ok">متابعة</string>
++    <string name="autopaste_title">الحافظة</string>
++    <string name="support_title">ادعم VidGrab</string>
++    <string name="support_body">VidGrab مجاني ومفتوح المصدر وبدون إعلانات. لو أفادك، نجمة على GitHub بتفرق معايا. وتقدر كمان تدعم الشغل بإنستا باي أو محفظة موبايل.</string>
++    <string name="support_star">حط نجمة لـ VidGrab على GitHub</string>
++    <string name="support_instapay">ادعم عبر إنستا باي</string>
++    <string name="support_wallet">ادعم عبر المحفظة</string>
++    <string name="support_copied">تم النسخ: %1$s</string>
++    <string name="support_wallet_title">%1$s: %2$s (تم نسخ الرقم)</string>
++    <string name="support_wallet_app">افتح تطبيق أورنج</string>
++    <string name="support_wallet_dial">اتصل بقائمة المحفظة %1$s (خطوط أورنج فقط)</string>
++    <string name="support_wallet_done">تم</string>
++    <string name="accent_pick">لون مخصص</string>
++    <string name="accent_title">اختر لون التطبيق</string>
++    <string name="accent_brightness">السطوع (أقصى اليسار = أسود خالص)</string>
++    <string name="accent_apply">تطبيق</string>
++    <string name="lib_sort">ترتيب</string>
++    <string name="sort_newest">الأحدث</string>
++    <string name="sort_name">الاسم (أ-ي)</string>
++    <string name="sort_size">الحجم (الأكبر أولا)</string>
++    <string name="sort_type">النوع</string>
++    <string name="lib_trash">سلة المحذوفات</string>
++    <string name="lib_back">رجوع للملفات</string>
++    <string name="lib_trash_title">نقل للسلة؟</string>
++    <string name="lib_move_to_trash">نقل للسلة</string>
++    <string name="lib_moved">اتنقل للسلة</string>
++    <string name="lib_restore">استعادة</string>
++    <string name="lib_restored">اتسترجع</string>
++    <string name="lib_delete_forever">حذف نهائي</string>
++    <string name="lib_empty_trash">تفريغ السلة</string>
++    <string name="lib_empty_trash_confirm">حذف كل ملفات السلة نهائيا؟ مش هينفع ترجعها.</string>
++    <string name="lib_trash_empty">السلة فاضية.</string>
++    <string name="lib_trash_hint">استخدم القائمة للاستعادة أو الحذف النهائي</string>
++    <string name="lib_trash_failed">ما قدرتش أنقل الملف ده (ممكن يكون محفوظ من نسخة قديمة)</string>
++    <string name="player_title">المشغل</string>
++    <string name="player_autoplay">تشغيل الفيديو التالي تلقائيا عند انتهاء الفيديو</string>
++    <string name="player_loop">تكرار الفيديو (إعادة كل فيديو عند انتهائه)</string>
++    <string name="update_title">يوجد تحديث</string>
++    <string name="update_message">الإصدار %1$s متاح. إصدارك %2$s.</string>
++    <string name="update_btn">تحديث</string>
++    <string name="update_later">لاحقا</string>
++    <string name="update_downloading">جاري تنزيل التحديث... %1$d%%</string>
++    <string name="update_failed">تعذر تنزيل أو تثبيت التحديث. حاول لاحقا.</string>
++    <string name="update_allow_install">اسمح لـ VidGrab بتثبيت التطبيقات ثم اضغط تحديث مرة أخرى.</string>
++    <string name="update_no_apk">لا يوجد APK لهذا الجهاز في الإصدار. سيتم فتح صفحة الإصدار.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/ids.xml b/android/app/src/main/res/values/ids.xml
+index 4839b6d..d62b9ff 100644
+--- a/android/app/src/main/res/values/ids.xml
++++ b/android/app/src/main/res/values/ids.xml
+@@ -1,6 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <item name="nav_download" type="id" />
++    <item name="nav_youtube" type="id" />
+     <item name="nav_library" type="id" />
+     <item name="nav_browse" type="id" />
+     <item name="nav_send" type="id" />
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 031acd2..12914c8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -115,7 +115,7 @@
+     <string name="menu_open">Open</string>
+     <string name="menu_share">Share</string>
+     <string name="player_speed">Speed</string>
+-<string name="q_best_quality">Best quality</string><string name="q_audio_mp3">Audio only (MP3)</string>
++<string name="q_best_quality">Best quality</string><string name="q_audio_mp3">Audio only (MP3)</string><string name="q_audio_m4a">Audio only (M4A / MP4 audio)</string>
+     <string name="shield_pill_on">Shield %1$d</string>
+     <string name="shield_pill_off">Shield off</string>
+     <string name="browse_empty_title">Browse the web</string>
+@@ -136,4 +136,79 @@
+     <string name="nearby_code_notification">%1$s wants to connect. Open VidGrab and check code %2$s.</string>
+     <string name="receive_active_nearby">Visible to nearby phones over Bluetooth + Wi-Fi Direct, and to VidGrab on this Wi-Fi as \"%1$s\".</string>
+     <string name="identity_title">Device fingerprint</string>
++    <string name="search_show_all">Tap here to show all results</string>
++    <string name="playlist_loading">Reading the playlist...</string>
++    <string name="playlist_failed">Could not read the playlist: %1$s</string>
++    <string name="playlist_empty">This playlist has no videos I can read.</string>
++    <string name="playlist_found">Playlist: %1$d videos</string>
++    <string name="playlist_selected">Playlist: %1$d of %2$d videos selected. Choose a quality and tap Download.</string>
++    <string name="playlist_download_selected">Use selected</string>
++    <string name="playlist_select_all">All / none</string>
++    <string name="playlist_cancel">Cancel</string>
++    <string name="playlist_none_selected">Pick at least one video</string>
++    <string name="help_title">Help and FAQ</string>
++    <string name="help_card_hint">What every part of VidGrab does, in plain words.</string>
++    <string name="help_open">Open guide</string>
++    <string name="help_close">Close</string>
++    <string name="welcome_title">Welcome to VidGrab</string>
++    <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under Help and FAQ.</string>
++    <string name="welcome_open_help">Open Help</string>
++    <string name="welcome_close">Cancel</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to VidGrab) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, VidGrab falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). VidGrab shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to VidGrab. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nSUPPORT\nThe Support card in Settings has a button to star VidGrab on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
++    <string name="more_title">Made by Ahmed</string>
++    <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. VidGrab is one of them. More about me soon.</string>
++    <string name="more_github">My GitHub: AhmedDevX</string>
++    <string name="more_rabt">Try Rabt: connect your phone and PC</string>
++    <string name="link_open_failed">Could not open the link</string>
++    <string name="tab_youtube">YouTube</string>
++    <string name="yt_home">Home</string>
++    <string name="yt_subs">Subscriptions</string>
++    <string name="yt_pick_quality">Download this video as</string>
++    <string name="yt_notice_title">YouTube in VidGrab</string>
++    <string name="yt_notice_body">This tab opens the normal YouTube site, so you sign in the usual way and see your own Home and Subscriptions. VidGrab never sees your password; the sign-in stays on this phone. Google may not allow sign-in inside an app, and YouTube can change its page, so the small download buttons on videos may stop working. Tip: use a spare Google account if you prefer. You can also open any video and use the Download button at the bottom.</string>
++    <string name="yt_notice_ok">Continue</string>
++    <string name="autopaste_title">Clipboard</string>
++    <string name="support_title">Support VidGrab</string>
++    <string name="support_body">VidGrab is free, open source and has no ads. If it helps you, a star on GitHub means a lot. You can also support the work by InstaPay or a mobile wallet.</string>
++    <string name="support_star">Star VidGrab on GitHub</string>
++    <string name="support_instapay">Support via InstaPay</string>
++    <string name="support_wallet">Support via mobile wallet</string>
++    <string name="support_copied">Copied: %1$s</string>
++    <string name="support_wallet_title">%1$s: %2$s (number copied)</string>
++    <string name="support_wallet_app">Open the Orange app</string>
++    <string name="support_wallet_dial">Dial the wallet menu %1$s (Orange lines only)</string>
++    <string name="support_wallet_done">Done</string>
++    <string name="accent_pick">Custom accent color</string>
++    <string name="accent_title">Pick an accent color</string>
++    <string name="accent_brightness">Brightness (move to the left end for pure black)</string>
++    <string name="accent_apply">Apply</string>
++    <string name="lib_sort">Sort</string>
++    <string name="sort_newest">Newest</string>
++    <string name="sort_name">Name (A-Z)</string>
++    <string name="sort_size">Size (large first)</string>
++    <string name="sort_type">Type</string>
++    <string name="lib_trash">Trash</string>
++    <string name="lib_back">Back to files</string>
++    <string name="lib_trash_title">Move to trash?</string>
++    <string name="lib_move_to_trash">Move to trash</string>
++    <string name="lib_moved">Moved to trash</string>
++    <string name="lib_restore">Restore</string>
++    <string name="lib_restored">Restored</string>
++    <string name="lib_delete_forever">Delete forever</string>
++    <string name="lib_empty_trash">Empty trash</string>
++    <string name="lib_empty_trash_confirm">Delete all files in the trash forever? This cannot be undone.</string>
++    <string name="lib_trash_empty">The trash is empty.</string>
++    <string name="lib_trash_hint">Use the menu to restore or delete forever</string>
++    <string name="lib_trash_failed">Could not move this file (it may have been saved by an older install)</string>
++    <string name="player_title">Player</string>
++    <string name="player_autoplay">Auto-play the next video when one ends</string>
++    <string name="player_loop">Loop video (repeat each video when it ends)</string>
++    <string name="update_title">Update available</string>
++    <string name="update_message">VidGrab %1$s is available. You have %2$s.</string>
++    <string name="update_btn">Update</string>
++    <string name="update_later">Later</string>
++    <string name="update_downloading">Downloading update... %1$d%%</string>
++    <string name="update_failed">Could not download or install the update. Try again later.</string>
++    <string name="update_allow_install">Allow VidGrab to install apps, then press Update again.</string>
++    <string name="update_no_apk">No APK for this device in the release. Opening the release page.</string>
+ </resources>
+diff --git a/android/app/src/main/res/xml/update_paths.xml b/android/app/src/main/res/xml/update_paths.xml
+new file mode 100644
+index 0000000..c9cc257
+--- /dev/null
++++ b/android/app/src/main/res/xml/update_paths.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<paths>
++    <cache-path name="updates" path="updates/" />
++</paths>
+diff --git a/android/app/src/test/java/com/vidgrab/app/VisualRenderTest.kt b/android/app/src/test/java/com/vidgrab/app/VisualRenderTest.kt
+index 94cb0dc..50a8d72 100644
+--- a/android/app/src/test/java/com/vidgrab/app/VisualRenderTest.kt
++++ b/android/app/src/test/java/com/vidgrab/app/VisualRenderTest.kt
+@@ -103,7 +103,7 @@ class VisualRenderTest {
+         )
+         root.layout(0, 0, widthPx, heightPx)
+         if (picker) {
+-            val sv = activity.findViewById<android.widget.ScrollView>(R.id.pageDownload)
++            val sv = activity.findViewById<android.widget.ScrollView>(R.id.downloadScroll)
+             sv.scrollTo(0, 900)
+             root.measure(View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                 View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY))

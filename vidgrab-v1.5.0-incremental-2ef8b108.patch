@@ -1,0 +1,640 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 52aaece..9025877 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,14 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.0
++- Player: the fullscreen button rotates to landscape with hidden system bars and back to portrait on exit.
++- Player: one mode button cycles Repeat, In order, Shuffle, Play once (tied to the Player settings).
++- Player: "Audio only" button turns the picture off and keeps the sound of the same file (no conversion, no background playback).
++- Downloads: long-press a file to select several, then Delete, Share or Select all. In the trash: Restore or Delete forever.
++- Subtitles: the chooser is now a glass list opened from the Subtitles row (Download page and YouTube picker); the row shows the chosen value.
++- Video player: double-tap the right side to skip forward 10 s, the left side to skip back 10 s, with a small animated indicator. Single tap still shows or hides the controls.
++
+ ## v1.4.9
+ - Progress card shows friendly steps (Preparing, Downloading, Merging, Finishing) with an animated bar instead of raw yt-dlp text. Errors show a plain message, with the technical details behind a Copy details button.
+ - Subtitles: auto-generated captions are now kept as .srt, a failed subtitle step no longer drops the video, a second try fetches subtitles alone, and the app says "Subtitles saved: Arabic" or the reason it failed.
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 3095d01..65f0ddd 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -57,6 +57,13 @@ class LibraryPage(private val context: Context) {
+         activeText.text = ProgressText.friendly(context, s)
+     }
+     private var showTrash = false
++    // Multi-select: long-press a row to start, tap rows to add or remove.
++    private var selecting = false
++    private val selected = linkedSetOf<String>()
++    private lateinit var selBar: LinearLayout
++    private val selCount = TextView(context)
++    private lateinit var selRestoreOrTrash: Button
++    private lateinit var selDeleteForever: Button
+     private var sort = Sort.NEWEST
+     private lateinit var typeBar: View
+     private lateinit var sortBtn: Button
+@@ -198,6 +205,28 @@ class LibraryPage(private val context: Context) {
+             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+             addView(emptyTrashBtn)
+         })
++        selBar = LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (6 * dp).toInt())
++            visibility = View.GONE
++        }
++        selCount.apply { textSize = 14f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context)) }
++        selBar.addView(selCount, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (6 * dp).toInt() })
++        fun selBtn(text: Int, onClick: () -> Unit): Button = toolBtn { onClick() }.apply {
++            this.text = context.getString(text); visibility = View.VISIBLE
++        }
++        val btnAll = selBtn(R.string.sel_all) {
++            val all = shownNow.map { it.uri.toString() }
++            if (selected.containsAll(all)) selected.clear() else selected.addAll(all)
++            render()
++        }
++        selRestoreOrTrash = selBtn(R.string.lib_delete) { moveSelected() }
++        selDeleteForever = selBtn(R.string.lib_delete_forever) { deleteSelectedForever() }
++        val btnShare = selBtn(R.string.menu_share) { shareSelected() }
++        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; selected.clear(); render() }
++        for (b in listOf(btnAll, btnShare, selRestoreOrTrash, selDeleteForever, btnCancel))
++            selBar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (4 * dp).toInt() })
++        root.addView(selBar)
+         activeCard.apply {
+             background = GradientDrawable().apply {
+                 cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
+@@ -275,6 +304,13 @@ class LibraryPage(private val context: Context) {
+             Sort.SIZE -> R.string.sort_size; Sort.TYPE -> R.string.sort_type })
+         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
+             else context.getString(R.string.lib_trash) + " " + trashItems.size
++        // Forget selected files that no longer exist (deleted or moved).
++        val existing = (items + trashItems).map { it.uri.toString() }.toSet()
++        selected.retainAll(existing)
++        selBar.visibility = if (selecting) View.VISIBLE else View.GONE
++        selCount.text = context.getString(R.string.sel_count, selected.size)
++        selRestoreOrTrash.text = context.getString(if (showTrash) R.string.lib_restore else R.string.lib_delete)
++        selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
+         val source = if (showTrash) trashItems else filter(items, filter)
+         val shown = sorted(source.filter {
+             query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort)
+@@ -300,8 +336,18 @@ class LibraryPage(private val context: Context) {
+         fun px(n: Int) = (n * dp).toInt()
+         val card = MaterialCardView(context).apply {
+             isClickable = true; isFocusable = true
+-            setOnClickListener { if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item) }
+-            setOnLongClickListener { if (showTrash) confirmDeleteForever(item) else confirmDelete(item); true }
++            setOnClickListener {
++                if (selecting) toggleSelected(item)
++                else if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item)
++            }
++            setOnLongClickListener {
++                if (selecting) toggleSelected(item) else { selecting = true; selected.clear(); selected.add(item.uri.toString()); render() }
++                true
++            }
++            if (selecting && item.uri.toString() in selected) {
++                strokeColor = 0xFFD9BC90.toInt(); strokeWidth = px(2)
++                setCardBackgroundColor(0x33D9BC90)
++            }
+             layoutParams = LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+             ).apply { setMargins(px(16), px(5), px(16), px(5)) }
+@@ -380,6 +426,18 @@ class LibraryPage(private val context: Context) {
+                 GlassMenu.show(context, item.name, entries)
+             }
+         }
++        if (selecting) {
++            // Selection mode: a round check mark instead of the menu button.
++            val on = item.uri.toString() in selected
++            more.setOnClickListener { toggleSelected(item) }
++            more.setImageResource(if (on) R.drawable.ic_play else R.drawable.ic_more)
++            more.setColorFilter(if (on) 0xFF2A1F14.toInt() else sub)
++            more.background = GradientDrawable().apply {
++                shape = GradientDrawable.OVAL
++                if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
++            }
++            more.setImageDrawable(null)
++        }
+         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
+         card.addView(row)
+         return card
+@@ -435,6 +493,68 @@ class LibraryPage(private val context: Context) {
+         refresh()
+     }
+ 
++    private fun toggleSelected(item: LibItem) {
++        val k = item.uri.toString()
++        if (!selected.add(k)) selected.remove(k)
++        render()
++    }
++
++    private fun selectedItems(): List<LibItem> =
++        (items + trashItems).filter { it.uri.toString() in selected }
++
++    private fun finishSelection() { selecting = false; selected.clear(); refresh() }
++
++    /** Delete (to trash) or restore every selected file, after one confirmation. */
++    private fun moveSelected() {
++        val list = selectedItems()
++        if (list.isEmpty()) return
++        val toPath = if (showTrash) LIVE_PATH else TRASH_PATH
++        val go = {
++            var ok = 0
++            for (it in list) {
++                try {
++                    val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, toPath) }
++                    if (context.contentResolver.update(it.uri, v, null, null) > 0) ok++
++                } catch (_: Exception) {}
++            }
++            Toast.makeText(context, context.getString(if (showTrash) R.string.sel_restored else R.string.sel_moved, ok), Toast.LENGTH_SHORT).show()
++            finishSelection()
++        }
++        if (showTrash) { go(); return }
++        AlertDialog.Builder(context)
++            .setTitle(context.getString(R.string.sel_trash_title, list.size))
++            .setPositiveButton(R.string.lib_move_to_trash) { _, _ -> go() }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun deleteSelectedForever() {
++        val list = selectedItems()
++        if (list.isEmpty()) return
++        AlertDialog.Builder(context)
++            .setTitle(context.getString(R.string.sel_forever_title, list.size))
++            .setMessage(R.string.lib_empty_trash_confirm)
++            .setPositiveButton(R.string.lib_delete_forever) { _, _ ->
++                list.forEach { try { context.contentResolver.delete(it.uri, null, null) } catch (_: Exception) {} }
++                finishSelection()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
++    private fun shareSelected() {
++        val list = selectedItems()
++        if (list.isEmpty()) return
++        try {
++            val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
++                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(list.map { it.uri }))
++                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
++        } catch (_: Exception) {
++            Toast.makeText(context, R.string.lib_cannot_open, Toast.LENGTH_LONG).show()
++        }
++    }
++
+     private fun confirmDelete(it: LibItem) {
+         AlertDialog.Builder(context)
+             .setTitle(R.string.lib_trash_title)
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 2ef35e5..1259294 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -663,7 +663,7 @@ class MainActivity : AppCompatActivity() {
+         val row = subRow ?: return
+         val q = QUALITIES[selectedQuality.coerceIn(0, QUALITIES.size - 1)]
+         row.visibility = if (subInfo?.any == true && !q.audioOnly && playlistPicked == null) View.VISIBLE else View.GONE
+-        subValue?.text = describeSub(subSel)
++        subValue?.text = describeSub(subSel) + "  \u00b7  " + getString(R.string.subs_tap_change)
+     }
+ 
+     /** A glass row under the quality list: tap to choose subtitles for this video. */
+@@ -680,6 +680,8 @@ class MainActivity : AppCompatActivity() {
+             setOnClickListener { showSubtitlePicker() }
+         }
+         val line = LinearLayout(this).apply {
++            isClickable = true; isFocusable = true
++            setOnClickListener { showSubtitlePicker() }
+             orientation = LinearLayout.HORIZONTAL
+             gravity = android.view.Gravity.CENTER_VERTICAL
+             setPadding(px(18), px(14), px(18), px(14))
+@@ -705,34 +707,7 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun showSubtitlePicker() {
+         val info = subInfo ?: return
+-        val entries = mutableListOf<Pair<String, () -> Unit>>()
+-        entries += getString(R.string.subs_none) to { subSel = null; refreshSubRow() }
+-        if (info.real.isNotEmpty()) entries += getString(R.string.subs_type_real) to
+-            { pickSubLanguage(Subs.sortedByName(info.real), SubKind.REAL, false) }
+-        if (info.autoOrig.isNotEmpty()) entries += getString(R.string.subs_type_auto) to
+-            { pickSubLanguage(info.autoOrig, SubKind.AUTO, true) }
+-        if (info.autoTranslated.isNotEmpty()) entries += getString(R.string.subs_type_translated) to
+-            { pickSubLanguage(Subs.sortedByName(info.autoTranslated), SubKind.AUTO, false) }
+-        AlertDialog.Builder(this)
+-            .setTitle(R.string.subs_title)
+-            .setItems(entries.map { it.first }.toTypedArray()) { _, which -> entries[which].second() }
+-            .setNegativeButton(android.R.string.cancel, null)
+-            .show()
+-    }
+-
+-    private fun pickSubLanguage(codes: List<String>, kind: SubKind, original: Boolean) {
+-        val labels = codes.map { Subs.languageName(it) + if (original) " (${getString(R.string.subs_auto_tag)})" else "" }
+-        AlertDialog.Builder(this)
+-            .setTitle(when {
+-                kind == SubKind.REAL -> R.string.subs_type_real
+-                original -> R.string.subs_type_auto
+-                else -> R.string.subs_type_translated
+-            })
+-            .setItems(labels.toTypedArray()) { _, which ->
+-                subSel = SubSel(kind, codes[which]); refreshSubRow()
+-            }
+-            .setNegativeButton(android.R.string.cancel, null)
+-            .show()
++        SubtitleChooser.show(this, info) { subSel = it; refreshSubRow() }
+     }
+ 
+     // ------------------------------------------------- shared settings card bits
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 5381fdd..5e36e8b 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -59,6 +59,80 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     private fun px(n: Int) = (n * resources.displayMetrics.density).toInt()
+ 
++    private val prefs by lazy { getSharedPreferences("vidgrab_settings", MODE_PRIVATE) }
++
++    // ---- fullscreen: landscape + hidden system bars, back to portrait on exit
++
++    private fun applyBars(landscape: Boolean) {
++        if (playerView == null) return   // only the video screen goes immersive
++        val c = androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
++        if (landscape) {
++            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++            c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
++        } else {
++            c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
++        }
++    }
++
++    private fun toggleFullscreen() {
++        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
++        if (android.os.Build.VERSION.SDK_INT >= 28) {
++            window.attributes = window.attributes.apply {
++                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
++            }
++        }
++        if (landscape) {
++            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
++            // Give the rotation time to finish, then hand control back to the phone's auto-rotate setting.
++            handler.postDelayed({ requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }, 1200)
++        } else {
++            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
++        }
++    }
++
++    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
++        super.onConfigurationChanged(newConfig)
++        applyBars(newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
++    }
++
++    // ---- play mode (video): repeat this one / in order / shuffle / play once
++
++    private val MODE_REPEAT = 0
++    private val MODE_ORDER = 1
++    private val MODE_SHUFFLE = 2
++    private val MODE_ONCE = 3
++    private val shuffleLeft = mutableListOf<Int>()
++
++    private fun playMode(): Int = when {
++        prefs.getBoolean("loop_video", false) -> MODE_REPEAT
++        !prefs.getBoolean("autoplay_next", true) -> MODE_ONCE
++        prefs.getBoolean("play_shuffle", false) -> MODE_SHUFFLE
++        else -> MODE_ORDER
++    }
++
++    private fun savePlayMode(m: Int) {
++        prefs.edit()
++            .putBoolean("loop_video", m == MODE_REPEAT)
++            .putBoolean("autoplay_next", m == MODE_ORDER || m == MODE_SHUFFLE)
++            .putBoolean("play_shuffle", m == MODE_SHUFFLE)
++            .apply()
++        shuffleLeft.clear()
++    }
++
++    /** The next queue index for the current mode, or -1 to stop. */
++    private fun nextIndex(): Int {
++        if (queueIdx < 0) return -1
++        return when (playMode()) {
++            MODE_ORDER -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else -1
++            MODE_SHUFFLE -> {
++                if (queueUris.size < 2) return -1
++                if (shuffleLeft.isEmpty()) shuffleLeft.addAll((queueUris.indices).filter { it != queueIdx }.shuffled())
++                shuffleLeft.removeAt(0)
++            }
++            else -> -1
++        }
++    }
++
+     private fun glass(radius: Int) = GradientDrawable().apply {
+         cornerRadius = radius * resources.displayMetrics.density
+         setColor(0x24FFFFFF)
+@@ -122,16 +196,15 @@ class PlayerActivity : AppCompatActivity() {
+             queueUris = intent.getStringArrayListExtra(EXTRA_QUEUE_URIS) ?: emptyList()
+             queueNames = intent.getStringArrayListExtra(EXTRA_QUEUE_NAMES) ?: emptyList()
+             queueIdx = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1)
+-            // Loop video setting (Settings > Player). Off by default.
+-            if (settings.getBoolean("loop_video", false)) p.repeatMode = Player.REPEAT_MODE_ONE
++            // Repeat mode comes from the play mode (Settings > Player switches and the player's mode button).
++            p.repeatMode = if (playMode() == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+         }
+         p.addListener(object : Player.Listener {
+             override fun onPlaybackStateChanged(state: Int) {
+                 // Auto-play next (Settings > Player). On by default; only videos opened from the Files list have a queue.
+-                if (state == Player.STATE_ENDED && kind == FileKind.VIDEO &&
+-                    settings.getBoolean("autoplay_next", true) &&
+-                    queueIdx >= 0 && queueIdx + 1 < queueUris.size) {
+-                    queueIdx += 1
++                val next = if (state == Player.STATE_ENDED && kind == FileKind.VIDEO) nextIndex() else -1
++                if (next >= 0) {
++                    queueIdx = next
+                     nameView?.text = queueNames.getOrNull(queueIdx) ?: ""
+                     p.setMediaItem(MediaItem.fromUri(Uri.parse(queueUris[queueIdx])))
+                     p.prepare()
+@@ -182,12 +255,42 @@ class PlayerActivity : AppCompatActivity() {
+             (top as LinearLayout).addView(ImageView(this).apply {
+                 setImageResource(R.drawable.ic_expand); setColorFilter(Color.WHITE)
+                 setPadding(px(10), px(10), px(10), px(10))
++                contentDescription = getString(R.string.player_fullscreen)
++                setOnClickListener { toggleFullscreen() }
++            }, LinearLayout.LayoutParams(px(44), px(44)))
++        }
++        if (video && pv != null) {
++            // "Audio only": the same file keeps playing, the picture is switched off and the audio look is shown.
++            val overlay = FrameLayout(this).apply {
++                setBackgroundColor(0xFF1A1512.toInt()); visibility = View.GONE
++            }
++            overlay.addView(FrameLayout(this).apply {
++                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
++                    intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
++                addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
++                    FrameLayout.LayoutParams(px(110), px(110), Gravity.CENTER))
++            }, FrameLayout.LayoutParams(px(220), px(220), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(150) })
++            overlay.addView(TextView(this).apply {
++                text = name; textSize = 18f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
++                setTextColor(Color.WHITE); maxLines = 2
++                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
++                textDirection = View.TEXT_DIRECTION_LTR
++            }, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(px(28), px(390), px(28), 0) })
++            root.addView(overlay, root.indexOfChild(pv) + 1, FrameLayout.LayoutParams(-1, -1))
++            var audioOnly = false
++            val toggle = ImageView(this).apply {
++                setImageResource(R.drawable.ic_note); setColorFilter(Color.WHITE)
++                setPadding(px(10), px(10), px(10), px(10))
++                contentDescription = getString(R.string.player_audio_only)
+                 setOnClickListener {
+-                    pv.resizeMode = if (pv.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
+-                        androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+-                    else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
++                    audioOnly = !audioOnly
++                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
++                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnly).build()
++                    overlay.visibility = if (audioOnly) View.VISIBLE else View.GONE
++                    setColorFilter(if (audioOnly) 0xFFD9BC90.toInt() else Color.WHITE)
+                 }
+-            }, LinearLayout.LayoutParams(px(44), px(44)))
++            }
++            (top as LinearLayout).addView(toggle, LinearLayout.LayoutParams(px(44), px(44)))
+         }
+         if (!video) buildCover(root, name)
+         buildPanel(root, p, video, pv, top)
+@@ -343,7 +446,29 @@ class PlayerActivity : AppCompatActivity() {
+         controls.addView(skip(-1), LinearLayout.LayoutParams(0, px(56), 1f))
+         controls.addView(play, LinearLayout.LayoutParams(px(84), px(84)))
+         controls.addView(skip(1), LinearLayout.LayoutParams(0, px(56), 1f))
+-        controls.addView(rep, LinearLayout.LayoutParams(0, px(48), 1f))
++        if (video) {
++            val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once)
++            val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once)
++            val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
++            val label = TextView(this).apply { textSize = 10f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
++            val box = LinearLayout(this).apply {
++                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
++                isClickable = true; isFocusable = true
++            }
++            box.addView(icon, LinearLayout.LayoutParams(px(26), px(26)))
++            box.addView(label, LinearLayout.LayoutParams(-2, -2))
++            fun refreshMode() {
++                val m = playMode()
++                icon.setImageResource(icons[m]); label.setText(labels[m])
++                box.contentDescription = getString(labels[m])
++                p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
++            }
++            refreshMode()
++            box.setOnClickListener { savePlayMode((playMode() + 1) % 4); refreshMode() }
++            controls.addView(box, LinearLayout.LayoutParams(0, px(56), 1f))
++        } else {
++            controls.addView(rep, LinearLayout.LayoutParams(0, px(48), 1f))
++        }
+         panel.addView(controls, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(14) })
+         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+             .apply { setMargins(px(14), 0, px(14), px(36)) })
+@@ -381,8 +506,51 @@ class PlayerActivity : AppCompatActivity() {
+                 panel.visibility = View.VISIBLE; top.visibility = View.VISIBLE
+                 handler.removeCallbacks(hide); handler.postDelayed(hide, 3500)
+             }
+-            pv.setOnClickListener {
+-                if (panel.visibility == View.VISIBLE) { panel.visibility = View.GONE; top.visibility = View.GONE } else show()
++            // Double-tap the right half to skip forward 10 s, the left half to skip back 10 s (single tap still shows/hides the controls).
++            fun indicator(side: Int, label: String): TextView = TextView(this).apply {
++                text = label; textSize = 18f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++                gravity = Gravity.CENTER
++                background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x55FFFFFF)
++                }
++                alpha = 0f
++                root.addView(this, FrameLayout.LayoutParams(px(96), px(96), side or Gravity.CENTER_VERTICAL).apply {
++                    marginStart = px(40); marginEnd = px(40)
++                })
++            }
++            val leftInd = indicator(Gravity.START, "")
++            val rightInd = indicator(Gravity.END, "")
++            var accum = 0
++            var lastSkip = 0L
++            fun flash(v: TextView, forward: Boolean) {
++                val now = System.currentTimeMillis()
++                accum = if (now - lastSkip < 900) accum + 10 else 10
++                lastSkip = now
++                v.text = if (forward) "$accum s \u25B6\u25B6" else "\u25C0\u25C0 $accum s"
++                v.animate().cancel()
++                v.scaleX = 0.8f; v.scaleY = 0.8f; v.alpha = 1f
++                v.animate().scaleX(1f).scaleY(1f).setDuration(160).withEndAction {
++                    v.animate().alpha(0f).setStartDelay(450).setDuration(250).start()
++                }.start()
++            }
++            val gestures = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
++                override fun onDown(e: android.view.MotionEvent) = true
++                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
++                    if (panel.visibility == View.VISIBLE) { panel.visibility = View.GONE; top.visibility = View.GONE } else show()
++                    return true
++                }
++                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
++                    val forward = e.x > pv.width / 2f
++                    val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
++                    p.seekTo((p.currentPosition + (if (forward) 10_000L else -10_000L)).coerceIn(0L, dur))
++                    flash(if (forward) rightInd else leftInd, forward)
++                    return true
++                }
++            })
++            pv.setOnTouchListener { v, ev ->
++                val handled = gestures.onTouchEvent(ev)
++                if (ev.action == android.view.MotionEvent.ACTION_UP) v.performClick()
++                handled
+             }
+             p.addListener(object : Player.Listener {
+                 override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) show() else { panel.visibility = View.VISIBLE; top.visibility = View.VISIBLE } }
+diff --git a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+index 0524911..920a092 100644
+--- a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
++++ b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+@@ -119,7 +119,7 @@ object QualityPicker {
+             rows.forEachIndexed { k, v -> setRowStyle(act, v, k == qi) }
+             val audio = QUALITIES[qi].audioOnly
+             subRow.visibility = if (audio || (done && info?.any != true)) View.GONE else View.VISIBLE
+-            subValue?.text = if (!done) act.getString(R.string.subs_checking) else describe(sel)
++            subValue?.text = if (!done) act.getString(R.string.subs_checking) else describe(sel) + "  \u00b7  " + act.getString(R.string.subs_tap_change)
+         }
+ 
+         QUALITIES.forEachIndexed { i, q ->
+@@ -132,23 +132,7 @@ object QualityPicker {
+         subValue = ((subRow.getChildAt(1) as LinearLayout).getChildAt(1)) as TextView
+         subRow.setOnClickListener {
+             val i = info ?: return@setOnClickListener
+-            val entries = mutableListOf<Pair<String, () -> Unit>>()
+-            fun pick(codes: List<String>, kind: SubKind, original: Boolean, title: Int) {
+-                val labels = codes.map { Subs.languageName(it) + if (original) " (${act.getString(R.string.subs_auto_tag)})" else "" }
+-                AlertDialog.Builder(act).setTitle(title)
+-                    .setItems(labels.toTypedArray()) { _, w -> sel = SubSel(kind, codes[w]); refresh() }
+-                    .setNegativeButton(android.R.string.cancel, null).show()
+-            }
+-            entries += act.getString(R.string.subs_none) to { sel = null; refresh() }
+-            if (i.real.isNotEmpty()) entries += act.getString(R.string.subs_type_real) to
+-                { pick(Subs.sortedByName(i.real), SubKind.REAL, false, R.string.subs_type_real) }
+-            if (i.autoOrig.isNotEmpty()) entries += act.getString(R.string.subs_type_auto) to
+-                { pick(i.autoOrig, SubKind.AUTO, true, R.string.subs_type_auto) }
+-            if (i.autoTranslated.isNotEmpty()) entries += act.getString(R.string.subs_type_translated) to
+-                { pick(Subs.sortedByName(i.autoTranslated), SubKind.AUTO, false, R.string.subs_type_translated) }
+-            AlertDialog.Builder(act).setTitle(R.string.subs_title)
+-                .setItems(entries.map { it.first }.toTypedArray()) { _, w -> entries[w].second() }
+-                .setNegativeButton(android.R.string.cancel, null).show()
++            SubtitleChooser.show(act, i) { sel = it; refresh() }
+         }
+         col.addView(subRow)
+         refresh()
+diff --git a/android/app/src/main/java/com/vidgrab/app/SubtitleChooser.kt b/android/app/src/main/java/com/vidgrab/app/SubtitleChooser.kt
+new file mode 100644
+index 0000000..941937a
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/SubtitleChooser.kt
+@@ -0,0 +1,45 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.widget.LinearLayout
++import android.widget.ScrollView
++
++/** Glass chooser for subtitles, used on the Download page and in the YouTube quality picker.
++ *  Step 1: None / Subtitles / Auto-generated captions / Auto-translated. Step 2: the language list. */
++object SubtitleChooser {
++    private fun list(ctx: Context, title: String, rows: List<Pair<String, () -> Unit>>, tall: Boolean) {
++        val parts = GlassDialog.build(ctx, title, null, null, null, null, null)
++        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
++        for ((label, action) in rows) {
++            val r = QualityPicker.glassRow(ctx, R.drawable.ic_file, label, null)
++            QualityPicker.setRowStyle(ctx, r, false)
++            r.setOnClickListener { parts.dialog.dismiss(); action() }
++            col.addView(r)
++        }
++        val sv = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(col) }
++        val maxH = (ctx.resources.displayMetrics.heightPixels * (if (tall) 0.55f else 0.45f)).toInt()
++        // Short lists wrap; long lists (translations) scroll inside a fixed height.
++        val h = if (rows.size > 6) maxH else LinearLayout.LayoutParams.WRAP_CONTENT
++        parts.body.addView(sv, LinearLayout.LayoutParams(-1, h))
++        parts.dialog.show()
++    }
++
++    fun show(ctx: Context, info: SubInfo, onPick: (SubSel?) -> Unit) {
++        fun langs(codes: List<String>, kind: SubKind, original: Boolean, title: Int) {
++            val rows = codes.map { c ->
++                (Subs.languageName(c) + if (original) " (${ctx.getString(R.string.subs_auto_tag)})" else "") to
++                    { onPick(SubSel(kind, c)) }
++            }
++            list(ctx, ctx.getString(title), rows, true)
++        }
++        val steps = mutableListOf<Pair<String, () -> Unit>>()
++        steps += ctx.getString(R.string.subs_none) to { onPick(null) }
++        if (info.real.isNotEmpty()) steps += ctx.getString(R.string.subs_type_real) to
++            { langs(Subs.sortedByName(info.real), SubKind.REAL, false, R.string.subs_type_real) }
++        if (info.autoOrig.isNotEmpty()) steps += ctx.getString(R.string.subs_type_auto) to
++            { langs(info.autoOrig, SubKind.AUTO, true, R.string.subs_type_auto) }
++        if (info.autoTranslated.isNotEmpty()) steps += ctx.getString(R.string.subs_type_translated) to
++            { langs(Subs.sortedByName(info.autoTranslated), SubKind.AUTO, false, R.string.subs_type_translated) }
++        list(ctx, ctx.getString(R.string.subs_title), steps, false)
++    }
++}
+diff --git a/android/app/src/main/res/drawable/ic_once.xml b/android/app/src/main/res/drawable/ic_once.xml
+new file mode 100644
+index 0000000..735d9f9
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_once.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M6,6h12v12H6z"/></vector>
+diff --git a/android/app/src/main/res/drawable/ic_order.xml b/android/app/src/main/res/drawable/ic_order.xml
+new file mode 100644
+index 0000000..fad8959
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_order.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z"/></vector>
+diff --git a/android/app/src/main/res/drawable/ic_shuffle.xml b/android/app/src/main/res/drawable/ic_shuffle.xml
+new file mode 100644
+index 0000000..b5684af
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_shuffle.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M10.59,9.17L5.41,4 4,5.41l5.17,5.17 1.42,-1.41zM14.5,4l2.04,2.04L4,18.59 5.41,20 17.96,7.46 20,9.5L20,4h-5.5zM14.83,13.41l-1.41,1.41 3.13,3.13L14.5,20L20,20v-5.5l-2.04,2.04 -3.13,-3.13z"/></vector>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index d6721f5..07c2b24 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -288,4 +288,17 @@
+     <string name="subs_fail_blocked">لم تُحفظ الترجمة: يوتيوب لم يوفّر ترجمة %1$s لهذا الفيديو.</string>
+     <string name="subs_fail_generic">لم تُحفظ الترجمة (%1$s). الفيديو نفسه سليم.</string>
+     <string name="menu_glass_title">خيارات</string>
++    <string name="subs_tap_change">اضغط للتغيير</string>
++    <string name="sel_all">تحديد الكل</string>
++    <string name="sel_count">تم تحديد %1$d</string>
++    <string name="sel_trash_title">نقل %1$d ملفات إلى سلة المحذوفات؟</string>
++    <string name="sel_forever_title">حذف %1$d ملفات نهائيا؟</string>
++    <string name="sel_moved">تم نقل %1$d إلى سلة المحذوفات</string>
++    <string name="sel_restored">تمت استعادة %1$d</string>
++    <string name="player_audio_only">صوت فقط</string>
++    <string name="player_fullscreen">ملء الشاشة</string>
++    <string name="mode_repeat">تكرار</string>
++    <string name="mode_order">بالترتيب</string>
++    <string name="mode_shuffle">عشوائي</string>
++    <string name="mode_once">مرة واحدة</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 4b4bf76..f449a0c 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -288,4 +288,17 @@
+     <string name="subs_fail_blocked">Subtitles not saved: YouTube did not provide the %1$s subtitles for this video.</string>
+     <string name="subs_fail_generic">Subtitles not saved (%1$s). The video itself is fine.</string>
+     <string name="menu_glass_title">Options</string>
++    <string name="subs_tap_change">tap to change</string>
++    <string name="sel_all">Select all</string>
++    <string name="sel_count">%1$d selected</string>
++    <string name="sel_trash_title">Move %1$d files to the trash?</string>
++    <string name="sel_forever_title">Delete %1$d files forever?</string>
++    <string name="sel_moved">%1$d moved to the trash</string>
++    <string name="sel_restored">%1$d restored</string>
++    <string name="player_audio_only">Audio only</string>
++    <string name="player_fullscreen">Fullscreen</string>
++    <string name="mode_repeat">Repeat</string>
++    <string name="mode_order">In order</string>
++    <string name="mode_shuffle">Shuffle</string>
++    <string name="mode_once">Play once</string>
+ </resources>

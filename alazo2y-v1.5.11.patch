@@ -1,0 +1,710 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ab714cd..6bceda4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,11 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.11
++- The app name is VidGrab again (فيدجراب in Arabic): launcher label, screens, help, notifications and What's new. Nothing else changed: package id, Download/VidGrab folder, saved data and the repo URL were never renamed, so updates install over the current app.
++- Selection bar: new buttons Add to playlist (existing or new), Add to favorites and Set topic (classification folder) act on all selected files at once, next to Share, Delete and Select all.
++- Swiping between Player pages is lighter: the old page slides out, the new page is drawn while it is hidden and slides in, and a page draws only its first rows at first.
++
+ ## v1.5.10
+ - Player tab opens much faster: the file list is read in the background, a tab that is not on screen is not redrawn, and long lists draw their first rows at once and the rest while you scroll.
+ - Selecting files no longer redraws the whole list on every tap, so every row responds the same way, and Select all is instant.
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibExtras.kt b/android/app/src/main/java/com/vidgrab/app/LibExtras.kt
+index e96e09c..f22fd10 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibExtras.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibExtras.kt
+@@ -20,6 +20,11 @@ object Favs {
+         p(c).edit().putStringSet(KEY, s).apply()
+         return added
+     }
++    /** Adds many files with one write. */
++    fun addMany(c: Context, uris: List<Uri>) {
++        val s = HashSet(all(c)); uris.forEach { s.add(it.toString()) }
++        p(c).edit().putStringSet(KEY, s).apply()
++    }
+     fun move(c: Context, from: Uri, to: Uri) {
+         val s = HashSet(all(c))
+         if (s.remove(from.toString())) { s.add(to.toString()); p(c).edit().putStringSet(KEY, s).apply() }
+@@ -69,6 +74,17 @@ object Playlists {
+         return true
+     }
+ 
++    /** Adds many files with one read and one write. Returns how many were new to the playlist. */
++    fun addMany(c: Context, name: String, uris: List<Uri>): Int {
++        val all = load(c)
++        val pl = all.firstOrNull { it.name == name } ?: return 0
++        val have = pl.items.toHashSet()
++        val fresh = uris.map { it.toString() }.filter { have.add(it) }
++        if (fresh.isEmpty()) return 0
++        save(c, all.map { if (it.name == name) Pl(it.name, it.items + fresh) else it })
++        return fresh.size
++    }
++
+     fun remove(c: Context, name: String, uri: Uri) {
+         save(c, load(c).map { if (it.name == name) Pl(it.name, it.items.filter { x -> x != uri.toString() }) else it })
+     }
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 943a7d9..3cb156c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -66,6 +66,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     // Multi-select: long-press a row to start, tap rows to add or remove.
+     private var selecting = false
+     private val selected = linkedSetOf<String>()
++    private lateinit var selAddPl: Button
++    private lateinit var selFav: Button
++    private lateinit var selTopic: Button
++    private lateinit var selMore: LinearLayout
+     /** Visual updater of every row currently on screen, by file address: lets a tap change one row without rebuilding the list. */
+     private val rowRefs = HashMap<String, (Boolean) -> Unit>()
+     private lateinit var selBar: LinearLayout
+@@ -338,6 +342,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
+         selShare = selBtn(R.string.menu_share) { shareSelected() }
+         selExport = selBtn(R.string.export_do) { exportSelectedNow() }.apply { visibility = View.GONE }
++        selAddPl = selBtn(R.string.pl_add_to) { addSelectedToPlaylist() }
++        selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
++        selTopic = selBtn(R.string.topic_set) { setSelectedTopic() }
++        for (b in listOf(selAddPl, selFav, selTopic)) b.textSize = 12.5f
+         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
+             setTextColor(0xFFF1E3CC.toInt())
+             background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
+@@ -352,6 +360,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         for (b in listOf(btnAll, selShare, selRestoreOrTrash, selDeleteForever, selExport))
+             selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
++        selMore = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
++        for (b in listOf(selAddPl, selFav, selTopic))
++            selMore.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
++        selBar.addView(selMore, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+         root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
+             setMargins((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+         })
+@@ -456,14 +468,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         if (i < 0) return
+         val n = (i + step).coerceIn(0, hubChips.size - 1)
+         if (n == i) return
+-        hubView = hubChips[n].second
+-        openKey = null; openPlaylist = null
+-        render()
++        if (swiping) return
++        swiping = true
+         val d = context.resources.displayMetrics.density
+-        list.translationX = dir * 48 * d
+-        list.alpha = 0.3f
+-        list.animate().translationX(0f).alpha(1f).setDuration(160).start()
++        // Slide the old page out first, then draw the new one and slide it in; the heavy drawing happens
++        // while the list is invisible, so the motion itself stays light.
++        list.animate().cancel()
++        list.animate().translationX(-dir * 56 * d).alpha(0f).setDuration(90).withEndAction {
++            hubView = hubChips[n].second
++            openKey = null; openPlaylist = null
++            (list.parent as? ScrollView)?.scrollTo(0, 0)
++            render()
++            list.translationX = dir * 56 * d
++            list.animate().translationX(0f).alpha(1f).setDuration(150)
++                .setInterpolator(android.view.animation.DecelerateInterpolator())
++                .withEndAction { swiping = false }.start()
++        }.start()
+     }
++    private var swiping = false
+ 
+     /** Large glass button for the Player tab pages. [wide] = icon beside the text across the page; otherwise a
+      *  taller card meant to sit next to a second one (weight 1 each). */
+@@ -693,6 +715,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selCount.text = context.getString(R.string.sel_count, selected.size)
+         selRestoreOrTrash.text = context.getString(if (showTrash) R.string.lib_restore else R.string.lib_delete)
+         selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
++        selMore.visibility = if (showTrash) View.GONE else View.VISIBLE
+         if (inPlaylists && !showTrash) { renderPlaylists(dp, sub, primary); return }
+         val favs = if (favOnly) Favs.all(context) else emptySet()
+         if (shortsOnly && !showTrash && !shortsLoading) {
+@@ -827,6 +850,52 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         parts.dialog.show()
+     }
+ 
++    /** Selection bar: add every selected file to one playlist (existing or a new one). */
++    private fun addSelectedToPlaylist() {
++        val files = selectedItems().filter { !showTrash }
++        if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
++        val uris = files.map { it.uri }
++        fun done(name: String) {
++            val n = Playlists.addMany(context, name, uris)
++            Toast.makeText(context, if (n > 0) context.getString(R.string.pl_added, name) + " (" + n + ")"
++                else context.getString(R.string.pl_already), Toast.LENGTH_SHORT).show()
++            selecting = false; exportMode = false; selected.clear(); render()
++        }
++        val entries = Playlists.load(context).map { pl ->
++            GlassMenu.Entry(R.drawable.ic_note, pl.name) { done(pl.name) }
++        } + GlassMenu.Entry(R.drawable.ic_check, context.getString(R.string.pl_new)) {
++            newPlaylistDialog { n -> done(n) }
++        }
++        GlassMenu.show(context, context.getString(R.string.pl_add_to), entries)
++    }
++
++    /** Selection bar: every selected file to Favourites. */
++    private fun addSelectedToFavorites() {
++        val files = selectedItems()
++        if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
++        Favs.addMany(context, files.map { it.uri })
++        Toast.makeText(context, context.getString(R.string.fav_add) + " (" + files.size + ")", Toast.LENGTH_SHORT).show()
++        selecting = false; exportMode = false; selected.clear(); render()
++    }
++
++    /** Selection bar: put every selected file into one topic (classification folder). */
++    private fun setSelectedTopic() {
++        val files = selectedItems()
++        if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
++        val field = EditText(context).apply {
++            hint = context.getString(R.string.topic_hint); setSingleLine()
++            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
++        }
++        val parts = GlassDialog.build(context, context.getString(R.string.topic_set), context.getString(R.string.topic_set_msg),
++            context.getString(android.R.string.ok), {
++                files.forEach { OrganizeStore.setManualTopic(context, it.name, field.text.toString()) }
++                selecting = false; exportMode = false; selected.clear(); render()
++            },
++            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
++        parts.body.addView(field, LinearLayout.LayoutParams(-1, -2))
++        parts.dialog.show()
++    }
++
+     private fun addToPlaylist(item: LibItem) {
+         val all = Playlists.load(context)
+         val entries = all.map { pl ->
+@@ -879,6 +948,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selShare.visibility = if (ex) View.GONE else View.VISIBLE
+         selRestoreOrTrash.visibility = if (ex) View.GONE else View.VISIBLE
+         selExport.visibility = if (ex) View.VISIBLE else View.GONE
++        selMore.visibility = if (ex) View.GONE else View.VISIBLE
+         typeBar.visibility = View.VISIBLE
+         emptyTrashBtn.visibility = View.GONE
+         showTrash = false
+@@ -1052,7 +1122,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+      *  hundreds or thousands of files opens at once instead of building every row first. */
+     private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int) {
+         pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub
+-        addMoreRows(30)
++        addMoreRows(16)
+     }
+ 
+     private fun addMoreRows(n: Int = 40) {
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+index a2f62bd..462598c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+@@ -63,7 +63,7 @@ class PlaybackService : Service() {
+             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+ 
+     private fun ensureSession(): MediaSessionCompat {
+-        val s = session ?: MediaSessionCompat(this, "alazoqi").apply {
++        val s = session ?: MediaSessionCompat(this, "vidgrab").apply {
+             setSessionActivity(openIntent())
+             setCallback(object : MediaSessionCompat.Callback() {
+                 override fun onPlay() { PlaybackBridge.player?.play() }
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 256cdeb..9451af7 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">على ذوقي</string>
++    <string name="app_name">فيدجراب</string>
+ 
+     <string name="tab_download">تحميل</string>
+     <string name="tab_send">إرسال</string>
+@@ -16,7 +16,7 @@
+     <string name="open_downloads">التحميلات بتروح لمجلد Downloads/VidGrab (محتفظين بالاسم القديم علشان ملفاتك تفضل في مكانها)</string>
+ 
+     <string name="send_title">إرسال إلى جهاز</string>
+-    <string name="send_hint">الأجهزة التي تعمل بعلى ذوقي على نفس الواي فاي تظهر هنا.</string>
++    <string name="send_hint">الأجهزة التي تعمل بفيدجراب على نفس الواي فاي تظهر هنا.</string>
+     <string name="choose_files">اختر الملفات للإرسال</string>
+     <string name="no_files">لم يتم اختيار ملفات</string>
+     <string name="no_devices">لم يتم العثور على أجهزة بعد</string>
+@@ -39,7 +39,7 @@
+     <string name="receive_start">بدء الاستلام</string>
+     <string name="receive_stop">إيقاف الاستلام</string>
+     <string name="receive_idle">الاستلام متوقف.</string>
+-    <string name="receive_active">هذا الجهاز ظاهر باسم \"%1$s\" لأجهزة على ذوقي على نفس الواي فاي.</string>
++    <string name="receive_active">هذا الجهاز ظاهر باسم \"%1$s\" لأجهزة فيدجراب على نفس الواي فاي.</string>
+     <string name="receive_done">تم الاستلام: %1$s (اتحفظ في %2$s)</string>
+     <string name="receive_failed">فشل الاستلام: %1$s</string>
+     <string name="identity_hint">هذه بصمة جهازك. يتحقق المُرسل أن شاشته تعرض هذا الرمز بالضبط قبل أول نقل. هذه هوية علنية وليست كلمة سر.</string>
+@@ -57,7 +57,7 @@
+     <string name="accept">قبول</string>
+     <string name="decline">رفض</string>
+     <string name="stop">إيقاف</string>
+-    <string name="receive_notification_title">على ذوقي يستلم باسم %1$s</string>
++    <string name="receive_notification_title">فيدجراب يستلم باسم %1$s</string>
+     <string name="receive_notification_text">ظاهر على هذه الشبكة. اضغط إيقاف للإخفاء.</string>
+ 
+     <string name="start_sharing">بدء المشاركة</string>
+@@ -97,7 +97,7 @@
+     <string name="lib_audio">صوت</string>
+     <string name="lib_images">صور</string>
+     <string name="lib_other">أخرى</string>
+-    <string name="lib_empty">لا توجد تحميلات بعد. الملفات التي يحفظها على ذوقي تظهر هنا. اضغط للتشغيل أو العرض، واضغط مطولاً للحذف.</string>
++    <string name="lib_empty">لا توجد تحميلات بعد. الملفات التي يحفظها فيدجراب تظهر هنا. اضغط للتشغيل أو العرض، واضغط مطولاً للحذف.</string>
+     <string name="lib_cannot_open">لا يوجد تطبيق يفتح هذا الملف</string>
+     <string name="lib_delete_title">حذف هذا الملف؟</string>
+     <string name="lib_delete">حذف</string>
+@@ -125,7 +125,7 @@
+     <string name="tab_receive_title">استلام</string>
+     <string name="send_mode_nearby">قريب</string>
+     <string name="send_mode_wifi">نفس الواي فاي</string>
+-    <string name="send_hint_nearby">الهواتف القريبة التي عليها على ذوقي تظهر هنا. البلوتوث يتصل بها ثم الواي فاي دايركت ينقل الملف، فلا حاجة لشبكة مشتركة.</string>
++    <string name="send_hint_nearby">الهواتف القريبة التي عليها فيدجراب تظهر هنا. البلوتوث يتصل بها ثم الواي فاي دايركت ينقل الملف، فلا حاجة لشبكة مشتركة.</string>
+     <string name="nearby_searching">بجيب هواتف قريبة...</string>
+     <string name="nearby_unavailable">الميزة القريبة غير متاحة على هذا الهاتف (لا توجد خدمات جوجل). استخدم نفس الواي فاي.</string>
+     <string name="nearby_perm_needed">الميزة القريبة تحتاج إذن البلوتوث والأجهزة القريبة للعثور على الهواتف.</string>
+@@ -133,8 +133,8 @@
+     <string name="nearby_code_title">أكد الرمز</string>
+     <string name="nearby_code_peer">%1$s (غير موثّق) يريد الاتصال. لازم نفس الرمز يظهر على الهاتفين.</string>
+     <string name="nearby_code_status">%1$s يريد الاتصال. الرمز %2$s.</string>
+-    <string name="nearby_code_notification">%1$s يريد الاتصال. افتح على ذوقي وتأكد من الرمز %2$s.</string>
+-    <string name="receive_active_nearby">ظاهر للهواتف القريبة بالبلوتوث والواي فاي دايركت، ولأجهزة على ذوقي على نفس الواي فاي باسم \"%1$s\".</string>
++    <string name="nearby_code_notification">%1$s يريد الاتصال. افتح فيدجراب وتأكد من الرمز %2$s.</string>
++    <string name="receive_active_nearby">ظاهر للهواتف القريبة بالبلوتوث والواي فاي دايركت، ولأجهزة فيدجراب على نفس الواي فاي باسم \"%1$s\".</string>
+     <string name="identity_title">بصمة الجهاز</string>
+     <string name="search_show_all">اضغط هنا لإظهار كل النتائج</string>
+     <string name="playlist_loading">جاري قراءة قائمة التشغيل...</string>
+@@ -147,16 +147,16 @@
+     <string name="playlist_cancel">إلغاء</string>
+     <string name="playlist_none_selected">اختار فيديو واحد على الأقل</string>
+     <string name="help_title">المساعدة والأسئلة الشائعة</string>
+-    <string name="help_card_hint">شرح بسيط لكل جزء في على ذوقي.</string>
++    <string name="help_card_hint">شرح بسيط لكل جزء في فيدجراب.</string>
+     <string name="help_open">افتح الدليل</string>
+     <string name="help_close">إغلاق</string>
+-    <string name="welcome_title">أهلا بيك في على ذوقي</string>
++    <string name="welcome_title">أهلا بيك في فيدجراب</string>
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت المساعدة والأسئلة الشائعة.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع على ذوقي) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، على ذوقي بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). على ذوقي بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه على ذوقي، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى على ذوقي. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: على ذوقي بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. على ذوقي بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. تقدر تحط الملف في فولدر بنفسك من قائمته. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: على ذوقي بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: على ذوقي بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: على ذوقي بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة على ذوقي الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، على ذوقي بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ على ذوقي على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع فيدجراب) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، فيدجراب بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). فيدجراب بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه فيدجراب، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى فيدجراب. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: فيدجراب بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. فيدجراب بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. تقدر تحط الملف في فولدر بنفسك من قائمته. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: فيدجراب بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: فيدجراب بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: فيدجراب بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة فيدجراب الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، فيدجراب بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ فيدجراب على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
+     <string name="more_title">من صنع أحمد</string>
+-    <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وعلى ذوقي واحد منهم. هضيف المزيد عني قريب.</string>
++    <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وفيدجراب واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+     <string name="more_rabt">Rabt</string>
+     <string name="more_rabt_desc">اربط موبايلك بكمبيوتر ويندوز على نفس شبكة الواي فاي: حافظة، ملاحظات، ملفات، ميديا وتحكم عن بعد. مجاني، من غير حساب ولا سيرفر.</string>
+@@ -165,13 +165,13 @@
+     <string name="yt_home">الرئيسية</string>
+     <string name="yt_subs">الاشتراكات</string>
+     <string name="yt_pick_quality">حمّل الفيديو بصيغة</string>
+-    <string name="yt_notice_title">يوتيوب داخل على ذوقي</string>
+-    <string name="yt_notice_body">التبويب ده بيفتح موقع يوتيوب العادي، فبتسجل دخولك بالطريقة المعتادة وتشوف الرئيسية والاشتراكات بتاعتك. على ذوقي مبيشوفش الباسورد، وتسجيل الدخول بيفضل على موبايلك. ممكن جوجل ما تسمحش بتسجيل الدخول جوه تطبيق، ويوتيوب ممكن يغير صفحته فأزرار التحميل الصغيرة على الفيديوهات ممكن تقف. نصيحة: استخدم حساب جوجل جانبي لو تحب. وتقدر تفتح أي فيديو وتستخدم زرار التحميل اللي تحت.</string>
++    <string name="yt_notice_title">يوتيوب داخل فيدجراب</string>
++    <string name="yt_notice_body">التبويب ده بيفتح موقع يوتيوب العادي، فبتسجل دخولك بالطريقة المعتادة وتشوف الرئيسية والاشتراكات بتاعتك. فيدجراب مبيشوفش الباسورد، وتسجيل الدخول بيفضل على موبايلك. ممكن جوجل ما تسمحش بتسجيل الدخول جوه تطبيق، ويوتيوب ممكن يغير صفحته فأزرار التحميل الصغيرة على الفيديوهات ممكن تقف. نصيحة: استخدم حساب جوجل جانبي لو تحب. وتقدر تفتح أي فيديو وتستخدم زرار التحميل اللي تحت.</string>
+     <string name="yt_notice_ok">متابعة</string>
+     <string name="autopaste_title">الحافظة</string>
+-    <string name="support_title">ادعم على ذوقي</string>
+-    <string name="support_body">على ذوقي مجاني ومفتوح المصدر وبدون إعلانات. لو أفادك، نجمة على GitHub بتفرق معايا. وتقدر كمان تدعم الشغل بإنستا باي أو محفظة موبايل.</string>
+-    <string name="support_star">حط نجمة لـ على ذوقي على GitHub</string>
++    <string name="support_title">ادعم فيدجراب</string>
++    <string name="support_body">فيدجراب مجاني ومفتوح المصدر وبدون إعلانات. لو أفادك، نجمة على GitHub بتفرق معايا. وتقدر كمان تدعم الشغل بإنستا باي أو محفظة موبايل.</string>
++    <string name="support_star">حط نجمة لـ فيدجراب على GitHub</string>
+     <string name="support_instapay">ادعم عبر إنستا باي</string>
+     <string name="support_wallet">ادعم عبر المحفظة</string>
+     <string name="support_copied">تم النسخ: %1$s</string>
+@@ -210,7 +210,7 @@
+     <string name="update_later">لاحقا</string>
+     <string name="update_downloading">جاري تنزيل التحديث... %1$d%%</string>
+     <string name="update_failed">تعذر تنزيل أو تثبيت التحديث. حاول لاحقا.</string>
+-    <string name="update_allow_install">اسمح لـ على ذوقي بتثبيت التطبيقات ثم اضغط تحديث مرة أخرى.</string>
++    <string name="update_allow_install">اسمح لـ فيدجراب بتثبيت التطبيقات ثم اضغط تحديث مرة أخرى.</string>
+     <string name="update_no_apk">لا يوجد APK لهذا الجهاز في الإصدار. سيتم فتح صفحة الإصدار.</string>
+     <string name="lib_active">جاري التنزيل الآن</string>
+     <string name="icon_pick">أيقونة التطبيق</string>
+@@ -259,7 +259,7 @@
+     <string name="subs_save_both">الاثنين</string>
+     <string name="speed_title">السرعة</string>
+     <string name="fast_title">وضع يوتيوب السريع (تجريبي)</string>
+-    <string name="fast_hint">يتخطى خطوة الجافاسكريبت البطيئة في يوتيوب باستخدام عميل تشغيل مختلف. ممكن تظهر جودات أقل، وبعض الفيديوهات (مثل فيديوهات الأطفال) لن تعمل به. لو فشل يعيد على ذوقي المحاولة بالطريقة العادية.</string>
++    <string name="fast_hint">يتخطى خطوة الجافاسكريبت البطيئة في يوتيوب باستخدام عميل تشغيل مختلف. ممكن تظهر جودات أقل، وبعض الفيديوهات (مثل فيديوهات الأطفال) لن تعمل به. لو فشل يعيد فيدجراب المحاولة بالطريقة العادية.</string>
+     <string name="subs_checking">جاري الفحص...</string>
+     <string name="subs_preparing">جاري قراءة الفيديو، والتحميل يبدأ بعدها مباشرة...</string>
+     <string name="speedtest_btn">تشغيل اختبار السرعة</string>
+@@ -312,8 +312,8 @@
+     <string name="player_prev">الفيديو السابق</string>
+     <string name="player_next">الفيديو التالي</string>
+     <string name="lock_title">قفل التطبيق</string>
+-    <string name="lock_switch">قفل على ذوقي</string>
+-    <string name="lock_hint">متوقف. اطلب البصمة أو قفل الشاشة أو رقمك السري عند فتح على ذوقي.</string>
++    <string name="lock_switch">قفل فيدجراب</string>
++    <string name="lock_hint">متوقف. اطلب البصمة أو قفل الشاشة أو رقمك السري عند فتح فيدجراب.</string>
+     <string name="lock_choose">افتح بواسطة</string>
+     <string name="lock_phone">بصمة الهاتف أو قفل الشاشة</string>
+     <string name="lock_pin">رقمي السري أو كلمة المرور</string>
+@@ -326,7 +326,7 @@
+     <string name="lock_wrong">الرقم السري خاطئ.</string>
+     <string name="lock_on_msg">قفل التطبيق يعمل.</string>
+     <string name="lock_off_msg">قفل التطبيق متوقف.</string>
+-    <string name="lock_locked">على ذوقي مقفل</string>
++    <string name="lock_locked">فيدجراب مقفل</string>
+     <string name="lock_unlock">فتح</string>
+     <string name="lock_use_phone">استخدم قفل الهاتف بدلا من ذلك</string>
+     <string name="lock_change_pin">تغيير الرقم السري</string>
+@@ -335,7 +335,7 @@
+     <string name="lock_method_phone">يعمل. يفتح ببصمة الهاتف أو قفل الشاشة.</string>
+     <string name="lock_method_pin">يعمل. يفتح برقمك السري.</string>
+     <string name="ringtone_set">تعيين كنغمة رنين</string>
+-    <string name="ringtone_perm">لتعيين نغمة، يحتاج أندرويد أن تسمح لـ على ذوقي بتعديل إعدادات النظام. فتح الإعدادات الآن؟</string>
++    <string name="ringtone_perm">لتعيين نغمة، يحتاج أندرويد أن تسمح لـ فيدجراب بتعديل إعدادات النظام. فتح الإعدادات الآن؟</string>
+     <string name="ringtone_perm_back">اسمح بذلك ثم ارجع وحاول مرة أخرى.</string>
+     <string name="ringtone_done">تم تعيين النغمة: %1$s</string>
+     <string name="import_title">استيراد</string>
+@@ -400,17 +400,17 @@
+     <string name="rename_done">تمت إعادة التسمية.</string>
+     <string name="rename_fail">مقدرتش أغير اسم الملف. أندرويد بيسمح للتطبيق يغير أسماء الملفات اللي حفظها بنفسه بس.</string>
+     <string name="topic_set">تحديد الموضوع</string>
+-    <string name="topic_set_msg">حط الملف في مجلد موضوع. سيبه فاضي وعلى ذوقي هيقرر.</string>
++    <string name="topic_set_msg">حط الملف في مجلد موضوع. سيبه فاضي وفيدجراب هيقرر.</string>
+     <string name="topic_hint">الموضوع، مثلا جيم</string>
+     <string name="topics_title">المواضيع</string>
+-    <string name="topics_intro">في التحميلات، رتّب حسب الموضوع والفيديوهات اللي ليها نفس الموضوع بتتجمع لوحدها. على ذوقي بيطابق الكلمات دي مع العنوان والوسوم اللي الموقع إداها. بيقرا الكلمات بس ومش بيفهم الفيديو، فأي ملف مفيهوش الكلمات بيفضل في أخرى. عدّل الكلمات على مزاجك.</string>
++    <string name="topics_intro">في التحميلات، رتّب حسب الموضوع والفيديوهات اللي ليها نفس الموضوع بتتجمع لوحدها. فيدجراب بيطابق الكلمات دي مع العنوان والوسوم اللي الموقع إداها. بيقرا الكلمات بس ومش بيفهم الفيديو، فأي ملف مفيهوش الكلمات بيفضل في أخرى. عدّل الكلمات على مزاجك.</string>
+     <string name="topic_add">إضافة موضوع</string>
+     <string name="topic_edit">تعديل الموضوع</string>
+     <string name="topic_name_hint">اسم الموضوع</string>
+     <string name="topic_keywords_hint">الكلمات، بينها فواصل</string>
+     <string name="topics_reset">رجوع للمواضيع الافتراضية</string>
+     <string name="vault_title">الخزنة المحمية</string>
+-    <string name="vault_intro">الملفات اللي بتنقلها هنا بتختفي من التحميلات والمعرض وبتتحفظ في مخزن على ذوقي الخاص. فتح الخزنة محتاج قفل التطبيق. ملحوظة: الملفات مخفية مش مشفّرة، وبتتمسح لو مسحت على ذوقي.</string>
++    <string name="vault_intro">الملفات اللي بتنقلها هنا بتختفي من التحميلات والمعرض وبتتحفظ في مخزن فيدجراب الخاص. فتح الخزنة محتاج قفل التطبيق. ملحوظة: الملفات مخفية مش مشفّرة، وبتتمسح لو مسحت فيدجراب.</string>
+     <string name="vault_hint">اضغط على ملف علشان تفتحه أو ترجعه للتحميلات أو تحذفه.</string>
+     <string name="vault_empty">الخزنة فاضية. انقل ملف هنا من قايمته في التحميلات.</string>
+     <string name="vault_open">افتح الخزنة</string>
+@@ -427,20 +427,20 @@
+     <string name="vault_restored">اترجع للتحميلات.</string>
+     <string name="vault_restore_fail">مقدرتش أرجّع الملف.</string>
+     <string name="wa_title">حالات واتساب</string>
+-    <string name="wa_intro">شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. أندرويد بيخلي ملفات واتساب خاصة، فاختار مجلد .Statuses بتاع واتساب مرة واحدة. الحالات بتظهر هنا بعد ما تفتحها في واتساب بس، وعلى ذوقي مش بيقدر يقراها من غير المجلد ده.</string>
++    <string name="wa_intro">شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. أندرويد بيخلي ملفات واتساب خاصة، فاختار مجلد .Statuses بتاع واتساب مرة واحدة. الحالات بتظهر هنا بعد ما تفتحها في واتساب بس، وفيدجراب مش بيقدر يقراها من غير المجلد ده.</string>
+     <string name="wa_choose">اختار مجلد الحالات</string>
+     <string name="wa_change">المجلد</string>
+     <string name="wa_pick_title">أنهي واتساب؟</string>
+     <string name="wa_wrong_folder">ده مش مجلد .Statuses. افتح Android ثم media ثم مجلد واتساب ثم WhatsApp ثم Media ثم .Statuses.</string>
+     <string name="wa_empty">مفيش حالات لسه. افتح كام حالة في واتساب وارجع.</string>
+-    <string name="wa_save">احفظ في على ذوقي</string>
++    <string name="wa_save">احفظ في فيدجراب</string>
+     <string name="wa_save_all">احفظ الكل</string>
+     <string name="wa_saving">بيحفظ...</string>
+     <string name="wa_saved">اتحفظ %1$d</string>
+-    <string name="wn_title">الجديد في على ذوقي %1$s</string>
++    <string name="wn_title">الجديد في فيدجراب %1$s</string>
+     <string name="wn_close">تمام</string>
+     <string name="wn_version">الإصدار %1$s</string>
+-    <string name="wn_153_1">النافذة دي: بعد كل تحديث، على ذوقي بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.</string>
++    <string name="wn_153_1">النافذة دي: بعد كل تحديث، فيدجراب بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.</string>
+     <string name="wn_152_1">الإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض، وحد للسرعة، وواي فاي بس.</string>
+     <string name="wn_152_2">صفحة التحميلات: غيّر أسماء الملفات، حط مفضلة، اعمل قوائم تشغيل، وفلتر الشورتس.</string>
+     <string name="wn_152_3">الفنان والألبوم والموضوع في تبويب المشغل. عدّل كلمات المواضيع من الإعدادات > كلمات المواضيع.</string>
+@@ -477,7 +477,7 @@
+     <string name="cap_translate">ترجمة بلغة تانية</string>
+     <string name="cap_translate_sub">ترجم الترجمة المحفوظة على موبايلك</string>
+     <string name="cap_none_yet">الفيديو ده لسه مفيهوش ترجمة.</string>
+-    <string name="cap_no_source">مفيش ترجمة محفوظة علشان تتترجم. اختار الترجمة قبل ما تحمّل، أو حمّل الفيديو بالترجمة. تحويل الكلام لنص لسه مش موجود في على ذوقي.</string>
++    <string name="cap_no_source">مفيش ترجمة محفوظة علشان تتترجم. اختار الترجمة قبل ما تحمّل، أو حمّل الفيديو بالترجمة. تحويل الكلام لنص لسه مش موجود في فيدجراب.</string>
+     <string name="cap_pick_lang">ترجم الترجمة إلى</string>
+     <string name="cap_working_title">بنجهز الترجمة</string>
+     <string name="cap_working_msg">بنجيب بيانات اللغة (مرة واحدة، محتاج إنترنت) وبنترجم. سيب التطبيق مفتوح.</string>
+@@ -488,7 +488,7 @@
+     <string name="wn_154_9">صفحة Made by Ahmed بقت تعرض تطبيق Rabt اللي بيربط الموبايل بالكمبيوتر، مع الأيقونة ووصف قصير.</string>
+     <string name="cap_fetch">هات الترجمة</string>
+     <string name="cap_fetch_sub">من الإنترنت باستخدام لينك الفيديو (مرة واحدة بس)</string>
+-    <string name="cap_no_link">مفيش ترجمة محفوظة للفيديو ده، ولينكه مش معروف (اتحمل قبل ما على ذوقي يحتفظ باللينكات)، فمش ممكن نجيب له ترجمة.</string>
++    <string name="cap_no_link">مفيش ترجمة محفوظة للفيديو ده، ولينكه مش معروف (اتحمل قبل ما فيدجراب يحتفظ باللينكات)، فمش ممكن نجيب له ترجمة.</string>
+     <string name="cap_none_platform">الموقع ده مفيهوش ترجمة للفيديو ده.</string>
+     <string name="cap_fetch_reading">بنقرا صفحة الفيديو...</string>
+     <string name="cap_fetch_msg">بنجيب الترجمة من الإنترنت...</string>
+@@ -519,19 +519,19 @@
+     <string name="dict_count">%1$d نتيجة</string>
+     <string name="dict_egyptian">• مصري</string>
+     <string name="dict_credit">بيانات الكلمات: ويكشنري عن طريق Kaikki.org وWikDict، رخصة CC BY-SA.</string>
+-    <string name="wn_157_1">استيراد مزيكاك وفيديوهاتك: زرار استيراد في تبويب المشغل بينسخ ملفات الصوت والفيديو من التطبيقات التانية (زي Snaptube) جوه على ذوقي من غير ما يمس الأصل.</string>
++    <string name="wn_157_1">استيراد مزيكاك وفيديوهاتك: زرار استيراد في تبويب المشغل بينسخ ملفات الصوت والفيديو من التطبيقات التانية (زي Snaptube) جوه فيدجراب من غير ما يمس الأصل.</string>
+     <string name="wn_157_2">كلمات أغانيك بنفسك: الصق أو عدّل كلمات أي أغنية من قائمة الملف، وهتظهر في المشغل، ولو الأسطر فيها توقيت [mm:ss] هتظهر متزامنة.</string>
+-    <string name="wn_157_3">شارك قايمة كاملة: من جوه القايمة اضغط مشاركة، وصاحبك اللي عنده على ذوقي يستلمها بأغانيها من استيراد قايمة تشغيل.</string>
++    <string name="wn_157_3">شارك قايمة كاملة: من جوه القايمة اضغط مشاركة، وصاحبك اللي عنده فيدجراب يستلمها بأغانيها من استيراد قايمة تشغيل.</string>
+     <string name="wn_157_5">إشعار تشغيل أغنى: غلاف الأغنية وتقدّمها لحظة بلحظة، وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف، بلون التطبيق على قد ما أندرويد يسمح.</string>
+     <string name="wn_157_4">تبويب المشغل اتنظم من الأول: فيديوهات وأغاني وقوائم تشغيل وفولدرات وفنانين وألبومات، كل قسم في مكان واحد. كروت للقوائم فيها الغلاف ومعاينة الأغاني، ومشغل مصغّر بيفضل في تحت الشاشة ومعاه أغنيتك. والفيديوهات بتتعرض بترتيب عشوائي.</string>
+-    <string name="wn_155_1">ترجمة لكل فيديو: على ذوقي بيفتكر لينك كل تحميل، وزرار CC في المشغل يقدر يجيب الترجمة الناقصة بعدين (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي.</string>
++    <string name="wn_155_1">ترجمة لكل فيديو: فيدجراب بيفتكر لينك كل تحميل، وزرار CC في المشغل يقدر يجيب الترجمة الناقصة بعدين (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي.</string>
+     <string name="wn_155_2">التحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية تلقائيا لو الموقع عنده ترجمة (الإعدادات &gt; الترجمة، شغالة افتراضيا).</string>
+     <string name="wn_155_3">لغات الترجمة أوفلاين: اختار مرة واحدة اللغات اللي تفضل على موبايلك، وبعدها ترجمة العناوين بتشتغل من غير نت.</string>
+     <string name="wn_155_4">قاموس جديد أوفلاين (عربي ومصري وإنجليزي): اضغط CC في المشغل أو هتلاقيه في الإعدادات.</string>
+     <string name="import_videos">استيراد فيديوهات</string>
+-    <string name="import_videos_sub">انسخ فيديوهات من موبايلك جوه على ذوقي</string>
++    <string name="import_videos_sub">انسخ فيديوهات من موبايلك جوه فيدجراب</string>
+     <string name="import_songs">استيراد أغاني</string>
+-    <string name="import_songs_sub">انسخ مزيكا من تطبيقات تانية زي Snaptube جوه على ذوقي</string>
++    <string name="import_songs_sub">انسخ مزيكا من تطبيقات تانية زي Snaptube جوه فيدجراب</string>
+     <string name="import_playlist">استيراد قايمة تشغيل</string>
+     <string name="import_playlist_sub">افتح ملف قايمة صاحبك شاركها معاك</string>
+     <string name="wn_159_1">الاستيراد اتنقل لتبويب المشغل: أزرار استيراد زجاجية كبيرة في صفحات الفيديوهات والأغاني وقوائم التشغيل.</string>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 4159338..05a1b09 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">Ala Zoqi</string>
++    <string name="app_name">VidGrab</string>
+ 
+     <string name="tab_download">Download</string>
+     <string name="tab_send">Send</string>
+@@ -16,7 +16,7 @@
+     <string name="open_downloads">Downloads go to the Downloads/VidGrab folder (kept from the old name so your files stay put)</string>
+ 
+     <string name="send_title">Send to a device</string>
+-    <string name="send_hint">Devices running Ala Zoqi on this Wi-Fi appear here.</string>
++    <string name="send_hint">Devices running VidGrab on this Wi-Fi appear here.</string>
+     <string name="choose_files">Choose files to send</string>
+     <string name="no_files">No files selected</string>
+     <string name="no_devices">No devices found yet</string>
+@@ -39,7 +39,7 @@
+     <string name="receive_start">Start receiving</string>
+     <string name="receive_stop">Stop receiving</string>
+     <string name="receive_idle">Receiving is off.</string>
+-    <string name="receive_active">This device is visible as \"%1$s\" to Ala Zoqi devices on this Wi-Fi.</string>
++    <string name="receive_active">This device is visible as \"%1$s\" to VidGrab devices on this Wi-Fi.</string>
+     <string name="receive_done">Received: %1$s (saved to %2$s)</string>
+     <string name="receive_failed">Receive failed: %1$s</string>
+     <string name="identity_hint">This is your device\'s fingerprint. A sender checks that their screen shows this exact code before the first transfer. It is public identity, not a password.</string>
+@@ -57,7 +57,7 @@
+     <string name="accept">Accept</string>
+     <string name="decline">Decline</string>
+     <string name="stop">Stop</string>
+-    <string name="receive_notification_title">Ala Zoqi receiving as %1$s</string>
++    <string name="receive_notification_title">VidGrab receiving as %1$s</string>
+     <string name="receive_notification_text">Visible on this Wi-Fi. Tap Stop to hide.</string>
+ 
+     <string name="start_sharing">Start sharing</string>
+@@ -97,7 +97,7 @@
+     <string name="lib_audio">Audio</string>
+     <string name="lib_images">Images</string>
+     <string name="lib_other">Other</string>
+-    <string name="lib_empty">No downloads yet. Files saved by Ala Zoqi show up here. Tap to play or view, long-press to delete.</string>
++    <string name="lib_empty">No downloads yet. Files saved by VidGrab show up here. Tap to play or view, long-press to delete.</string>
+     <string name="lib_cannot_open">No app can open this file</string>
+     <string name="lib_delete_title">Delete this file?</string>
+     <string name="lib_delete">Delete</string>
+@@ -125,7 +125,7 @@
+     <string name="tab_receive_title">Receive</string>
+     <string name="send_mode_nearby">Nearby</string>
+     <string name="send_mode_wifi">Same Wi-Fi</string>
+-    <string name="send_hint_nearby">Phones near you running Ala Zoqi appear here. Bluetooth connects them, then Wi-Fi Direct moves the file, so no shared network is needed.</string>
++    <string name="send_hint_nearby">Phones near you running VidGrab appear here. Bluetooth connects them, then Wi-Fi Direct moves the file, so no shared network is needed.</string>
+     <string name="nearby_searching">Looking for nearby phones...</string>
+     <string name="nearby_unavailable">Nearby is not available on this phone (no Google Play services). Use Same Wi-Fi.</string>
+     <string name="nearby_perm_needed">Nearby needs the Bluetooth and nearby-devices permissions to find phones.</string>
+@@ -133,8 +133,8 @@
+     <string name="nearby_code_title">Confirm the code</string>
+     <string name="nearby_code_peer">%1$s (unverified) wants to connect. Both phones must show the same code.</string>
+     <string name="nearby_code_status">%1$s wants to connect. Code %2$s.</string>
+-    <string name="nearby_code_notification">%1$s wants to connect. Open Ala Zoqi and check code %2$s.</string>
+-    <string name="receive_active_nearby">Visible to nearby phones over Bluetooth + Wi-Fi Direct, and to Ala Zoqi on this Wi-Fi as \"%1$s\".</string>
++    <string name="nearby_code_notification">%1$s wants to connect. Open VidGrab and check code %2$s.</string>
++    <string name="receive_active_nearby">Visible to nearby phones over Bluetooth + Wi-Fi Direct, and to VidGrab on this Wi-Fi as \"%1$s\".</string>
+     <string name="identity_title">Device fingerprint</string>
+     <string name="search_show_all">Tap here to show all results</string>
+     <string name="playlist_loading">Reading the playlist...</string>
+@@ -147,16 +147,16 @@
+     <string name="playlist_cancel">Cancel</string>
+     <string name="playlist_none_selected">Pick at least one video</string>
+     <string name="help_title">Help and FAQ</string>
+-    <string name="help_card_hint">What every part of Ala Zoqi does, in plain words.</string>
++    <string name="help_card_hint">What every part of VidGrab does, in plain words.</string>
+     <string name="help_open">Open guide</string>
+     <string name="help_close">Close</string>
+-    <string name="welcome_title">Welcome to Ala Zoqi</string>
++    <string name="welcome_title">Welcome to VidGrab</string>
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under Help and FAQ.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to Ala Zoqi) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, Ala Zoqi falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). Ala Zoqi shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into Ala Zoqi; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to Ala Zoqi. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nFOLDERS\nOpen the Player tab and tap Folders. Ala Zoqi sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Put a file in a folder by hand from its menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: Ala Zoqi uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: Ala Zoqi translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: Ala Zoqi packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in Ala Zoqi\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, Ala Zoqi shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star Ala Zoqi on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to VidGrab) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, VidGrab falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). VidGrab shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into VidGrab; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to VidGrab. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nFOLDERS\nOpen the Player tab and tap Folders. VidGrab sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Put a file in a folder by hand from its menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: VidGrab uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: VidGrab translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: VidGrab packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in VidGrab\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, VidGrab shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star VidGrab on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
+     <string name="more_title">Made by Ahmed</string>
+-    <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. Ala Zoqi is one of them. More about me soon.</string>
++    <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. VidGrab is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+     <string name="more_rabt">Rabt</string>
+     <string name="more_rabt_desc">Link your phone and Windows PC over the same Wi-Fi: clipboard, notes, files, media and remote control. Free, no account, no cloud.</string>
+@@ -165,13 +165,13 @@
+     <string name="yt_home">Home</string>
+     <string name="yt_subs">Subscriptions</string>
+     <string name="yt_pick_quality">Download this video as</string>
+-    <string name="yt_notice_title">YouTube in Ala Zoqi</string>
+-    <string name="yt_notice_body">This tab opens the normal YouTube site, so you sign in the usual way and see your own Home and Subscriptions. Ala Zoqi never sees your password; the sign-in stays on this phone. Google may not allow sign-in inside an app, and YouTube can change its page, so the small download buttons on videos may stop working. Tip: use a spare Google account if you prefer. You can also open any video and use the Download button at the bottom.</string>
++    <string name="yt_notice_title">YouTube in VidGrab</string>
++    <string name="yt_notice_body">This tab opens the normal YouTube site, so you sign in the usual way and see your own Home and Subscriptions. VidGrab never sees your password; the sign-in stays on this phone. Google may not allow sign-in inside an app, and YouTube can change its page, so the small download buttons on videos may stop working. Tip: use a spare Google account if you prefer. You can also open any video and use the Download button at the bottom.</string>
+     <string name="yt_notice_ok">Continue</string>
+     <string name="autopaste_title">Clipboard</string>
+-    <string name="support_title">Support Ala Zoqi</string>
+-    <string name="support_body">Ala Zoqi is free, open source and has no ads. If it helps you, a star on GitHub means a lot. You can also support the work by InstaPay or a mobile wallet.</string>
+-    <string name="support_star">Star Ala Zoqi on GitHub</string>
++    <string name="support_title">Support VidGrab</string>
++    <string name="support_body">VidGrab is free, open source and has no ads. If it helps you, a star on GitHub means a lot. You can also support the work by InstaPay or a mobile wallet.</string>
++    <string name="support_star">Star VidGrab on GitHub</string>
+     <string name="support_instapay">Support via InstaPay</string>
+     <string name="support_wallet">Support via mobile wallet</string>
+     <string name="support_copied">Copied: %1$s</string>
+@@ -205,12 +205,12 @@
+     <string name="player_autoplay">Auto-play the next video when one ends</string>
+     <string name="player_loop">Loop video (repeat each video when it ends)</string>
+     <string name="update_title">Update available</string>
+-    <string name="update_message">Ala Zoqi %1$s is available. You have %2$s.</string>
++    <string name="update_message">VidGrab %1$s is available. You have %2$s.</string>
+     <string name="update_btn">Update</string>
+     <string name="update_later">Later</string>
+     <string name="update_downloading">Downloading update... %1$d%%</string>
+     <string name="update_failed">Could not download or install the update. Try again later.</string>
+-    <string name="update_allow_install">Allow Ala Zoqi to install apps, then press Update again.</string>
++    <string name="update_allow_install">Allow VidGrab to install apps, then press Update again.</string>
+     <string name="update_no_apk">No APK for this device in the release. Opening the release page.</string>
+     <string name="lib_active">Downloading now</string>
+     <string name="icon_pick">App icon</string>
+@@ -259,7 +259,7 @@
+     <string name="subs_save_both">Both</string>
+     <string name="speed_title">Speed</string>
+     <string name="fast_title">Fast YouTube mode (experimental)</string>
+-    <string name="fast_hint">Skips YouTube\'s slow JavaScript step by using a different player client. It may offer fewer qualities, and some videos (for example made for kids) will not work with it. If it fails, Ala Zoqi retries the normal way.</string>
++    <string name="fast_hint">Skips YouTube\'s slow JavaScript step by using a different player client. It may offer fewer qualities, and some videos (for example made for kids) will not work with it. If it fails, VidGrab retries the normal way.</string>
+     <string name="subs_checking">Checking...</string>
+     <string name="subs_preparing">Reading the video, the download starts right after...</string>
+     <string name="speedtest_btn">Run speed test</string>
+@@ -312,8 +312,8 @@
+     <string name="player_prev">Previous video</string>
+     <string name="player_next">Next video</string>
+     <string name="lock_title">App lock</string>
+-    <string name="lock_switch">Lock Ala Zoqi</string>
+-    <string name="lock_hint">Off. Ask for your fingerprint, screen lock or your own PIN when Ala Zoqi opens.</string>
++    <string name="lock_switch">Lock VidGrab</string>
++    <string name="lock_hint">Off. Ask for your fingerprint, screen lock or your own PIN when VidGrab opens.</string>
+     <string name="lock_choose">Unlock with</string>
+     <string name="lock_phone">Phone fingerprint or screen lock</string>
+     <string name="lock_pin">My own PIN or password</string>
+@@ -326,7 +326,7 @@
+     <string name="lock_wrong">Wrong PIN.</string>
+     <string name="lock_on_msg">App lock is on.</string>
+     <string name="lock_off_msg">App lock is off.</string>
+-    <string name="lock_locked">Ala Zoqi is locked</string>
++    <string name="lock_locked">VidGrab is locked</string>
+     <string name="lock_unlock">Unlock</string>
+     <string name="lock_use_phone">Use phone lock instead</string>
+     <string name="lock_change_pin">Change PIN</string>
+@@ -335,7 +335,7 @@
+     <string name="lock_method_phone">On. Unlocks with your phone fingerprint or screen lock.</string>
+     <string name="lock_method_pin">On. Unlocks with your own PIN.</string>
+     <string name="ringtone_set">Set as ringtone</string>
+-    <string name="ringtone_perm">To set a ringtone, Android needs you to allow Ala Zoqi to change system settings. Open the settings now?</string>
++    <string name="ringtone_perm">To set a ringtone, Android needs you to allow VidGrab to change system settings. Open the settings now?</string>
+     <string name="ringtone_perm_back">Allow it, then press back and try again.</string>
+     <string name="ringtone_done">Ringtone set: %1$s</string>
+     <string name="import_title">Import</string>
+@@ -400,17 +400,17 @@
+     <string name="rename_done">Renamed.</string>
+     <string name="rename_fail">Could not rename this file. Android only lets an app rename files it saved itself.</string>
+     <string name="topic_set">Set topic</string>
+-    <string name="topic_set_msg">Put this file in a topic folder. Leave empty to let Ala Zoqi decide.</string>
++    <string name="topic_set_msg">Put this file in a topic folder. Leave empty to let VidGrab decide.</string>
+     <string name="topic_hint">Topic, for example Gym</string>
+     <string name="topics_title">Topics</string>
+-    <string name="topics_intro">Open the Player tab and tap Folders to see files grouped by topic. Ala Zoqi matches these words against the title and the tags the site gave. It reads words only: it does not understand the video, so a file with none of the words stays in Other. Edit the words to fit you.</string>
++    <string name="topics_intro">Open the Player tab and tap Folders to see files grouped by topic. VidGrab matches these words against the title and the tags the site gave. It reads words only: it does not understand the video, so a file with none of the words stays in Other. Edit the words to fit you.</string>
+     <string name="topic_add">Add a topic</string>
+     <string name="topic_edit">Edit topic</string>
+     <string name="topic_name_hint">Topic name</string>
+     <string name="topic_keywords_hint">Words, separated by commas</string>
+     <string name="topics_reset">Reset to the default topics</string>
+     <string name="vault_title">Protected vault</string>
+-    <string name="vault_intro">Files you move here disappear from Downloads and the gallery and are kept in Ala Zoqi\'s private storage. Opening the vault needs your app lock. Note: the files are hidden, not encrypted, and they are lost if you uninstall Ala Zoqi.</string>
++    <string name="vault_intro">Files you move here disappear from Downloads and the gallery and are kept in VidGrab\'s private storage. Opening the vault needs your app lock. Note: the files are hidden, not encrypted, and they are lost if you uninstall VidGrab.</string>
+     <string name="vault_hint">Tap a file to open it, restore it to Downloads, or delete it.</string>
+     <string name="vault_empty">The vault is empty. Move a file here from its menu in Downloads.</string>
+     <string name="vault_open">Open the vault</string>
+@@ -421,26 +421,26 @@
+     <string name="vault_move_fail">Could not move this file. It was left where it is.</string>
+     <string name="vault_need_lock">Turn on the app lock in Settings first. The vault needs it.</string>
+     <string name="vault_need_lock_title">The vault needs a lock</string>
+-    <string name="vault_need_lock_msg">Set a PIN now. This also turns on the app lock for Ala Zoqi.</string>
++    <string name="vault_need_lock_msg">Set a PIN now. This also turns on the app lock for VidGrab.</string>
+     <string name="vault_set_pin">Set a PIN</string>
+     <string name="vault_restore">Restore to Downloads</string>
+     <string name="vault_restored">Restored to Downloads.</string>
+     <string name="vault_restore_fail">Could not restore this file.</string>
+     <string name="wa_title">WhatsApp statuses</string>
+-    <string name="wa_intro">See the statuses you viewed in WhatsApp and save the ones you want. Android keeps WhatsApp\'s files private, so pick WhatsApp\'s .Statuses folder once. Statuses show up here only after you have opened them in WhatsApp, and Ala Zoqi cannot read them without that folder.</string>
++    <string name="wa_intro">See the statuses you viewed in WhatsApp and save the ones you want. Android keeps WhatsApp\'s files private, so pick WhatsApp\'s .Statuses folder once. Statuses show up here only after you have opened them in WhatsApp, and VidGrab cannot read them without that folder.</string>
+     <string name="wa_choose">Choose the statuses folder</string>
+     <string name="wa_change">Folder</string>
+     <string name="wa_pick_title">Which WhatsApp?</string>
+     <string name="wa_wrong_folder">That is not the .Statuses folder. Open Android, media, the WhatsApp folder, WhatsApp, Media, then .Statuses.</string>
+     <string name="wa_empty">No statuses found yet. Open some statuses in WhatsApp, then come back.</string>
+-    <string name="wa_save">Save to Ala Zoqi</string>
++    <string name="wa_save">Save to VidGrab</string>
+     <string name="wa_save_all">Save all</string>
+     <string name="wa_saving">Saving...</string>
+     <string name="wa_saved">Saved %1$d</string>
+-    <string name="wn_title">What\'s new in Ala Zoqi %1$s</string>
++    <string name="wn_title">What\'s new in VidGrab %1$s</string>
+     <string name="wn_close">Got it</string>
+     <string name="wn_version">Version %1$s</string>
+-    <string name="wn_153_1">This popup: after an update, Ala Zoqi shows what was added once, the first time you open it.</string>
++    <string name="wn_153_1">This popup: after an update, VidGrab shows what was added once, the first time you open it.</string>
+     <string name="wn_152_1">Settings > Downloads: choose the download folder, how many downloads run at once, a speed limit, and Wi-Fi only.</string>
+     <string name="wn_152_2">Downloads page: rename files, mark favorites, make your own playlists, and filter Shorts.</string>
+     <string name="wn_152_3">Sort by Artist, Album or Topic in the Player tab. Edit the topic words in Settings > Topic words.</string>
+@@ -477,7 +477,7 @@
+     <string name="cap_translate">Captions in another language</string>
+     <string name="cap_translate_sub">Translate the saved captions on your phone</string>
+     <string name="cap_none_yet">This video has no captions yet.</string>
+-    <string name="cap_no_source">There are no saved captions to translate. Pick subtitles before you download, or download the video with subtitles. Turning speech into text is not part of Ala Zoqi yet.</string>
++    <string name="cap_no_source">There are no saved captions to translate. Pick subtitles before you download, or download the video with subtitles. Turning speech into text is not part of VidGrab yet.</string>
+     <string name="cap_pick_lang">Translate captions into</string>
+     <string name="cap_working_title">Making captions</string>
+     <string name="cap_working_msg">Getting the language data (once, needs internet) and translating. Keep the app open.</string>
+@@ -488,7 +488,7 @@
+     <string name="wn_154_9">The Made by Ahmed page now shows Rabt, the app that links your phone and PC, with its icon and a short description.</string>
+     <string name="cap_fetch">Fetch captions</string>
+     <string name="cap_fetch_sub">From the internet, using this video\'s link (needed once)</string>
+-    <string name="cap_no_link">No captions are saved for this video, and its link is not known (it was downloaded before Ala Zoqi kept links), so captions cannot be fetched for it.</string>
++    <string name="cap_no_link">No captions are saved for this video, and its link is not known (it was downloaded before VidGrab kept links), so captions cannot be fetched for it.</string>
+     <string name="cap_none_platform">This site has no captions for this video.</string>
+     <string name="cap_fetch_reading">Reading the video page...</string>
+     <string name="cap_fetch_msg">Getting the captions from the internet...</string>
+@@ -519,19 +519,19 @@
+     <string name="dict_count">%1$d matches</string>
+     <string name="dict_egyptian">• Egyptian</string>
+     <string name="dict_credit">Word data: Wiktionary via Kaikki.org and WikDict, CC BY-SA.</string>
+-    <string name="wn_157_1">Import your music and videos: the Import button on the Player tab copies audio and video files from other apps (Snaptube and more) into Ala Zoqi, originals untouched.</string>
++    <string name="wn_157_1">Import your music and videos: the Import button on the Player tab copies audio and video files from other apps (Snaptube and more) into VidGrab, originals untouched.</string>
+     <string name="wn_157_2">Your own lyrics: paste or edit the words of any song from its file menu; they show in the player, in sync when the lines carry [mm:ss] times.</string>
+-    <string name="wn_157_3">Share a whole playlist: inside a playlist tap Share, and a friend with Ala Zoqi gets the playlist with all its songs from Import a playlist in the Player tab.</string>
++    <string name="wn_157_3">Share a whole playlist: inside a playlist tap Share, and a friend with VidGrab gets the playlist with all its songs from Import a playlist in the Player tab.</string>
+     <string name="wn_157_5">Richer playback notification: cover art, live song progress, and previous, play/pause, next and stop controls, tinted in the app color as much as Android allows.</string>
+     <string name="wn_157_4">Player tab, reorganised: Videos, Songs, Playlists, Folders, Artists and Albums, each in one place; playlist cards with covers and song previews; and a mini-player that keeps your song at the bottom of the screen. Videos show in random order.</string>
+-    <string name="wn_155_1">Captions for every video: Ala Zoqi remembers each download\'s link, and the CC button in the player can fetch missing captions later (internet needed once per video). Arabic videos get Arabic captions at once; English videos ask English or Arabic.</string>
++    <string name="wn_155_1">Captions for every video: VidGrab remembers each download\'s link, and the CC button in the player can fetch missing captions later (internet needed once per video). Arabic videos get Arabic captions at once; English videos ask English or Arabic.</string>
+     <string name="wn_155_2">New downloads save the video\'s own captions automatically when the site has them (Settings &gt; Subtitles, on by default).</string>
+     <string name="wn_155_3">Offline translation languages: choose once which languages stay on your phone, then translating captions works without the internet.</string>
+     <string name="wn_155_4">New offline dictionary (Arabic, Egyptian and English): tap CC in the player or find it in Settings.</string>
+     <string name="import_videos">Import videos</string>
+-    <string name="import_videos_sub">Copy video files from your phone into Ala Zoqi</string>
++    <string name="import_videos_sub">Copy video files from your phone into VidGrab</string>
+     <string name="import_songs">Import songs</string>
+-    <string name="import_songs_sub">Copy music from other apps, like Snaptube, into Ala Zoqi</string>
++    <string name="import_songs_sub">Copy music from other apps, like Snaptube, into VidGrab</string>
+     <string name="import_playlist">Import a playlist</string>
+     <string name="import_playlist_sub">Open a playlist file a friend shared with you</string>
+     <string name="wn_159_1">Import moved to the Player tab: big glass Import buttons on the Videos, Songs and Playlists pages.</string>

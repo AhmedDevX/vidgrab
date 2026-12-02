@@ -2,6 +2,26 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.36
+
+- Sort menu is now a bottom sheet (`BottomSheetDialog`, falls back to the glass dialog if it cannot be created) with a direction arrow on the active row. New "Most played" / "Least played" from `PlayCounts` (prefs file `vidgrab_plays`, counted when a song or video starts, from this version on)
+- Video grid: quality and length are chips on the thumbnail (bottom-left)
+- Queue sheet: drag the header down to close it; mode buttons are icons in the order repeat one, in order, shuffle
+- Lyrics: the header cover and the big cover morph into each other (scale/translate from the header corner), driven by the drag; the same animation plays in reverse when lyrics open
+
+- Lyrics drag-down: only the lyrics panel follows the finger (it no longer moves the whole window, so the header stays still); on close the player controls animate back (fade, scale 0.88 to 1, slide 24dp). Not checked on a device
+- Songs and Videos sort button: new "My order" option. A glass dialog lists the files with a drag handle each (RecyclerView + ItemTouchHelper, same pattern as playlist Manage songs); the order is stored in `my_order_audio` / `my_order_video`. New files not in the saved order show first, newest first. The queue follows the shown order
+- Add to queue: selection bar button and a song's menu entry. `PlaybackBridge.addToQueue` appends to the shared queue (duplicates skipped); the player screen adopts it (`adoptBridgeQueue`) and the background service reads it too. With nothing playing, the songs start as a new queue
+- Play modes in the queue sheet are In order, Shuffle and Repeat one. Shuffle keeps the list order in `PlaybackBridge.naturalUris` and only permutes the queue; any other mode restores it, keeping the current song. Repeat all and Play once stay on the player's mode button
+- Playlist selection: Add to playlist stays in the selection bar next to the new Add to queue
+- Player tab: Favorites chip after Songs (the Favorites list already existed but had no button)
+- Subtitles saved with a video are still downloaded and kept, but no longer turn on when the video opens (the first saved .srt used to be marked default, and embedded captions were switched on in `onTracksChanged`). New Settings > Subtitles > "Show subtitles automatically" (off by default) restores the old behaviour. Captions the user just fetched or translated still show at once
+- Updater integrity check: the downloaded APK's SHA-256 is compared with the release asset's `digest` (GitHub API) or, if there is none, with a `<apk name>.sha256` file on the release, before the install screen opens. A mismatch deletes the file and shows an error. With neither available the install goes on as before (unverified)
+- Songs and Videos pages: one sort icon at the top next to the "Player" title (the old pills in the list are gone). Menu: Date, Size, Length, Type (file extension), Name, My order, Videos also Mixed order. Choosing the active option again flips its direction. Remembered in settings (`hub_sort_audio`, `hub_sort_video`). Unknown lengths sort last
+- Videos: small play button on each picture opens a muted looping preview (VideoView in a glass dialog) with Open / Close
+- Next song follows the visible list: a tapped song now queues the shown (sorted) songs in order instead of a random order, and a tap switches the saved shuffle switch off; only Shuffle all starts random
+- Playback fixes (from code reading, not reproduced on a device): an older player screen being destroyed no longer clears the screen-open flag or removes the notification / mini-player of the song now playing, and the background service is kept up while the next song loads and is not restarted from the background
+
 ## v1.5.35
 
 - Release builds use R8 shrink + rename and resource shrinking (rules in `android/app/proguard-rules.pro`); debug builds are unchanged

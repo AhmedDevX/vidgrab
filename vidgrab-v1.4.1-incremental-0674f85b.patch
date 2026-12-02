@@ -1,0 +1,667 @@
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt b/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
+index bcffc60..49f419d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
+@@ -1,36 +1,64 @@
+ package com.vidgrab.app
+ 
++import android.animation.ObjectAnimator
+ import android.app.Dialog
+ import android.content.Context
+ import android.graphics.Color
+ import android.graphics.drawable.ColorDrawable
+ import android.graphics.drawable.GradientDrawable
++import android.os.Build
+ import android.view.Gravity
+ import android.view.View
+ import android.view.ViewGroup
+ import android.view.Window
+-import android.widget.Button
++import android.view.WindowManager
++import android.view.animation.AccelerateDecelerateInterpolator
++import android.widget.FrameLayout
++import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.TextView
+ 
+-/** Dark glass card dialog in the app's look: translucent card, light border, sand primary button, glass secondary button. */
++/** Dark glass card dialog in the app's look: frosted card (real window blur on Android 12+), light border,
++ *  gradient icon badge on top, and pill buttons that each carry a round icon (download arrow, X). */
+ object GlassDialog {
+     class Parts(val dialog: Dialog, val body: LinearLayout)
+ 
+-    fun button(ctx: Context, text: String, primary: Boolean, onClick: () -> Unit): Button {
++    /** Pill button with a round icon circle at the start. */
++    fun button(ctx: Context, text: String, primary: Boolean, icon: Int, onClick: () -> Unit): View {
+         val dp = ctx.resources.displayMetrics.density
+-        return Button(ctx).apply {
+-            this.text = text; isAllCaps = false; textSize = 15f; paint.isFakeBoldText = true
+-            stateListAnimator = null
+-            minHeight = (44 * dp).toInt(); minimumHeight = (44 * dp).toInt()
+-            setPadding((22 * dp).toInt(), 0, (22 * dp).toInt(), 0)
+-            setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
++        return LinearLayout(ctx).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER
++            isClickable = true; isFocusable = true
++            minimumHeight = (52 * dp).toInt()
++            setPadding((10 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (8 * dp).toInt())
+             background = GradientDrawable().apply {
+-                cornerRadius = 22 * dp
+-                if (primary) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+-                else { setColor(0x24FFFFFF); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF) }
++                cornerRadius = 30 * dp
++                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
++            }
++            val circle = FrameLayout(ctx).apply {
++                background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL
++                    setColor(if (primary) 0xFF2A1F14.toInt() else 0x33FFFFFF)
++                }
++            }
++            circle.addView(ImageView(ctx).apply {
++                setImageResource(icon)
++                setColorFilter(if (primary) 0xFFE3C99F.toInt() else Color.WHITE)
++                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++            }, FrameLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt(), Gravity.CENTER))
++            addView(circle, LinearLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt()))
++            addView(TextView(ctx).apply {
++                this.text = text; textSize = 15.5f; paint.isFakeBoldText = true
++                setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
++                setPadding((10 * dp).toInt(), 0, 0, 0)
++            })
++            setOnClickListener {
++                animate().scaleX(0.96f).scaleY(0.96f).setDuration(70).withEndAction {
++                    animate().scaleX(1f).scaleY(1f).setDuration(90).start(); onClick()
++                }.start()
+             }
+-            setOnClickListener { onClick() }
+         }
+     }
+ 
+@@ -39,45 +67,79 @@ object GlassDialog {
+         positive: String?, onPositive: (() -> Unit)?,
+         negative: String?, onNegative: (() -> Unit)?,
+         cancelable: Boolean = true,
++        badge: Int? = null,
++        positiveIcon: Int = R.drawable.ic_download,
++        negativeIcon: Int = R.drawable.ic_close,
+     ): Parts {
+         val dp = ctx.resources.displayMetrics.density
+         val dialog = Dialog(ctx)
+         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
++        val centered = badge != null
+         val card = LinearLayout(ctx).apply {
+             orientation = LinearLayout.VERTICAL
+-            setPadding((24 * dp).toInt(), (22 * dp).toInt(), (24 * dp).toInt(), (18 * dp).toInt())
++            if (centered) gravity = Gravity.CENTER_HORIZONTAL
++            setPadding((24 * dp).toInt(), (26 * dp).toInt(), (24 * dp).toInt(), (22 * dp).toInt())
+             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+-                intArrayOf(0xF2241C17.toInt(), 0xF2191310.toInt())).apply {
+-                cornerRadius = 28 * dp; setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
++                intArrayOf(0xD92B221C.toInt(), 0xD91A1411.toInt())).apply {
++                cornerRadius = 32 * dp; setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF)
++            }
++        }
++        var pulse: ObjectAnimator? = null
++        if (badge != null) {
++            val b = FrameLayout(ctx).apply {
++                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
++                    intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
++                elevation = 8 * dp
++            }
++            b.addView(ImageView(ctx).apply {
++                setImageResource(badge); setColorFilter(0xFF2A1F14.toInt())
++                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++            }, FrameLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt(), Gravity.CENTER))
++            card.addView(b, LinearLayout.LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))
++            pulse = ObjectAnimator.ofPropertyValuesHolder(b,
++                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.08f),
++                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.08f)).apply {
++                duration = 900; repeatCount = ObjectAnimator.INFINITE; repeatMode = ObjectAnimator.REVERSE
++                interpolator = AccelerateDecelerateInterpolator()
+             }
+         }
+         card.addView(TextView(ctx).apply {
+-            text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++            text = title; textSize = 21f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++            if (centered) { gravity = Gravity.CENTER; setPadding(0, (14 * dp).toInt(), 0, 0) }
+         })
+         if (message != null) card.addView(TextView(ctx).apply {
+             text = message; textSize = 15f; setTextColor(0xFFD9CDBF.toInt())
+-            setPadding(0, (10 * dp).toInt(), 0, 0)
++            if (centered) gravity = Gravity.CENTER
++            setPadding(0, (8 * dp).toInt(), 0, 0)
+         })
+         val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+-        card.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
++        card.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+         if (positive != null || negative != null) {
+-            val row = LinearLayout(ctx).apply { gravity = Gravity.END }
+-            if (negative != null) row.addView(button(ctx, negative, false) { dialog.dismiss(); onNegative?.invoke() },
+-                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (10 * dp).toInt() })
+-            if (positive != null) row.addView(button(ctx, positive, true) { dialog.dismiss(); onPositive?.invoke() })
+-            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (18 * dp).toInt() })
++            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
++            if (negative != null) row.addView(button(ctx, negative, false, negativeIcon) { dialog.dismiss(); onNegative?.invoke() },
++                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (10 * dp).toInt() })
++            if (positive != null) row.addView(button(ctx, positive, true, positiveIcon) { dialog.dismiss(); onPositive?.invoke() },
++                LinearLayout.LayoutParams(0, -2, 1f))
++            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (20 * dp).toInt() })
+         }
+         dialog.setContentView(card)
+         dialog.setCancelable(cancelable)
+         dialog.window?.apply {
+             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+-            setDimAmount(0.55f)
++            setDimAmount(0.5f)
+             setLayout((ctx.resources.displayMetrics.widthPixels * 0.9f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
++            if (Build.VERSION.SDK_INT >= 31) {
++                // Frosted look: blur the app behind the card where the phone supports it.
++                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
++                attributes = attributes.apply { blurBehindRadius = 28 }
++            }
+         }
+-        card.alpha = 0f; card.scaleX = 0.92f; card.scaleY = 0.92f
++        card.alpha = 0f; card.translationY = 40f; card.scaleX = 0.94f; card.scaleY = 0.94f
+         dialog.setOnShowListener {
+-            card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
++            card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(260).start()
++            pulse?.start()
+         }
++        dialog.setOnDismissListener { pulse?.cancel() }
+         return Parts(dialog, body)
+     }
+ }
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index a9d0585..f459476 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -207,7 +207,7 @@ class LibraryPage(private val context: Context) {
+             activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
+             addView(activeText)
+             addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+-            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false) {
++            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false, R.drawable.ic_close) {
+                 context.startService(Intent(context, DownloadService::class.java)
+                     .setAction(DownloadService.ACTION_CANCEL))
+             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
+@@ -329,6 +329,17 @@ class LibraryPage(private val context: Context) {
+                 }
+             }.start()
+         }
++        if (item.kind == FileKind.VIDEO || item.kind == FileKind.IMAGE) {
++            // Real preview picture from the system (video frame or image), loaded off the main thread.
++            tile.clipToOutline = true
++            Thread {
++                val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
++                if (bmp != null) ui.post {
++                    tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
++                        FrameLayout.LayoutParams(-1, -1))
++                }
++            }.start()
++        }
+         row.addView(tile, LinearLayout.LayoutParams(px(52), px(52)))
+         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+         col.addView(TextView(context).apply {
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index d7984fe..51658c3 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -17,6 +17,7 @@ import android.view.View
+ import android.widget.ArrayAdapter
+ import android.widget.Button
+ import android.widget.EditText
++import android.widget.FrameLayout
+ import android.widget.ImageView
+ import android.widget.ListView
+ import android.widget.ProgressBar
+@@ -255,6 +256,9 @@ class MainActivity : AppCompatActivity() {
+ 
+         setupBottomNav()
+         setupSettings()
++        setupSettingsMenu()
++        styleUrlBar()
++        buildHomeHero()
+         findViewById<TextView>(R.id.versionPill).text =
+             "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+         showOwnFingerprint()
+@@ -341,6 +345,7 @@ class MainActivity : AppCompatActivity() {
+         if (onBrowse && browser?.onBack() == true) return
+         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+         if (onYoutube && youtube?.onBack() == true) return
++        if (settingsSub != null) { closeSettingsSub(); return }
+         super.onBackPressed()
+     }
+ 
+@@ -557,6 +562,226 @@ class MainActivity : AppCompatActivity() {
+             .show()
+     }
+ 
++    // ---- Settings as a menu of grouped glass cards; each row opens its own sub-page ----
++    private var settingsSub: View? = null
++    private var settingsMenu: View? = null
++    private var settingsHeader: View? = null
++    private var settingsTitleViews: List<View> = emptyList()
++
++    private fun closeSettingsSub() {
++        settingsSub?.visibility = View.GONE
++        settingsSub = null
++        settingsHeader?.visibility = View.GONE
++        settingsMenu?.visibility = View.VISIBLE
++        settingsTitleViews.forEach { it.visibility = View.VISIBLE }
++        findViewById<View>(R.id.pageSettings).scrollTo(0, 0)
++    }
++
++    private fun setupSettingsMenu() {
++        val scroll = findViewById<android.widget.ScrollView>(R.id.pageSettings)
++        val col = scroll.getChildAt(0) as LinearLayout
++        if (col.childCount < 9) return
++        val dp = resources.displayMetrics.density
++        fun px(n: Int) = (n * dp).toInt()
++        settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
++        val cards = (2..8).map { col.getChildAt(it) }
++        cards.forEach { it.visibility = View.GONE }
++        // index in the page, title, icon, tile
++        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int)
++        val groups = listOf(
++            listOf(Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
++                Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
++                Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
++            listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),
++                Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
++            listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
++                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange)))
++        val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
++        // back header, shown only inside a sub-page
++        val header = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = android.view.Gravity.CENTER_VERTICAL
++            visibility = View.GONE
++            setPadding(px(4), px(4), px(4), px(4))
++            addView(ImageView(context).apply {
++                setImageResource(R.drawable.ic_back); setColorFilter(Ui.primaryText(context))
++                contentDescription = getString(android.R.string.cancel)
++                setPadding(px(10), px(10), px(10), px(10))
++                setOnClickListener { closeSettingsSub() }
++            }, LinearLayout.LayoutParams(px(48), px(48)))
++        }
++        val headerTitle = TextView(this).apply {
++            textSize = 22f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(this@MainActivity))
++        }
++        header.addView(headerTitle)
++        settingsHeader = header
++        for (g in groups) {
++            val card = com.google.android.material.card.MaterialCardView(this).apply {
++                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
++                radius = 26 * dp
++            }
++            val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++            g.forEachIndexed { i, r ->
++                val line = LinearLayout(this).apply {
++                    orientation = LinearLayout.HORIZONTAL
++                    gravity = android.view.Gravity.CENTER_VERTICAL
++                    isClickable = true; isFocusable = true
++                    setPadding(px(16), px(14), px(16), px(14))
++                    val out = android.util.TypedValue()
++                    context.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
++                    foreground = getDrawable(out.resourceId)
++                    setOnClickListener {
++                        val target = cards[r.card - 2]
++                        settingsMenu?.visibility = View.GONE
++                        settingsTitleViews.forEach { it.visibility = View.GONE }
++                        headerTitle.text = getString(r.title)
++                        header.visibility = View.VISIBLE
++                        target.visibility = View.VISIBLE
++                        settingsSub = target
++                        scroll.scrollTo(0, 0)
++                    }
++                }
++                val tile = FrameLayout(this).apply { setBackgroundResource(r.tile) }
++                tile.addView(ImageView(this).apply {
++                    setImageResource(r.icon); setColorFilter(0xFF2A1F14.toInt())
++                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++                }, FrameLayout.LayoutParams(px(22), px(22), android.view.Gravity.CENTER))
++                line.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))
++                line.addView(TextView(this).apply {
++                    text = getString(r.title); textSize = 17f; paint.isFakeBoldText = true
++                    setTextColor(Ui.primaryText(this@MainActivity))
++                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
++                line.addView(ImageView(this).apply {
++                    setImageResource(R.drawable.ic_back); setColorFilter(Ui.secondaryText(this@MainActivity))
++                    rotation = if (rtl) 0f else 180f
++                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++                }, LinearLayout.LayoutParams(px(20), px(20)))
++                inner.addView(line)
++                if (i < g.size - 1) inner.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) },
++                    LinearLayout.LayoutParams(-1, 1).apply { marginStart = px(72) })
++            }
++            card.addView(inner)
++            menu.addView(card)
++        }
++        settingsMenu = menu
++        col.addView(header, 2)
++        col.addView(menu, 3)
++    }
++
++    /** Empty-home look: big round download button, tagline, Fast/Organized/Free strip and info cards.
++     *  Hidden as soon as something is typed or pasted, so it never pushes the quality list down. */
++    private fun buildHomeHero() {
++        val til = findViewById<View>(R.id.urlLayout) ?: return
++        var cur: View = til
++        while (cur.parent is View && (cur.parent as View).parent !is android.widget.ScrollView) cur = cur.parent as View
++        val col = cur.parent as? LinearLayout ?: return
++        if ((col.parent as? View) == null) return
++        val dp = resources.displayMetrics.density
++        fun px(n: Int) = (n * dp).toInt()
++        val block = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL }
++
++        val hero = FrameLayout(this).apply {
++            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
++                intArrayOf(0xFFE9D3AB.toInt(), 0xFFC49A70.toInt(), 0xFFA9805C.toInt())).apply { shape = GradientDrawable.OVAL }
++            elevation = 14 * dp
++            isClickable = true; isFocusable = true
++            contentDescription = getString(R.string.download)
++            addView(ImageView(this@MainActivity).apply {
++                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
++                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++            }, FrameLayout.LayoutParams(px(72), px(72), android.view.Gravity.CENTER))
++            setOnClickListener {
++                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
++                val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.trim()
++                if (!t.isNullOrEmpty() && (t.startsWith("http://") || t.startsWith("https://"))) {
++                    urlInput.setText(t)
++                    fetchInfo()
++                } else {
++                    urlInput.requestFocus()
++                    (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
++                        .showSoftInput(urlInput, 0)
++                }
++            }
++            animate().scaleX(1.04f).scaleY(1.04f).setDuration(1400).withEndAction(object : Runnable {
++                var up = false
++                override fun run() {
++                    animate().scaleX(if (up) 1.04f else 1f).scaleY(if (up) 1.04f else 1f).setDuration(1400).withEndAction(this).start()
++                    up = !up
++                }
++            }).start()
++        }
++        block.addView(hero, LinearLayout.LayoutParams(px(168), px(168)).apply { topMargin = px(22) })
++        block.addView(TextView(this).apply {
++            text = getString(R.string.home_tagline); textSize = 17f; paint.isFakeBoldText = true
++            gravity = android.view.Gravity.CENTER; setTextColor(Ui.secondaryText(this@MainActivity))
++        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18); bottomMargin = px(16) })
++
++        fun glassCard() = com.google.android.material.card.MaterialCardView(this).apply {
++            radius = 26 * dp
++            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
++        }
++        // Fast / Organized / Free strip
++        val strip = glassCard()
++        val srow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(8), px(16), px(8), px(16)) }
++        for ((ic, label) in listOf(R.drawable.ic_bolt to R.string.home_fast, R.drawable.ic_folder to R.string.home_organized, R.drawable.ic_shield to R.string.home_free)) {
++            srow.addView(LinearLayout(this).apply {
++                orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
++                addView(ImageView(context).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
++                    LinearLayout.LayoutParams(px(28), px(28)))
++                addView(TextView(context).apply {
++                    text = getString(label); textSize = 14f; paint.isFakeBoldText = true
++                    setTextColor(Ui.primaryText(this@MainActivity)); setPadding(0, px(6), 0, 0)
++                })
++            }, LinearLayout.LayoutParams(0, -2, 1f))
++        }
++        strip.addView(srow); block.addView(strip)
++        // Info cards
++        for ((ic, t, b) in listOf(
++            Triple(R.drawable.ic_link, R.string.home_c1_title, R.string.home_c1_body),
++            Triple(R.drawable.ic_play, R.string.home_c2_title, R.string.home_c2_body),
++            Triple(R.drawable.ic_note, R.string.home_c3_title, R.string.home_c3_body))) {
++            val c = glassCard()
++            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(16), px(18), px(16)) }
++            r.addView(ImageView(this).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
++                LinearLayout.LayoutParams(px(26), px(26)).apply { topMargin = px(2) })
++            val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++            tx.addView(TextView(this).apply {
++                text = getString(t); textSize = 17f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(this@MainActivity))
++            })
++            tx.addView(TextView(this).apply {
++                text = getString(b); textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(4), 0, 0)
++            })
++            r.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
++            c.addView(r); block.addView(c)
++        }
++        col.addView(block, minOf(1, col.childCount))
++        urlInput.addTextChangedListener(object : android.text.TextWatcher {
++            override fun afterTextChanged(e: android.text.Editable?) {
++                block.visibility = if (e.isNullOrBlank()) View.VISIBLE else View.GONE
++            }
++            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
++            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
++        })
++    }
++
++    /** Paste bar in the glass style: pill shape, link icon at the start, paste-from-clipboard icon at the end. */
++    private fun styleUrlBar() {
++        val til = findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.urlLayout) ?: return
++        val dp = resources.displayMetrics.density
++        til.setBoxCornerRadii(28 * dp, 28 * dp, 28 * dp, 28 * dp)
++        til.boxBackgroundColor = 0x1FFFFFFF
++        til.setBoxStrokeColor(0x55FFFFFF)
++        til.setStartIconDrawable(R.drawable.ic_link)
++        til.endIconMode = com.google.android.material.textfield.TextInputLayout.END_ICON_CUSTOM
++        til.setEndIconDrawable(R.drawable.ic_clip)
++        til.setEndIconOnClickListener {
++            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
++            val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
++            if (!t.isNullOrEmpty()) urlInput.setText(t)
++        }
++    }
++
+     private fun setupSettings() {
+         when (prefs.getString("theme", "dark")) {
+             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
+diff --git a/android/app/src/main/java/com/vidgrab/app/NavBar.kt b/android/app/src/main/java/com/vidgrab/app/NavBar.kt
+index 408319f..d5aaf82 100644
+--- a/android/app/src/main/java/com/vidgrab/app/NavBar.kt
++++ b/android/app/src/main/java/com/vidgrab/app/NavBar.kt
+@@ -34,28 +34,28 @@ class NavBar(
+         val dp = context.resources.displayMetrics.density
+         val surface = color(com.google.android.material.R.attr.colorSurface, Color.DKGRAY)
+         val outline = color(com.google.android.material.R.attr.colorOutline, Color.GRAY)
++        // Flat full-width dark bar, deliberately darker than the page behind it so it stands out.
+         view = MaterialCardView(context).apply {
+-            radius = 30 * dp
+-            cardElevation = 6 * dp
+-            setCardBackgroundColor(ColorUtils.setAlphaComponent(surface, 0xF2))
+-            strokeWidth = (1.2f * dp).toInt().coerceAtLeast(1)
+-            strokeColor = ColorUtils.setAlphaComponent(outline, 0xAA)
++            radius = 0f
++            cardElevation = 10 * dp
++            setCardBackgroundColor(0xFF0B0A0C.toInt())
++            strokeWidth = 0
+             layoutParams = ViewGroup.MarginLayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+-            ).apply { setMargins((14 * dp).toInt(), (4 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt()) }
++            ).apply { setMargins(0, 0, 0, 0) }
+         }
+         row.orientation = LinearLayout.HORIZONTAL
+         row.gravity = Gravity.CENTER_VERTICAL
+-        row.setPadding((6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
++        row.setPadding((2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt(), (10 * dp).toInt())
+         items.forEachIndexed { i, it ->
+             val cell = LinearLayout(context).apply {
+                 id = it.id
+-                orientation = LinearLayout.HORIZONTAL
++                orientation = LinearLayout.VERTICAL
+                 gravity = Gravity.CENTER
+                 isClickable = true
+                 isFocusable = true
+                 contentDescription = context.getString(it.label)
+-                setPadding((6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt())
++                setPadding((2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt())
+                 setOnClickListener { select(i) }
+             }
+             val icon = ImageView(context).apply {
+@@ -65,16 +65,16 @@ class NavBar(
+             cell.addView(icon, LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt()))
+             val label = TextView(context).apply {
+                 text = context.getString(it.label)
+-                textSize = 12.5f
++                textSize = 10f
+                 maxLines = 1
+                 ellipsize = android.text.TextUtils.TruncateAt.END
++                gravity = Gravity.CENTER
+                 tag = "label"
+-                visibility = View.GONE
+-                setPadding((6 * dp).toInt(), 0, 0, 0)
++                setPadding(0, (3 * dp).toInt(), 0, 0)
+                 paint.isFakeBoldText = true
+             }
+             cell.addView(label, LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+             cells += cell
+             row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+         }
+@@ -85,21 +85,14 @@ class NavBar(
+         if (index == selected) return
+         selected = index
+         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
+-        val onSurface = color(com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
+-        val dp = context.resources.displayMetrics.density
++        val inactive = 0xFF8E8A86.toInt()
+         cells.forEachIndexed { i, cell ->
+             val on = i == index
+             val icon = cell.findViewWithTag<ImageView>("icon")
+             val label = cell.findViewWithTag<TextView>("label")
+-            icon.setColorFilter(if (on) primary else onSurface)
+-            label.setTextColor(primary)
+-            label.visibility = if (on) View.VISIBLE else View.GONE
+-            cell.background = if (on) GradientDrawable().apply {
+-                cornerRadius = 24 * dp
+-                setColor(ColorUtils.setAlphaComponent(primary, 0x2E))
+-            } else null
+-            (cell.layoutParams as LinearLayout.LayoutParams).weight = if (on) 2.4f else 1f
+-            cell.requestLayout()
++            icon.setColorFilter(if (on) primary else inactive)
++            label.setTextColor(if (on) primary else inactive)
++            icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
+         }
+         onSelect(index)
+     }
+diff --git a/android/app/src/main/java/com/vidgrab/app/Updater.kt b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+index 8d43a10..bfd873a 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Updater.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+@@ -88,6 +88,7 @@ object Updater {
+                 act.getString(R.string.update_message, rel.tag, "v$current"),
+                 act.getString(R.string.update_btn), { startUpdate(act, rel) },
+                 act.getString(R.string.update_later), null,
++                badge = R.drawable.ic_download,
+             ).dialog.show()
+         }
+     }
+@@ -114,7 +115,7 @@ object Updater {
+         var job: Job? = null
+         val parts = GlassDialog.build(
+             act, act.getString(R.string.update_title), null,
+-            null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false)
++            null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false, badge = R.drawable.ic_download)
+         parts.body.addView(label); parts.body.addView(bar)
+         parts.dialog.show()
+         val dialog = parts.dialog
+diff --git a/android/app/src/main/res/drawable/ic_link.xml b/android/app/src/main/res/drawable/ic_link.xml
+new file mode 100644
+index 0000000..f2c681b
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_link.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4L11,7L7,7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9L7,15.1c-1.71,0 -3.1,-1.39 -3.1,-3.1zM8,13h8v-2L8,11v2zM17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4L13,17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z"/></vector>
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index 922fc9b..9d20410 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -144,6 +144,7 @@
+                         android:padding="16dp">
+ 
+                         <com.google.android.material.textfield.TextInputLayout
++                            android:id="@+id/urlLayout"
+                             android:layout_width="match_parent"
+                             android:layout_height="wrap_content"
+                             android:hint="@string/url_hint">
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 380ecbb..25b4467 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -89,7 +89,7 @@
+     <string name="file_download_msg">%1$s من %2$s</string>
+     <string name="download_unsupported">نوع التحميل هذا غير مدعوم</string>
+ 
+-    <string name="tab_library">الملفات</string>
++    <string name="tab_library">التنزيلات</string>
+     <string name="size_note">الأحجام تقديرية من بيانات الموقع وممكن تختلف عن الملف المحفوظ.</string>
+     <string name="size_unknown_q">الحجم غير معروف</string>
+     <string name="lib_all">الكل</string>
+@@ -106,7 +106,7 @@
+     <string name="autopaste">لصق الرابط المنسوخ تلقائياً عند فتح التطبيق</string>
+     <string name="pasted_toast">تم لصق الرابط المنسوخ</string>
+     <string name="tagline">الصق الرابط وخد ملفك.</string>
+-    <string name="my_files">ملفاتي</string>
++    <string name="my_files">التنزيلات</string>
+     <string name="search_files">ابحث في الملفات</string>
+     <string name="q_video_audio">فيديو + صوت</string>
+     <string name="q_audio_only">صوت فقط</string>
+@@ -224,4 +224,14 @@
+     <string name="lyrics_btn">الكلمات</string>
+     <string name="lyrics_cover">الغلاف</string>
+     <string name="lyrics_none">لا توجد كلمات لهذه الأغنية</string>
++    <string name="home_tagline">الصق الرابط، واحصل على ملفك.</string>
++    <string name="home_fast">سريع</string>
++    <string name="home_organized">منظم</string>
++    <string name="home_free">مجاني</string>
++    <string name="home_c1_title">روابط مباشرة</string>
++    <string name="home_c1_body">الصق رابطا مباشرا لملف (فيديو، صوت، صورة، PDF، zip...) وسيحمله VidGrab. تجد الملفات في التنزيلات.</string>
++    <string name="home_c2_title">مواقع الفيديو</string>
++    <string name="home_c2_body">الصق رابط يوتيوب أو رابطا من مواقع فيديو أخرى كثيرة، ثم اختر الجودة التي تريدها.</string>
++    <string name="home_c3_title">الصوت وقوائم التشغيل</string>
++    <string name="home_c3_body">احفظ الصوت بصيغة MP3 أو M4A، واختر الفيديوهات التي تريد تحميلها من قائمة التشغيل.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 5098522..f92bcbf 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -89,7 +89,7 @@
+     <string name="file_download_msg">%1$s from %2$s</string>
+     <string name="download_unsupported">This download type is not supported</string>
+ 
+-    <string name="tab_library">Files</string>
++    <string name="tab_library">Downloads</string>
+     <string name="size_note">Sizes are estimates from the site\'s data and can differ from the saved file.</string>
+     <string name="size_unknown_q">size unknown</string>
+     <string name="lib_all">All</string>
+@@ -106,7 +106,7 @@
+     <string name="autopaste">Auto-paste copied links when the app opens</string>
+     <string name="pasted_toast">Pasted the copied link</string>
+     <string name="tagline">Paste a link, get your file.</string>
+-    <string name="my_files">My Files</string>
++    <string name="my_files">Downloads</string>
+     <string name="search_files">Search files</string>
+     <string name="q_video_audio">Video + audio</string>
+     <string name="q_audio_only">Audio only</string>
+@@ -224,4 +224,14 @@
+     <string name="lyrics_btn">Lyrics</string>
+     <string name="lyrics_cover">Cover</string>
+     <string name="lyrics_none">No lyrics found for this song</string>
++    <string name="home_tagline">Paste a link, get your file.</string>
++    <string name="home_fast">Fast</string>
++    <string name="home_organized">Organized</string>
++    <string name="home_free">Free</string>
++    <string name="home_c1_title">Direct links</string>
++    <string name="home_c1_body">Paste a direct link to a file (video, audio, image, PDF, zip...) and VidGrab downloads it. Files go to Downloads.</string>
++    <string name="home_c2_title">Video sites</string>
++    <string name="home_c2_body">Paste a YouTube link, or a link from many other video sites, then pick the quality you want.</string>
++    <string name="home_c3_title">Audio and playlists</string>
++    <string name="home_c3_body">Save audio as MP3 or M4A, and pick which videos to download from a playlist.</string>
+ </resources>

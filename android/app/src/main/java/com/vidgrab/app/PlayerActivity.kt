@@ -88,6 +88,7 @@ class PlayerActivity : AppCompatActivity() {
         queueAdapter?.notifyDataSetChanged()
         p.setMediaItem(if (kindNow == FileKind.VIDEO) SubFiles.mediaItem(this, Uri.parse(queueUris[idx]), label)
             else MediaItem.fromUri(Uri.parse(queueUris[idx])))
+        captionsOffByDefault(p)
         p.prepare()
         beginPlayback(p, queueUris[idx])
         navRefresh()
@@ -97,6 +98,7 @@ class PlayerActivity : AppCompatActivity() {
 
     /** Starts playback. A video that was left part-way asks first: continue from that spot or start over. Songs just start. */
     private fun beginPlayback(p: ExoPlayer, uri: String) {
+        PlayCounts.bump(this, uri)
         val pos = if (kindNow == FileKind.VIDEO) savedPos(uri) else 0L
         if (pos <= 5000L || isFinishing || isDestroyed) { p.playWhenReady = true; return }
         p.playWhenReady = false
@@ -176,11 +178,16 @@ class PlayerActivity : AppCompatActivity() {
     private fun backgroundAudio() = kindNow == FileKind.AUDIO || audioOnlyMode
 
     /** Audio (a song, or a video in audio-only mode) keeps playing in the background through a foreground service. */
+    /** Playing, or about to (loading the next song): the background service must stay up through that gap. */
+    private fun wantsToPlay(p: ExoPlayer) = p.isPlaying ||
+        (p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY))
+
     private fun syncService() {
         val p = player ?: return
         val svc = Intent(this, PlaybackService::class.java)
         if (backgroundAudio()) {
-            if (p.isPlaying) try { androidx.core.content.ContextCompat.startForegroundService(this, svc) } catch (_: Exception) {}
+            // Already running: it follows the player by itself. Starting it again from the background can be refused by Android.
+            if (wantsToPlay(p) && !PlaybackBridge.serviceUp) try { androidx.core.content.ContextCompat.startForegroundService(this, svc) } catch (_: Exception) {}
         } else {
             stopService(svc)
         }
@@ -250,10 +257,25 @@ class PlayerActivity : AppCompatActivity() {
         shuffleLeft.clear()
         // Shuffle really mixes the queue: the song playing now goes first, everything else in a fresh random order.
         if (m == MODE_SHUFFLE) shuffleQueue()
+        // Any other mode puts the queue back in its list order (the song playing stays the current one).
+        else if (PlaybackBridge.restoreNatural()) adoptBridgeQueue(true)
+    }
+
+    /** Take over the shared queue when it changed outside this screen (songs added to the queue, shuffle undone elsewhere). */
+    private fun adoptBridgeQueue(force: Boolean = false) {
+        if (player == null || PlaybackBridge.player !== player) return
+        val u = PlaybackBridge.queueUris
+        if (u.isEmpty()) return
+        if (!force && u.size == queueUris.size && u == queueUris) return
+        queueUris = u; queueNames = PlaybackBridge.queueNames; queueIdx = PlaybackBridge.queueIdx
+        shuffleLeft.clear(); history.clear()
+        queueAdapter?.notifyDataSetChanged()
+        navRefresh()
     }
 
     private fun shuffleQueue() {
         if (queueIdx !in queueUris.indices || queueUris.size < 2) return
+        PlaybackBridge.markNatural(queueUris, queueNames)
         val order = queueUris.indices.filter { it != queueIdx }.shuffled()
         val u = ArrayList<String>(); val n = ArrayList<String>()
         u.add(queueUris[queueIdx]); n.add(queueNames.getOrNull(queueIdx) ?: "")
@@ -287,6 +309,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PlaybackBridge.screenOpen = true
+        PlaybackBridge.screenOwner = this
         getSharedPreferences("vidgrab_settings", MODE_PRIVATE).edit().putInt("boost_step", 0).putInt("fade_ms", 0).apply()
         val uri: Uri = intent.data ?: run { finish(); return }
         val kind = FileKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "VIDEO")
@@ -387,6 +410,9 @@ class PlayerActivity : AppCompatActivity() {
             PlaybackBridge.queueUris = queueUris
             PlaybackBridge.queueNames = queueNames
             PlaybackBridge.queueIdx = queueIdx
+            if (!intent.hasExtra(EXTRA_SEEK_MS)) { PlaybackBridge.naturalUris = null; PlaybackBridge.naturalNames = null }
+            // Reopened from the mini-player while shuffle is off: the queue goes back to its list order.
+            else if (playMode() != MODE_SHUFFLE && PlaybackBridge.restoreNatural()) adoptBridgeQueue(true)
             // Shuffle already on when a list is opened: mix it now (a reopen from the mini-player keeps its queue as it was).
             if (playMode() == MODE_SHUFFLE && !intent.hasExtra(EXTRA_SEEK_MS)) shuffleQueue()
             // Repeat mode comes from the play mode (Settings > Player switches and the player's mode button).
@@ -396,6 +422,7 @@ class PlayerActivity : AppCompatActivity() {
         val screenL2 = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 // Auto-play next (Settings > Player). On by default; only videos opened from the Files list have a queue.
+                if (state == Player.STATE_ENDED) adoptBridgeQueue()
                 val next = if (state == Player.STATE_ENDED && (kind == FileKind.VIDEO || kind == FileKind.AUDIO)) nextIndex() else -1
                 if (next >= 0) playAt(next, true)
             }
@@ -421,6 +448,7 @@ class PlayerActivity : AppCompatActivity() {
         PlaybackBridge.screenListeners += screenL2
         if (!reuse) {
             p.setMediaItem(if (kind == FileKind.VIDEO) SubFiles.mediaItem(this, uri, name) else MediaItem.fromUri(uri))
+            captionsOffByDefault(p)
             p.prepare()
             val seekMs = intent.getLongExtra(EXTRA_SEEK_MS, 0)
             if (seekMs > 0) { p.seekTo(seekMs); p.playWhenReady = true }
@@ -429,6 +457,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var autoCaps = false
+
+    /** Saved captions stay attached to the video but are not shown until the user picks one with CC. */
+    private fun captionsOffByDefault(p: ExoPlayer) {
+        if (SubFiles.showAuto(this)) return   // the user chose "Show subtitles automatically"
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true).build()
+    }
 
     /** Glass list of the caption tracks (the .srt files saved next to the video and any embedded ones), plus Off,
      *  fetch-on-demand (from the link remembered at download time), translation, and word lookup. */
@@ -710,6 +746,9 @@ class PlayerActivity : AppCompatActivity() {
         val wasPlaying = p.playWhenReady
         autoCaps = true
         p.setMediaItem(SubFiles.mediaItem(this, uri, videoName, lang), pos)
+        // The user just asked for these captions, so they are shown (the chosen language is marked default).
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false).build()
         p.prepare()
         p.playWhenReady = wasPlaying
     }
@@ -787,10 +826,10 @@ class PlayerActivity : AppCompatActivity() {
             p.addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                     val text = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.length > 0 }
-                    // A video with embedded captions but no default flag: turn the first on once, the user can switch off.
+                    // Captions are only switched on here when "Show subtitles automatically" is on; otherwise the user uses CC.
                     if (!autoCaps && text.isNotEmpty()) {
                         autoCaps = true
-                        if (text.none { it.isSelected }) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        if (SubFiles.showAuto(this@PlayerActivity) && text.none { it.isSelected }) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
                             .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
                     }
@@ -1038,6 +1077,57 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var lyricHead: View? = null
+    private var lyricMorphP = 0f          // 0 = lyrics open, 1 = cover screen
+    private var morphAnim: android.animation.ValueAnimator? = null
+    private var morphDragActive = false
+    private fun morphDist() = ((rootView?.height ?: resources.displayMetrics.heightPixels) * 0.45f).coerceAtLeast(1f)
+    private fun morphViews(vis: Int) { coverBox?.visibility = vis; titleTv?.visibility = vis; topRef?.visibility = vis; panelRef?.visibility = vis }
+
+    /** One value p (0 = lyrics, 1 = cover screen) drives everything: the header cover grows into the big cover, the header and the
+     *  lyrics sheet leave, and the title, controls and top bar come in. */
+    private fun applyMorph(p: Float) {
+        lyricMorphP = p
+        val cover = coverBox ?: return
+        val lp = cover.layoutParams as? FrameLayout.LayoutParams ?: return
+        val rw = rootView?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val bigW = (rw - lp.leftMargin - lp.rightMargin).coerceAtLeast(1).toFloat()
+        val bigH = lp.height.coerceAtLeast(1).toFloat()
+        val sx = pu(103f) / bigW; val sy = pu(102f) / bigH
+        cover.pivotX = 0f; cover.pivotY = 0f
+        cover.scaleX = sx + (1f - sx) * p; cover.scaleY = sy + (1f - sy) * p
+        cover.translationX = (pu(25f) - lp.leftMargin) * (1f - p)
+        cover.translationY = (ph(88f) - lp.topMargin) * (1f - p)
+        cover.alpha = (p * 4f).coerceIn(0f, 1f)
+        val inA = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+        titleTv?.alpha = inA; topRef?.alpha = inA; panelRef?.alpha = inA; iconRowView?.alpha = inA
+        panelRef?.translationY = (1f - inA) * px(24)
+        lyricHead?.alpha = (1f - p * 1.6f).coerceIn(0f, 1f)
+        lyricSheetBox?.let { it.translationY = p * morphDist(); it.alpha = (1f - p * 1.2f).coerceIn(0f, 1f) }
+    }
+
+    private fun animateMorph(to: Float, ms: Long, end: () -> Unit) {
+        morphAnim?.cancel()
+        val anim = android.animation.ValueAnimator.ofFloat(lyricMorphP, to)
+        anim.duration = ms; anim.interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+        anim.addUpdateListener { applyMorph(it.animatedValue as Float) }
+        anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+            override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) end() }
+        })
+        morphAnim = anim
+        anim.start()
+    }
+
+    private fun endMorph(showLyrics: Boolean) {
+        coverBox?.let { it.scaleX = 1f; it.scaleY = 1f; it.translationX = 0f; it.translationY = 0f; it.alpha = 1f }
+        titleTv?.alpha = 1f; topRef?.alpha = 1f; panelRef?.let { it.alpha = 1f; it.translationY = 0f }; iconRowView?.alpha = 1f
+        lyricHead?.alpha = 1f
+        lyricSheetBox?.let { it.translationY = 0f; it.alpha = 1f }
+        if (showLyrics) morphViews(View.GONE)
+        else { lyricHead?.visibility = View.GONE; lyricSheetBox?.visibility = View.GONE }
+        lyricMorphP = if (showLyrics) 0f else 1f
+    }
     private var lyricsToggle: () -> Unit = {}
     private var lyricHeadTitle: TextView? = null
     private var lyricHeadSub: TextView? = null
@@ -1202,6 +1292,18 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 if (dragging) {
                     dragDy = dy.coerceAtLeast(0f)
+                    // Lyrics open: the sheet follows the finger and the small header cover turns into the big cover.
+                    if (lyricsOn && lyricsSheet == null && lyricSheetBox != null) {
+                        if (!morphDragActive) { morphDragActive = true; morphAnim?.cancel(); morphViews(View.VISIBLE); applyMorph(0f) }
+                        applyMorph((dragDy / morphDist()).coerceIn(0f, 1f))
+                        return true
+                    }
+                    val lyr = lyricsSheet
+                    if (lyr != null) {
+                        val lf = (dragDy / dv.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        lyr.translationY = dragDy; lyr.alpha = 1f - 0.6f * lf
+                        return true
+                    }
                     // The screen follows the finger and shrinks a little as it goes down.
                     val f = (dragDy / dv.height.coerceAtLeast(1)).coerceIn(0f, 1f)
                     dv.pivotX = dv.width / 2f; dv.pivotY = 0f
@@ -1219,11 +1321,19 @@ class PlayerActivity : AppCompatActivity() {
                     dragTracker?.recycle(); dragTracker = null
                     val h = dv.height.toFloat().coerceAtLeast(1f)
                     val pulled = ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > h * 0.25f || vy > 1200f)
+                    if (lyricsOn && lyricsSheet == null && lyricSheetBox != null) {
+                        val go = ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > morphDist() * 0.3f || vy > 1200f)
+                        if (go) lyricsToggle() else { morphDragActive = false; animateMorph(0f, 260) { endMorph(true) } }
+                        return true
+                    }
                     if (pulled && (lyricsSheet != null || lyricsOn)) {
                         // Pulling down on the lyrics only closes the lyrics and shows the normal full player;
                         // it never drops the player to the mini-player.
-                        dv.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start()
                         if (lyricsSheet != null) closeLyricsSheet() else lyricsToggle()
+                    } else if (!pulled && (lyricsSheet != null || lyricsOn)) {
+                        // Not far enough: only the lyrics panel springs back.
+                        (lyricsSheet ?: lyricSheetBox)?.animate()?.translationY(0f)?.alpha(1f)?.setDuration(280)
+                            ?.setInterpolator(android.view.animation.OvershootInterpolator(1.2f))?.start()
                     } else if (pulled) {
                         // Carries on in the direction of the finger; a faster flick takes less time.
                         swipedAway = true
@@ -1750,6 +1860,16 @@ class PlayerActivity : AppCompatActivity() {
         val u = queueUris.toMutableList(); val n = queueNames.toMutableList()
         u.removeAt(pos); if (pos < n.size) n.removeAt(pos)
         if (pos < queueIdx) queueIdx--
+        val gone = queueUris[pos]
+        PlaybackBridge.naturalUris?.let { nu ->
+            val i = nu.indexOf(gone)
+            if (i >= 0) {
+                val nn = (PlaybackBridge.naturalNames ?: emptyList()).toMutableList()
+                PlaybackBridge.naturalUris = nu.toMutableList().also { it.removeAt(i) }
+                if (i < nn.size) nn.removeAt(i)
+                PlaybackBridge.naturalNames = nn
+            }
+        }
         queueUris = u; queueNames = n
         syncQueue()
     }
@@ -1760,7 +1880,7 @@ class PlayerActivity : AppCompatActivity() {
         val root = rootView ?: return
         queueSheet?.let { s ->
             queueSheet = null; queueAdapter = null
-            s.animate().translationY(px(360).toFloat()).alpha(0f).setDuration(200)
+            s.animate().translationY(maxOf(px(360).toFloat(), s.translationY)).alpha(0f).setDuration(200)
                 .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { root.removeView(s) }.start()
             return
         }
@@ -1783,6 +1903,32 @@ class PlayerActivity : AppCompatActivity() {
             setImageResource(R.drawable.ic_close); setColorFilter(Color.WHITE); setPadding(px(10), px(10), px(10), px(10))
             setOnClickListener { showQueue() }
         }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
+        // Drag the top of the sheet down to close it (past about 120 dp or on a fling); otherwise it springs back.
+        var qY0 = 0f
+        var qVt: android.view.VelocityTracker? = null
+        head.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    qY0 = e.rawY; qVt?.recycle(); qVt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }; true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    qVt?.addMovement(e)
+                    val dy = (e.rawY - qY0).coerceAtLeast(0f)
+                    sheet.translationY = dy
+                    sheet.alpha = 1f - 0.5f * (dy / sheet.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    qVt?.addMovement(e); qVt?.computeCurrentVelocity(1000)
+                    val vy = qVt?.yVelocity ?: 0f
+                    qVt?.recycle(); qVt = null
+                    if (e.actionMasked == android.view.MotionEvent.ACTION_UP && (sheet.translationY > px(120) || vy > 1200f)) showQueue()
+                    else sheet.animate().translationY(0f).alpha(1f).setDuration(220).start()
+                    true
+                }
+                else -> false
+            }
+        }
         sheet.addView(head)
         fun updCount() { count.text = queueUris.size.toString() }
         updCount()
@@ -1881,8 +2027,9 @@ class PlayerActivity : AppCompatActivity() {
         sheet.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = px(6) })
         // Bottom row: repeat one, repeat all, shuffle (the open one is filled).
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val defs = listOf(Triple(MODE_REPEAT, R.drawable.ic_repeat, R.string.mode_repeat), Triple(MODE_ALL, R.drawable.ic_repeat, R.string.mode_repeat_all),
-            Triple(MODE_SHUFFLE, R.drawable.ic_shuffle, R.string.mode_shuffle))
+        // The three modes: in order (the list's own order), shuffle (mixes only this queue), repeat the same song.
+        val defs = listOf(Triple(MODE_REPEAT, R.drawable.ic_repeat, R.string.mode_repeat),
+            Triple(MODE_ORDER, R.drawable.ic_queue_order, R.string.mode_order), Triple(MODE_SHUFFLE, R.drawable.ic_shuffle, R.string.mode_shuffle))
         val views = mutableListOf<Pair<Int, LinearLayout>>()
         fun paintBtns() {
             val m = playMode()
@@ -1890,7 +2037,7 @@ class PlayerActivity : AppCompatActivity() {
                 val on = m == mode
                 v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) Ui.gold(this@PlayerActivity) else 0x22FFFFFF) }
                 val fg = if (on) Ui.ink(this@PlayerActivity) else Color.WHITE
-                (v.getChildAt(0) as ImageView).setColorFilter(fg); (v.getChildAt(1) as TextView).setTextColor(fg)
+                (v.getChildAt(0) as ImageView).setColorFilter(fg)
             }
         }
         for ((mode, ic, lab) in defs) {
@@ -1901,12 +2048,11 @@ class PlayerActivity : AppCompatActivity() {
                     val on = mode == MODE_SHUFFLE || playMode() != mode
                     savePlayMode(if (on) mode else MODE_ORDER); paintBtns(); modeRefresh()
                     val nm = getString(if (on) lab else R.string.mode_order)
-                    Toast.makeText(this@PlayerActivity, if (on) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@PlayerActivity, if (on && mode == MODE_SHUFFLE) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
                 }
             }
-            v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(20), px(20)))
-            v.addView(TextView(this).apply { text = getString(lab); textSize = 12.5f; maxLines = 1; paint.isFakeBoldText = true },
-                LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+            v.addView(ImageView(this).apply { setImageResource(ic) }, LinearLayout.LayoutParams(px(22), px(22)))
+            v.contentDescription = getString(lab)
             Press.apply(v)
             views.add(mode to v)
             btns.addView(v, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
@@ -2129,35 +2275,21 @@ class PlayerActivity : AppCompatActivity() {
                 setPadding(px(22), px(8), px(22), px(8)); gravity = Gravity.CENTER
                 setOnClickListener {
                     val sh = lyricSheetBox ?: return@setOnClickListener
-                    val show = sh.visibility != View.VISIBLE
-                    coverBox?.visibility = if (show) View.GONE else View.VISIBLE
-                    titleTv?.visibility = if (show) View.GONE else View.VISIBLE
-                    // Lyrics view shows only the small header on top: the top bar and the big player are hidden.
-                    top.visibility = if (show) View.GONE else View.VISIBLE
-                    panel.visibility = if (show) View.GONE else View.VISIBLE
+                    val show = !lyricsOn
                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
                     lyricIdx = -1
                     val headView = lyricHead
-                    headView?.animate()?.cancel(); sh.animate().cancel()
+                    morphAnim?.cancel(); headView?.animate()?.cancel(); sh.animate().cancel()
+                    val startP = if (morphDragActive) lyricMorphP else if (show) 1f else 0f
+                    morphDragActive = false
                     lyricsOn = show
+                    headView?.visibility = View.VISIBLE
+                    sh.visibility = View.VISIBLE
+                    // Both screens stay visible while the small cover and the big cover turn into each other.
+                    morphViews(View.VISIBLE)
                     fitLyrics()
-                    if (show) {
-                        headView?.visibility = View.VISIBLE
-                        headView?.alpha = 0f; headView?.translationY = px(14).toFloat()
-                        headView?.animate()?.alpha(1f)?.translationY(0f)?.setDuration(200)
-                            ?.setInterpolator(android.view.animation.DecelerateInterpolator())?.start()
-                        sh.visibility = View.VISIBLE
-                        sh.alpha = 0f; sh.translationY = px(34).toFloat()
-                        sh.animate().alpha(1f).translationY(0f).setDuration(260)
-                            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-                    } else {
-                        headView?.animate()?.alpha(0f)?.setDuration(260)?.withEndAction { headView.visibility = View.GONE }?.start()
-                        // Gentle close: the sheet eases down and fades over about a third of a second.
-                        sh.animate().alpha(0f).translationY(px(200).toFloat()).setDuration(340)
-                            .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator()).withEndAction {
-                            sh.visibility = View.GONE; sh.alpha = 1f; sh.translationY = 0f
-                        }.start()
-                    }
+                    applyMorph(startP)
+                    if (show) animateMorph(0f, 340) { endMorph(true) } else animateMorph(1f, 340) { endMorph(false) }
                 }
             }
             lyricsToggle = { pill.performClick() }
@@ -2534,7 +2666,9 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         // Back on screen: the in-app controls take over from the notification.
-        stopService(Intent(this, PlaybackService::class.java))
+        // (An older screen of a song that was replaced must not stop the service of the song now playing.)
+        if (player != null && PlaybackBridge.player === player) stopService(Intent(this, PlaybackService::class.java))
+        adoptBridgeQueue()
         AppLock.onStart(this)
     }
 
@@ -2558,7 +2692,7 @@ class PlayerActivity : AppCompatActivity() {
         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
         // Songs and audio-only video keep playing in the background (the service shows the notification); video pauses,
         // except in the floating (picture-in-picture) window, which is meant to keep playing over other apps.
-        val keepPlaying = backgroundAudio() && player?.isPlaying == true
+        val keepPlaying = backgroundAudio() && player?.let { wantsToPlay(it) } == true
         if (!isInPictureInPictureMode && !keepPlaying) player?.pause()
         // Arm the foreground service again: onStart() stopped it when the screen came back, and without it Android
         // may kill the process while the song plays in another app or with the screen off.
@@ -2568,7 +2702,10 @@ class PlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         try { resumeDialog?.dismiss() } catch (_: Exception) {}
         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
-        PlaybackBridge.screenOpen = false
+        // Only the newest screen may clear this: an older one destroyed late would make the service and the new screen both advance the queue.
+        if (PlaybackBridge.screenOwner === this || PlaybackBridge.screenOwner == null) {
+            PlaybackBridge.screenOpen = false; PlaybackBridge.screenOwner = null
+        }
         closeLyricsSheet()
         stopViz()
         handler.removeCallbacks(fadeRun)
@@ -2578,11 +2715,16 @@ class PlayerActivity : AppCompatActivity() {
         // and the background notification take over. Video stops with the screen as before.
         // A paused song stays loaded too: collapsing the full player only minimizes it to the mini-player.
         val keepPlaying = backgroundAudio() && player != null
-        if (!keepPlaying) {
+        // An older screen whose song was already replaced no longer owns the shared player, the notification or the effects:
+        // touching them here used to remove the notification and the mini-player of the song that is playing now.
+        val ownsShared = PlaybackBridge.player === player
+        if (!keepPlaying && ownsShared) {
             stopService(Intent(this, PlaybackService::class.java))
             PlaybackBridge.player = null
             PlaybackBridge.releaseEffects()
             player?.release()
+        } else if (!keepPlaying && !ownsShared) {
+            try { player?.release() } catch (_: Exception) { }
         }
         player = null
         super.onDestroy()

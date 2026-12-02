@@ -1,0 +1,508 @@
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index db2a743..b5e04c6 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -37,6 +37,8 @@ data class LibItem(
+     /** True for a song or video that was already on the phone (not downloaded by the app):
+      *  removing it from the list never deletes it from the phone. */
+     val external: Boolean = false,
++    /** Length in ms and picture height in px as the media index already knows them (0 = unknown, read from the file instead). */
++    val durMs: Long = 0L, val vh: Int = 0,
+ ) { val kind: FileKind get() = FileKind.of(name, mime) }
+ 
+ /** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type.
+@@ -224,6 +226,18 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     private var miniRing: Ring? = null
+     /** Cover and thumbnail loading for list rows: a small shared pool, so a library of thousands never starts thousands of threads. */
+     private val artPool = java.util.concurrent.Executors.newFixedThreadPool(3)
++
++    /** Runs [job] once [v] is on screen. A row is built before it is added to the list, so checking "attached" at build time
++     *  (as the loaders did) found it detached and skipped the picture almost every time. */
++    private fun loadArt(v: View, job: () -> Unit) = whenAttached(v) { artPool.execute(job) }
++
++    private fun whenAttached(v: View, job: () -> Unit) {
++        if (v.isAttachedToWindow) { job(); return }
++        v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
++            override fun onViewAttachedToWindow(x: View) { v.removeOnAttachStateChangeListener(this); job() }
++            override fun onViewDetachedFromWindow(x: View) {}
++        })
++    }
+     private val miniRunnable = object : Runnable { override fun run() { updateMiniPlayer(); ui.postDelayed(this, 1000) } }
+     private lateinit var typeBar: View
+     private lateinit var sortBtn: Button
+@@ -287,7 +301,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             val proj = arrayOf(
+                 MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+                 MediaStore.Downloads.SIZE, MediaStore.Downloads.MIME_TYPE,
+-                MediaStore.Downloads.DATE_ADDED)
++                MediaStore.Downloads.DATE_ADDED, MediaStore.MediaColumns.DURATION,
++                MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT)
+             context.contentResolver.query(
+                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
+                 "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING}=0",
+@@ -300,7 +315,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                     if (!trash && (nm.endsWith(".srt", true) || nm.endsWith(".vtt", true))) continue
+                     out += LibItem(
+                         ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
+-                        c.getString(1) ?: "file", c.getLong(2), c.getString(3), c.getLong(4))
++                        c.getString(1) ?: "file", c.getLong(2), c.getString(3), c.getLong(4),
++                        durMs = if (c.isNull(5)) 0L else c.getLong(5),
++                        vh = if (c.isNull(6) || c.isNull(7)) 0 else minOf(c.getInt(6), c.getInt(7)))
+                 }
+             }
+             if (!trash) {
+@@ -329,7 +346,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             fun read(uri: Uri, selection: String?) {
+                 val proj = arrayOf(
+                     MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+-                    MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_ADDED)
++                    MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_ADDED,
++                    MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT)
+                 try {
+                     context.contentResolver.query(
+                         uri, proj, selection, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+@@ -338,7 +356,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                             val nm = c.getString(1) ?: continue
+                             out += LibItem(
+                                 ContentUris.withAppendedId(uri, c.getLong(0)), nm, c.getLong(2),
+-                                c.getString(3), c.getLong(4), saf = false, external = true)
++                                c.getString(3), c.getLong(4), saf = false, external = true,
++                                durMs = if (c.isNull(5)) 0L else c.getLong(5),
++                                vh = if (c.isNull(6) || c.isNull(7)) 0 else minOf(c.getInt(6), c.getInt(7)))
+                         }
+                     }
+                 } catch (_: Exception) {
+@@ -354,13 +374,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+ 
+     fun build() {
+         val dp = context.resources.displayMetrics.density
+-        root.addView(TextView(context).apply {
++        val titleTv = TextView(context).apply {
+             text = context.getString(if (hub) R.string.tab_player else R.string.my_files)
+-            textSize = 32f; paint.isFakeBoldText = true
++            textSize = if (hub) 32f else 24f; paint.isFakeBoldText = true
+             setTextColor(Ui.primaryText(context))
+             setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+-        })
+-        root.addView(EditText(context).apply {
++        }
++        val searchEdit = EditText(context).apply {
+             hint = context.getString(R.string.search_files)
+             setSingleLine(); textSize = 15f
+             setTextColor(Ui.primaryText(context)); setHintTextColor(Ui.secondaryText(context))
+@@ -374,8 +394,28 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                 override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                 override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+             })
+-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+-            .apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0) })
++        }
++        val searchLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++            .apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0) }
++        if (hub) {
++            root.addView(titleTv); root.addView(searchEdit, searchLp)
++        } else {
++            // Downloads page, like the reference: a plain title with two small icons (sort / filter and trash); the search box stays
++            // where it was. Type filter and sorting live behind the sort icon.
++            fun px(n: Int) = (n * dp).toInt()
++            fun iconBtn(res: Int, desc: Int, on: () -> Unit) = ImageView(context).apply {
++                setImageResource(res); setColorFilter(Ui.primaryText(context)); setPadding(px(10), px(10), px(10), px(10))
++                contentDescription = context.getString(desc); setOnClickListener { on() }
++            }
++            hdrFilter = iconBtn(R.drawable.ic_filter, R.string.lib_sort) { showFilterMenu() }
++            hdrTrash = iconBtn(R.drawable.ic_trash, R.string.lib_trash) { showTrash = !showTrash; render() }
++            val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++            head.addView(titleTv, LinearLayout.LayoutParams(0, -2, 1f))
++            for (b in listOf(hdrFilter, hdrTrash)) head.addView(b, LinearLayout.LayoutParams(px(46), px(46)))
++            head.setPadding(0, px(8), px(8), 0)
++            root.addView(head)
++            root.addView(searchEdit, searchLp)
++        }
+         val bar = LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL
+             setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
+@@ -471,7 +511,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             }
+             root.addView(runningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+         }
+-        root.addView(typeBar)
++        if (hub) root.addView(typeBar)
+         fun toolBtn(onClick: (View) -> Unit) = Button(context).apply {
+             isAllCaps = false
+             minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+@@ -494,11 +534,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         trashBtn = toolBtn { showTrash = !showTrash; render() }
+         emptyTrashBtn = toolBtn { confirmEmptyTrash() }
+         emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
++        // Sort, trash and type chips are not shown on the Downloads page any more; only "Empty trash" appears, inside the trash view.
+         if (!hub) root.addView(LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL
+-            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
+-            addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+-            addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
++            setPadding((16 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
+             addView(emptyTrashBtn)
+         })
+         // Selection bar: a solid dark panel with gold action buttons, clearly different from the glass top bar.
+@@ -571,7 +610,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         root.addView(empty)
+         if (hub) buildProgressCard(dp)
+         // Player tab: a horizontal finger swipe on the page moves to the neighbouring page.
+-        val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }, { d -> hubCanSwipe(d) }) { if (pendIdx < pendFiles.size) addMoreRows() } else ScrollView(context)
++        val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }, { d -> hubHasNeighbor(d) }) { if (pendIdx < pendFiles.size) addMoreRows() }
++            else SwipeScroll(context, dp, { }, { false }) { if (pendIdx < pendFiles.size) addMoreRows() }
+         listScroller = scroller
+         scroller.addView(list)
+         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+@@ -670,6 +710,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+ 
+     /** Whether a horizontal hub swipe in [dir] can still move to another section; false at the edges,
+      *  where the drag belongs to the outer main-tab pager instead. */
++    fun hubHasNeighbor(dir: Int): Boolean {
++        if (!hub || selecting) return false
++        val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
++        val step = if (rtl) -dir else dir
++        val i = hubChips.indexOfFirst { it.second == hubView }
++        return i >= 0 && (i + step) in 0 until hubChips.size
++    }
++
+     fun hubCanSwipe(dir: Int): Boolean {
+         if (!hub || selecting || swiping) return false
+         val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+@@ -821,8 +869,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(context)) },
+             FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+         val first = files.firstOrNull()
+-        if (first != null) artPool.execute {
+-            if (!tile.isAttachedToWindow) return@execute
++        if (first != null) loadArt(tile) {
+             val bmp = try {
+                 when (first.kind) {
+                     FileKind.AUDIO -> Covers.loadCover(context, first.uri, first.name, 240)
+@@ -896,6 +943,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         topicBtn.text = "# " + context.getString(R.string.topics_title)
+         styleSpecial(topicBtn, sort == Sort.TOPIC && !inPlaylists, dp, 0xFFA48BE0.toInt())
+         typeBar.visibility = if (showTrash || showingRunning()) View.GONE else View.VISIBLE
++        hdrTrash.setColorFilter(if (showTrash) 0xFFD9695C.toInt() else Ui.primaryText(context))
++        hdrFilter.setColorFilter(if (filter != null || sort != Sort.NEWEST) Ui.gold(context) else Ui.primaryText(context))
+         emptyTrashBtn.visibility = if (showTrash && trashItems.isNotEmpty()) View.VISIBLE else View.GONE
+         sortBtn.text = context.getString(R.string.lib_sort) + ": " + context.getString(when (sort) {
+             Sort.NEWEST -> R.string.sort_newest; Sort.OLDEST -> R.string.sort_oldest
+@@ -933,18 +982,26 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         empty.visibility = if (shown.isEmpty() && !showingRunning()) View.VISIBLE else View.GONE
+         if (sort == Sort.TOPIC && !showTrash) { renderTopics(shown, dp, sub, primary); return }
+         if ((sort == Sort.ARTIST || sort == Sort.ALBUM) && !showTrash) { renderGrouped(shown, dp, sub, primary); return }
+-        var lastKind: FileKind? = null
+-        shown.forEach { item ->
+-            if (sort == Sort.TYPE && item.kind != lastKind) {
+-                lastKind = item.kind
+-                list.addView(TextView(context).apply {
+-                    text = kindLabel(item.kind); textSize = 14f; paint.isFakeBoldText = true
+-                    setTextColor(primary)
+-                    setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (2 * dp).toInt())
+-                })
+-            }
+-            list.addView(rowFor(item, dp, sub))
++        // Rows are added a screenful at a time and more as the list is scrolled, so hundreds of files do not all build at once.
++        addRowsChunked(shown, dp, sub)
++    }
++
++    private lateinit var hdrFilter: ImageView
++    private lateinit var hdrTrash: ImageView
++
++    /** The filter icon's menu: which kind of file to list, then the order. */
++    private fun showFilterMenu() {
++        val kinds = listOf(R.string.lib_all to null, R.string.lib_video to FileKind.VIDEO, R.string.lib_audio to FileKind.AUDIO,
++            R.string.lib_images to FileKind.IMAGE, R.string.lib_other to FileKind.OTHER)
++        val entries = mutableListOf<GlassMenu.Entry>()
++        for ((r, k) in kinds) entries += GlassMenu.Entry(R.drawable.ic_file,
++            context.getString(r) + " " + filter(items, k).size, false, filter == k) { filter = k; showTrash = false; render() }
++        val orders = listOf(R.string.sort_newest, R.string.sort_name, R.string.sort_size, R.string.sort_type, R.string.sort_oldest)
++        orders.forEachIndexed { i, r ->
++            entries += GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.lib_sort) + ": " + context.getString(r), false,
++                Sort.values()[i] == sort) { sort = Sort.values()[i]; render() }
+         }
++        GlassMenu.show(context, context.getString(R.string.lib_sort), entries)
+     }
+ 
+     private fun sectionHeader(title: String, count: Int, key: String, dp: Float, primary: Int): View =
+@@ -1938,8 +1995,147 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         return row
+     }
+ 
++    /** "13:29" or "1:02:03" from milliseconds. */
++    private fun clockText(ms: Long): String {
++        val t = ms / 1000
++        return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%02d:%02d".format(t / 60, t % 60)
++    }
++
++    /** "720P | 13:29" for a video or "05:22" for a song: from the media index when it knows, else read from the file off the main thread. */
++    private fun infoText(item: LibItem): String {
++        val video = item.kind == FileKind.VIDEO
++        if (item.durMs > 0) return (if (video && item.vh > 0) "${item.vh}P | " else "") + clockText(item.durMs)
++        if (video) return videoInfo(item)
++        val k = "a|" + item.uri.toString() + "|" + item.size
++        metaCache[k]?.let { return it }
++        val r = android.media.MediaMetadataRetriever()
++        var out = ""
++        try {
++            r.setDataSource(context, item.uri)
++            val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
++            if (d > 0) out = clockText(d)
++        } catch (_: Exception) {
++        } finally { try { r.release() } catch (_: Exception) {} }
++        metaCache[k] = out
++        return out
++    }
++
++    /** Downloads page row, laid out like the reference list: no card. A video shows its picture; a song shows a vinyl disc
++     *  with its cover picture inside. Then the name (two lines), quality / length / size, and the three-dot menu. */
++    private fun refRow(item: LibItem, dp: Float, sub: Int): View {
++        fun px(n: Int) = (n * dp).toInt()
++        val video = item.kind == FileKind.VIDEO
++        val row = LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++            setPadding(px(16), px(8), px(6), px(8))
++            isClickable = true; isFocusable = true
++            layoutParams = LinearLayout.LayoutParams(-1, -2)
++            setOnClickListener {
++                if (selecting) toggleSelected(item)
++                else if (showTrash) Toast.makeText(context, R.string.lib_trash_hint, Toast.LENGTH_SHORT).show() else open(item)
++            }
++            setOnLongClickListener {
++                if (selecting) toggleSelected(item) else { selecting = true; selected.clear(); selected.add(item.uri.toString()); render() }
++                true
++            }
++        }
++        val tile = FrameLayout(context).apply {
++            background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(if (video) 0x33808080 else 0xFF241F1C.toInt()) }
++            clipToOutline = true
++        }
++        if (video) {
++            tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_play); setColorFilter(0x88FFFFFF.toInt()) },
++                FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER))
++            loadArt(tile) {
++                val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(240, 240), null) } catch (_: Exception) { null }
++                if (bmp != null) ui.post {
++                    tile.removeAllViews()
++                    tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
++                        FrameLayout.LayoutParams(-1, -1))
++                }
++            }
++        } else {
++            val disc = FrameLayout(context).apply {
++                background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL; setColor(0xFF0C0B0A.toInt()); setStroke(px(2), 0xFF3A3532.toInt())
++                }
++            }
++            // Fine groove rings so the black part reads as a record.
++            for (inset in intArrayOf(7, 12)) disc.addView(View(context).apply {
++                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x00000000); setStroke(1, 0x22FFFFFF) }
++            }, FrameLayout.LayoutParams(px(74 - 2 * inset), px(74 - 2 * inset), Gravity.CENTER))
++            val inner = FrameLayout(context).apply {
++                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2A2320.toInt()) }
++                clipToOutline = true
++                outlineProvider = object : android.view.ViewOutlineProvider() {
++                    override fun getOutline(v: View, o: android.graphics.Outline) { o.setOval(0, 0, v.width, v.height) }
++                }
++                addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xCCFFFFFF.toInt()) },
++                    FrameLayout.LayoutParams(px(18), px(18), Gravity.CENTER))
++            }
++            disc.addView(inner, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
++            tile.addView(disc, FrameLayout.LayoutParams(px(74), px(74), Gravity.CENTER))
++            loadArt(tile) {
++                val bmp = Covers.loadCover(context, item.uri, item.name, 200)
++                if (bmp != null) ui.post {
++                    inner.removeAllViews()
++                    inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
++                        FrameLayout.LayoutParams(-1, -1))
++                }
++            }
++        }
++        row.addView(tile, LinearLayout.LayoutParams(px(82), px(82)))
++        val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
++        col.addView(TextView(context).apply {
++            text = item.name.substringBeforeLast('.', item.name); maxLines = 2; textSize = 15f
++            setTextColor(Ui.primaryText(context))
++            ellipsize = android.text.TextUtils.TruncateAt.END
++            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
++        })
++        val meta = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++        meta.addView(ImageView(context).apply {
++            setImageResource(if (video) R.drawable.ic_play else R.drawable.ic_note); setColorFilter(sub)
++            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++        }, LinearLayout.LayoutParams(px(14), px(14)).apply { marginEnd = px(6) })
++        val size = humanSize(item.size)
++        val metaTv = TextView(context).apply { textSize = 12.5f; setTextColor(sub); maxLines = 1; text = size }
++        meta.addView(metaTv)
++        val key = (if (item.durMs > 0 || video) "" else "a|") + item.uri.toString() + "|" + item.size
++        val known = if (item.durMs > 0) infoText(item) else metaCache[key]
++        if (known != null) metaTv.text = if (known.isEmpty()) size else "$known  |  $size"
++        else whenAttached(metaTv) {
++            artPool.execute { val t = infoText(item); ui.post { metaTv.text = if (t.isEmpty()) size else "$t  |  $size" } }
++        }
++        col.addView(meta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(6) })
++        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
++        val more = ImageView(context).apply {
++            setImageResource(R.drawable.ic_more); setColorFilter(sub)
++            contentDescription = context.getString(R.string.lib_delete)
++            setPadding(px(8), px(8), px(8), px(8))
++            setOnClickListener { itemMenu(item) }
++        }
++        if (selecting) {
++            more.setOnClickListener { toggleSelected(item) }
++            more.setPadding(px(9), px(9), px(9), px(9))
++            more.setColorFilter(Ui.ink(context))
++            val paint: (Boolean) -> Unit = { on ->
++                more.background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL
++                    if (on) setColor(Ui.gold(context)) else { setColor(0x00000000); setStroke(px(1), sub) }
++                }
++                if (on) more.setImageResource(R.drawable.ic_check) else more.setImageDrawable(null)
++                row.setBackgroundColor(if (on) Ui.alpha(Ui.gold(context), 0x33) else 0x00000000)
++            }
++            paint(item.uri.toString() in selected)
++            rowRefs[item.uri.toString()] = paint
++        }
++        row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
++        return row
++    }
++
+     private fun rowFor(item: LibItem, dp: Float, sub: Int): View {
+         fun px(n: Int) = (n * dp).toInt()
++        if (!hub && (item.kind == FileKind.VIDEO || item.kind == FileKind.AUDIO)) return refRow(item, dp, sub)
+         val flat = pendFlat && item.kind == FileKind.AUDIO
+         val playingNow = flat && (PlaybackBridge.queueUris.getOrNull(PlaybackBridge.queueIdx) == item.uri.toString())
+         val card = MaterialCardView(context).apply {
+@@ -1992,8 +2188,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                     FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
+             }
+             tile.addView(inner, FrameLayout.LayoutParams(px(38), px(38), Gravity.CENTER))
+-            artPool.execute {
+-                if (!tile.isAttachedToWindow) return@execute
++            loadArt(tile) {
+                 val bmp = Covers.loadCover(context, item.uri, item.name, 160)
+                 if (bmp != null) ui.post {
+                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+@@ -2004,8 +2199,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         if (item.kind == FileKind.VIDEO || item.kind == FileKind.IMAGE) {
+             // Real preview picture from the system (video frame or image), loaded off the main thread.
+             tile.clipToOutline = true
+-            artPool.execute {
+-                if (!tile.isAttachedToWindow) return@execute
++            loadArt(tile) {
+                 val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
+                 if (bmp != null) ui.post {
+                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 40ad4c8..5d5711d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -759,6 +759,7 @@ class MainActivity : AppCompatActivity() {
+         // normal entry through the bottom bar so highlight and page logic stay in one place.
+         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
+             host.pages = tabPages
++            host.innerHandles = { idx, p -> idx == 2 && playerHub?.hubHasNeighbor(p) == true }
+             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
+         }
+         buildMiniBar()
+diff --git a/android/app/src/main/java/com/vidgrab/app/PagerHost.kt b/android/app/src/main/java/com/vidgrab/app/PagerHost.kt
+index 0423da9..f496710 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PagerHost.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PagerHost.kt
+@@ -18,7 +18,10 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
+     var pages: List<View> = emptyList()
+     var current = 0
+     var swipeEnabled = true
+-    var onSettle: ((Int) -> Unit)? = null   // runs the tab's normal entry actions after the move
++    var onSettle: ((Int) -> Unit)? = null
++    /** Asked with (current page, finger side +1 = left / -1 = right): true when that page still has an inner page to move to,
++     *  so this host must leave the drag alone. Decided here from state, not from a flag the child sets mid-drag. */
++    var innerHandles: ((Int, Int) -> Boolean)? = null   // runs the tab's normal entry actions after the move
+ 
+     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+     private var downX = 0f
+@@ -43,6 +46,7 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
+                     if (abs(dx) > slop && abs(dx) > abs(dy) * 1.3f) {
+                         val p = if (dx < 0) 1 else -1           // finger left reveals the page on the right
+                         val d = if (rtl) -p else p
++                        if (innerHandles?.invoke(current, p) == true) return super.onInterceptTouchEvent(ev)
+                         if (current + d in pages.indices) {
+                             dragging = true; delta = d; phys = p
+                             return true
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 886ec3d..4c30c5d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -918,9 +918,34 @@ class PlayerActivity : AppCompatActivity() {
+         iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
+         iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
+         root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(392); marginEnd = px(28) })
++        iconRowView = iconRow
+         refreshHeart()
+     }
+ 
++    private var iconRowView: View? = null
++    private var lyricsOn = false
++
++    /** Keeps the lyrics sheet (and heart / more, which sit on its bottom edge) above the real height of the controls panel. */
++    private fun fitLyrics() {
++        val panel = panelRef ?: return
++        val sh = lyricSheetBox ?: return
++        if (panel.height <= 0) return
++        val bottom = panel.height + px(28) + px(10)
++        (sh.layoutParams as? FrameLayout.LayoutParams)?.let {
++            if (it.bottomMargin != bottom) { it.bottomMargin = bottom; sh.layoutParams = it }
++        }
++        val row = iconRowView ?: return
++        (row.layoutParams as? FrameLayout.LayoutParams)?.let {
++            val lyr = lyricsOn
++            val g = if (lyr) Gravity.END or Gravity.BOTTOM else Gravity.END or Gravity.TOP
++            val bm = if (lyr) bottom + px(18) else 0
++            val tm = if (lyr) 0 else px(392)
++            if (it.gravity != g || it.bottomMargin != bm || it.topMargin != tm) {
++                it.gravity = g; it.bottomMargin = bm; it.topMargin = tm; row.layoutParams = it
++            }
++        }
++    }
++
+     private var lyricHead: View? = null
+     private var lyricHeadTitle: TextView? = null
+     private var lyricHeadSub: TextView? = null
+@@ -1974,10 +1999,14 @@ class PlayerActivity : AppCompatActivity() {
+                     val show = sh.visibility != View.VISIBLE
+                     coverBox?.visibility = if (show) View.GONE else View.VISIBLE
+                     titleTv?.visibility = if (show) View.GONE else View.VISIBLE
++                    // The compact lyrics header replaces the top bar; keeping both drew the title twice.
++                    top.visibility = if (show) View.GONE else View.VISIBLE
+                     text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
+                     lyricIdx = -1
+                     val headView = lyricHead
+                     headView?.animate()?.cancel(); sh.animate().cancel()
++                    lyricsOn = show
++                    fitLyrics()
+                     if (show) {
+                         headView?.visibility = View.VISIBLE
+                         headView?.alpha = 0f; headView?.translationY = px(14).toFloat()
+@@ -2010,6 +2039,7 @@ class PlayerActivity : AppCompatActivity() {
+         root.addView(panel, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+             .apply { setMargins(px(14), 0, px(14), px(28)) })
+         panelRef = panel
++        panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
+         fitPanel()
+ 
+         var dragging = false
+diff --git a/android/app/src/main/res/drawable/ic_filter.xml b/android/app/src/main/res/drawable/ic_filter.xml
+new file mode 100644
+index 0000000..6a630a8
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_filter.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="M4.25,5.61C6.27,8.2 10,13 10,13v6c0,0.55 0.45,1 1,1h2c0.55,0 1,-0.45 1,-1v-6c0,0 3.72,-4.8 5.74,-7.39C20.25,4.95 19.78,4 18.95,4H5.04C4.21,4 3.74,4.95 4.25,5.61z"/></vector>
+diff --git a/android/app/src/main/res/drawable/ic_trash.xml b/android/app/src/main/res/drawable/ic_trash.xml
+new file mode 100644
+index 0000000..b1f493d
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_trash.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM8,9h8v10H8V9zM15.5,4l-1,-1h-5l-1,1H5v2h14V4z"/></vector>

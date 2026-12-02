@@ -25,8 +25,41 @@ object PlaybackBridge {
     @Volatile var queueUris: List<String> = emptyList()
     @Volatile var queueNames: List<String> = emptyList()
     @Volatile var queueIdx: Int = -1
+    /** The queue in its natural (list) order while shuffle has mixed it; shuffle off puts it back. Null when not mixed. */
+    @Volatile var naturalUris: List<String>? = null
+    @Volatile var naturalNames: List<String>? = null
+
+    fun markNatural(u: List<String>, n: List<String>) { if (naturalUris == null) { naturalUris = ArrayList(u); naturalNames = ArrayList(n) } }
+
+    /** Shuffle was switched off: the queue returns to its list order, keeping the playing song. False when nothing was mixed. */
+    fun restoreNatural(): Boolean {
+        val nu = naturalUris ?: return false
+        val nn = naturalNames ?: emptyList()
+        val cur = queueUris.getOrNull(queueIdx)
+        naturalUris = null; naturalNames = null
+        queueUris = nu; queueNames = nn
+        queueIdx = if (cur == null) 0 else nu.indexOf(cur).coerceAtLeast(0)
+        return true
+    }
+
+    /** Appends songs to the end of the queue (songs already in it are skipped). Returns how many were added. */
+    fun addToQueue(u: List<String>, n: List<String>): Int {
+        val have = queueUris.toHashSet()
+        val au = ArrayList<String>(); val an = ArrayList<String>()
+        for (i in u.indices) if (u[i] !in have && u[i] !in au) { au.add(u[i]); an.add(n.getOrNull(i) ?: "") }
+        if (au.isEmpty()) return 0
+        val names = ArrayList(queueNames); while (names.size < queueUris.size) names.add("")
+        queueNames = names + an
+        queueUris = queueUris + au
+        naturalUris?.let { naturalUris = it + au; naturalNames = (naturalNames ?: emptyList()) + an }
+        return au.size
+    }
     /** True while the full player screen is open; it then handles "next song" itself. */
     @Volatile var screenOpen: Boolean = false
+    /** The player screen that currently owns [screenOpen]; an older screen being destroyed must not clear it. */
+    @Volatile var screenOwner: Any? = null
+    /** True while the background service is running (it follows the shared player by itself, so nobody needs to restart it). */
+    @Volatile var serviceUp: Boolean = false
     /** Listeners the open player screen attached to the shared player; removed when that screen is recreated. */
     val screenListeners = java.util.concurrent.CopyOnWriteArrayList<androidx.media3.common.Player.Listener>()
 
@@ -79,6 +112,8 @@ object PlayQueue {
         val m = mode(c)
         if (m == 2) {
             if (queue.size < 2) return -1
+            // The player already mixed this queue (the list the user sees): Next follows that order, wrapping at the end.
+            if (PlaybackBridge.naturalUris != null && queue === PlaybackBridge.queueUris) return if (idx + 1 < queue.size) idx + 1 else 0
             if (leftFor !== queue || left.isEmpty()) { leftFor = queue; left.clear(); left.addAll(queue.indices.filter { it != idx }.shuffled()) }
             return left.removeAt(0)
         }
@@ -164,6 +199,7 @@ class PlaybackService : Service() {
         PlaybackBridge.title = label
         PlaybackBridge.uri = q[i]
         PlaybackBridge.queueIdx = i
+        PlayCounts.bump(this, q[i])
         p.setMediaItem(if (PlaybackBridge.kind == FileKind.VIDEO.name) SubFiles.mediaItem(this, Uri.parse(q[i]), label)
             else MediaItem.fromUri(Uri.parse(q[i])))
         p.prepare()
@@ -247,6 +283,7 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Notifs.ensureChannel(this)
+        PlaybackBridge.serviceUp = true
         val p = PlaybackBridge.player
         // Android requires startForeground soon after the service starts, so call it first.
         val first = try { notification(p) } catch (_: Exception) {
@@ -274,6 +311,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        PlaybackBridge.serviceUp = false
         attached?.removeListener(listener)
         attached = null
         session?.release()

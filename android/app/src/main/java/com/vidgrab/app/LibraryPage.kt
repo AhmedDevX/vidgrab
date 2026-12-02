@@ -216,6 +216,134 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var hubView = HubView.AUDIO
     private var openKey: String? = null
     private var videoShuffle: List<LibItem>? = null
+
+    private fun hubSortOf(video: Boolean): HubSort {
+        val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+        val n = sp.getString(if (video) "hub_sort_video" else "hub_sort_audio", null)
+        val m = HubSort.values().firstOrNull { it.name == n } ?: (if (video) HubSort.RANDOM else HubSort.NEWEST)
+        return if (!video && m == HubSort.RANDOM) HubSort.NEWEST else m
+    }
+
+    private fun hubSortLabel(m: HubSort) = context.getString(when (m) {
+        HubSort.NEWEST -> R.string.sort_newest; HubSort.OLDEST -> R.string.sort_oldest
+        HubSort.NAME -> R.string.sort_name; HubSort.NAME_REV -> R.string.sort_name_rev
+        HubSort.SIZE -> R.string.sort_size; HubSort.SIZE_REV -> R.string.sort_size_rev
+        HubSort.DUR -> R.string.sort_dur; HubSort.DUR_REV -> R.string.sort_dur_rev; HubSort.CUSTOM -> R.string.sort_custom
+        HubSort.PLAYS -> R.string.sort_plays; HubSort.PLAYS_REV -> R.string.sort_plays_rev
+        HubSort.TYPE -> R.string.sort_ext; HubSort.TYPE_REV -> R.string.sort_ext_rev
+        HubSort.RANDOM -> R.string.sort_random })
+
+    private fun myOrderKey(video: Boolean) = if (video) "my_order_video" else "my_order_audio"
+
+    private fun loadMyOrder(video: Boolean): List<String> =
+        (context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getString(myOrderKey(video), "") ?: "")
+            .split('\n').filter { it.isNotEmpty() }
+
+    /** The files of a Songs / Videos page in the order its sort button says. */
+    private fun hubOrdered(files: List<LibItem>, video: Boolean): List<LibItem> {
+        val m = hubSortOf(video)
+        if (m == HubSort.PLAYS || m == HubSort.PLAYS_REV) {
+            val c = PlayCounts.all(context)
+            val byCount = compareBy<LibItem> { c[it.uri.toString()] ?: 0 }
+            return files.sortedWith((if (m == HubSort.PLAYS) byCount.reversed() else byCount).thenByDescending { it.addedSec })
+        }
+        return if (m == HubSort.CUSTOM) customSorted(files, loadMyOrder(video)) else hubSorted(files, m)
+    }
+
+    /** Sort button > My order: a glass list with a drag handle on every song or video. The order is saved as you drop. */
+    private fun arrangeDialog(video: Boolean) {
+        val dp = context.resources.displayMetrics.density
+        val files = items.filter { it.kind == (if (video) FileKind.VIDEO else FileKind.AUDIO) }
+        val cur = customSorted(files, loadMyOrder(video)).toMutableList()
+        val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+        fun save() { sp.edit().putString(myOrderKey(video), cur.joinToString("\n") { it.uri.toString() }).apply() }
+        val rv = androidx.recyclerview.widget.RecyclerView(context).apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context); overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        lateinit var touch: androidx.recyclerview.widget.ItemTouchHelper
+        class VH(v: View, val t: TextView, val handle: ImageView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
+        val ad = object : androidx.recyclerview.widget.RecyclerView.Adapter<VH>() {
+            override fun getItemCount() = cur.size
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+                val t = TextView(context).apply {
+                    textSize = 14.5f; maxLines = 1; setTextColor(Color.WHITE)
+                    ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }
+                val handle = ImageView(context).apply {
+                    setImageResource(R.drawable.ic_order); setColorFilter(Ui.gold(context))
+                    setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                    contentDescription = context.getString(R.string.arrange_handle)
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                row.addView(handle, LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt()))
+                row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (4 * dp).toInt() })
+                return VH(row, t, handle)
+            }
+            override fun onBindViewHolder(h: VH, pos: Int) {
+                h.t.text = cur[pos].name
+                h.handle.setOnTouchListener { _, e ->
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) touch.startDrag(h)
+                    false
+                }
+            }
+        }
+        touch = androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+            androidx.recyclerview.widget.ItemTouchHelper.UP or androidx.recyclerview.widget.ItemTouchHelper.DOWN, 0) {
+            override fun isLongPressDragEnabled() = false
+            override fun onMove(r: androidx.recyclerview.widget.RecyclerView, vh: androidx.recyclerview.widget.RecyclerView.ViewHolder, t: androidx.recyclerview.widget.RecyclerView.ViewHolder): Boolean {
+                val a = vh.bindingAdapterPosition; val b = t.bindingAdapterPosition
+                if (a < 0 || b < 0) return false
+                cur.add(b, cur.removeAt(a)); ad.notifyItemMoved(a, b)
+                return true
+            }
+            override fun onSwiped(vh: androidx.recyclerview.widget.RecyclerView.ViewHolder, direction: Int) {}
+            override fun clearView(r: androidx.recyclerview.widget.RecyclerView, vh: androidx.recyclerview.widget.RecyclerView.ViewHolder) {
+                super.clearView(r, vh); save()
+            }
+        })
+        rv.adapter = ad
+        touch.attachToRecyclerView(rv)
+        val parts = GlassDialog.build(context, context.getString(R.string.sort_custom), context.getString(R.string.arrange_hint),
+            context.getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(rv, LinearLayout.LayoutParams(-1, (340 * dp).toInt()))
+        parts.dialog.setOnDismissListener { save(); render() }
+        parts.dialog.show()
+    }
+
+    /** Glass sort button for the top of the Songs and Videos pages. */
+    private var hubSortBtn: ImageView? = null
+
+    /** One sort icon beside the "Player" title. Its menu lists Date, Size, Length, Type (and Name, Mixed, My order);
+     *  choosing the option that is already active flips its direction. Songs and Videos keep their own choice. */
+    private fun showHubSortMenu(video: Boolean) {
+        val cur = hubSortOf(video)
+        val groups = mutableListOf(
+            listOf(HubSort.NEWEST, HubSort.OLDEST), listOf(HubSort.SIZE, HubSort.SIZE_REV),
+            listOf(HubSort.DUR, HubSort.DUR_REV), listOf(HubSort.PLAYS, HubSort.PLAYS_REV), listOf(HubSort.TYPE, HubSort.TYPE_REV),
+            listOf(HubSort.NAME, HubSort.NAME_REV), listOf(HubSort.CUSTOM))
+        if (video) groups.add(listOf(HubSort.RANDOM))
+        fun arrowOf(m: HubSort): String? = when (m) {
+            HubSort.NEWEST, HubSort.SIZE, HubSort.DUR, HubSort.PLAYS, HubSort.TYPE_REV, HubSort.NAME_REV -> "\u2193"
+            HubSort.OLDEST, HubSort.SIZE_REV, HubSort.DUR_REV, HubSort.PLAYS_REV, HubSort.TYPE, HubSort.NAME -> "\u2191"
+            else -> null
+        }
+        GlassMenu.showSheet(context, context.getString(if (video) R.string.sort_title_videos else R.string.sort_title_songs), groups.map { g ->
+            val active = cur in g
+            val shown = if (active) cur else g[0]
+            GlassMenu.SheetRow(hubSortLabel(shown), active, arrowOf(shown)) {
+                val next = if (active && g.size > 1) g[(g.indexOf(cur) + 1) % g.size] else g[0]
+                context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
+                    .putString(if (video) "hub_sort_video" else "hub_sort_audio", next.name).apply()
+                if (next == HubSort.RANDOM) { videoShuffle = null; videoShuffleSrc = null }
+                render()
+                if (next == HubSort.CUSTOM && !active) arrangeDialog(video)
+            }
+        })
+    }
     private var videoShuffleSrc: List<LibItem>? = null
     private val hubChips = mutableListOf<Triple<Button, HubView, Int>>()   // accent 0 = round filter chip
     private var miniBar: LinearLayout? = null
@@ -270,6 +398,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     enum class Sort { NEWEST, NAME, SIZE, TYPE, OLDEST, ARTIST, ALBUM, TOPIC }
 
+    /** Order of the Songs and Videos pages (the sort button next to Shuffle all / the video count). RANDOM is Videos only. */
+    enum class HubSort { NEWEST, OLDEST, NAME, NAME_REV, SIZE, SIZE_REV, DUR, DUR_REV, TYPE, TYPE_REV, PLAYS, PLAYS_REV, CUSTOM, RANDOM }
+
     companion object {
         /** Filter helper, kept pure for tests. */
         fun filter(all: List<LibItem>, kind: FileKind?): List<LibItem> =
@@ -285,6 +416,34 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             FileKind.VIDEO -> if (rev) 0 else 1
             FileKind.IMAGE -> 2
             FileKind.OTHER -> 3
+        }
+
+        fun extOf(it: LibItem): String = it.name.substringAfterLast('.', "").lowercase()
+
+        /** Pure helper for the Songs / Videos sort button. Files whose length is not known yet always go last. */
+        fun hubSorted(all: List<LibItem>, m: HubSort): List<LibItem> = when (m) {
+            HubSort.NEWEST -> all.sortedByDescending { it.addedSec }
+            HubSort.OLDEST -> all.sortedBy { it.addedSec }
+            HubSort.NAME -> all.sortedBy { it.name.lowercase() }
+            HubSort.NAME_REV -> all.sortedByDescending { it.name.lowercase() }
+            HubSort.SIZE -> all.sortedByDescending { it.size }
+            HubSort.SIZE_REV -> all.sortedBy { it.size }
+            HubSort.DUR -> all.sortedWith(compareByDescending<LibItem> { it.durMs > 0 }.thenByDescending { it.durMs })
+            HubSort.DUR_REV -> all.sortedWith(compareByDescending<LibItem> { it.durMs > 0 }.thenBy { it.durMs })
+            HubSort.TYPE -> all.sortedWith(compareBy<LibItem> { extOf(it) }.thenBy { it.name.lowercase() })
+            HubSort.TYPE_REV -> all.sortedWith(compareByDescending<LibItem> { extOf(it) }.thenBy { it.name.lowercase() })
+            HubSort.PLAYS -> all
+            HubSort.PLAYS_REV -> all
+            HubSort.RANDOM -> all
+            HubSort.CUSTOM -> all
+        }
+
+        /** "My order": files in the order the user arranged. Files not arranged yet (new downloads) come first, newest first. */
+        fun customSorted(all: List<LibItem>, order: List<String>): List<LibItem> {
+            val pos = HashMap<String, Int>(order.size * 2)
+            order.forEachIndexed { i, u -> pos[u] = i }
+            val (known, fresh) = all.partition { pos.containsKey(it.uri.toString()) }
+            return fresh.sortedByDescending { it.addedSec } + known.sortedBy { pos[it.uri.toString()] ?: 0 }
         }
 
         fun sorted(all: List<LibItem>, sort: Sort, rev: Boolean = false): List<LibItem> = when (sort) {
@@ -414,7 +573,19 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val searchLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0) }
         if (hub) {
-            root.addView(titleTv); root.addView(searchEdit, searchLp)
+            val sortBtn = ImageView(context).apply {
+                setImageResource(R.drawable.ic_filter); setColorFilter(Ui.gold(context))
+                val pd = (10 * dp).toInt(); setPadding(pd, pd, pd, pd)
+                contentDescription = context.getString(R.string.lib_sort); visibility = View.GONE
+                isClickable = true; isFocusable = true
+                setOnClickListener { showHubSortMenu(hubView == HubView.VIDEO) }
+                Press.apply(this)
+            }
+            hubSortBtn = sortBtn
+            val titleRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            titleRow.addView(titleTv, LinearLayout.LayoutParams(-2, -2))
+            titleRow.addView(sortBtn, LinearLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt()).apply { topMargin = (10 * dp).toInt(); marginStart = (4 * dp).toInt() })
+            root.addView(titleRow); root.addView(searchEdit, searchLp)
         } else {
             // Downloads page, like the reference: a plain title with two small icons (sort / filter and trash); the search box stays
             // where it was. Type filter and sorting live behind the sort icon.
@@ -474,6 +645,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // classification he asked for: the app sorts the videos and songs into topic folders itself.
             val defsHub = listOf(
                 Triple(HubView.VIDEO, R.string.hub_page_videos, 0), Triple(HubView.AUDIO, R.string.hub_songs, 0),
+                Triple(HubView.FAVS, R.string.lib_favorites, 0xFFE0708A.toInt()),
                 Triple(HubView.PLAYLISTS, R.string.lib_playlists, 0xFF58B8AC.toInt()),
                 Triple(HubView.TOPICS, R.string.hub_folders, 0xFFA48BE0.toInt()),
                 Triple(HubView.ARTISTS, R.string.hub_artists, 0xFFE58C6A.toInt()),
@@ -593,6 +765,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selShare = selBtn(R.string.menu_share) { shareSelected() }
         selExport = selBtn(R.string.export_do) { exportSelectedNow() }.apply { visibility = View.GONE }
         selAddPl = selBtn(R.string.pl_add_to) { addSelectedToPlaylist() }
+        val selQueue = selBtn(R.string.queue_add) { addSelectedToQueue() }
         selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
             setTextColor(0xFFF1E3CC.toInt())
@@ -609,7 +782,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
         selMore = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        for (b in listOf(selAddPl, selFav))
+        for (b in listOf(selQueue, selAddPl, selFav))
             selMore.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
         selBar.addView(selMore, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
         selRemovePl = selBtn(R.string.pl_remove) { removeSelectedFromPlaylist() }.apply { visibility = View.GONE }
@@ -1163,6 +1336,34 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     /** Selection bar: add every selected file to one playlist (existing or a new one). */
+    /** Selection bar: put the selected songs at the end of the playing queue, or start playing them when nothing is playing. */
+    private fun addSelectedToQueue() {
+        val songs = shownNow.filter { it.kind == FileKind.AUDIO && it.uri.toString() in selected }
+            .ifEmpty { selectedItems().filter { it.kind == FileKind.AUDIO } }
+        queueSongs(songs)
+        selecting = false; exportMode = false; selected.clear(); render()
+    }
+
+    private fun queueSongs(songs: List<LibItem>) {
+        if (songs.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
+        val u = songs.map { it.uri.toString() }; val n = songs.map { it.name }
+        if (PlaybackBridge.player != null && PlaybackBridge.kind == FileKind.AUDIO.name && PlaybackBridge.queueUris.isNotEmpty()) {
+            val added = PlaybackBridge.addToQueue(u, n)
+            Toast.makeText(context, if (added > 0) context.getString(R.string.queue_added, added) else context.getString(R.string.queue_already), Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Nothing is playing: start these songs as the queue.
+        context.startActivity(Intent(context, PlayerActivity::class.java)
+            .setData(songs[0].uri)
+            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(u))
+            .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_NAMES, ArrayList(n))
+            .putExtra(PlayerActivity.EXTRA_QUEUE_INDEX, 0)
+            .putExtra(PlayerActivity.EXTRA_KIND, FileKind.AUDIO.name)
+            .putExtra(PlayerActivity.EXTRA_NAME, songs[0].name)
+            .putExtra(PlayerActivity.EXTRA_MIME, songs[0].mime))
+        Toast.makeText(context, context.getString(R.string.queue_started, songs.size), Toast.LENGTH_SHORT).show()
+    }
+
     private fun addSelectedToPlaylist() {
         val files = selectedItems().filter { !showTrash }
         if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
@@ -1257,6 +1458,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val video = base.filter { it.kind == FileKind.VIDEO }
         // Chips: round for plain lists (Videos, Songs), tinted squares for collections.
         for ((b, v, _) in hubChips) styleHubChip(b, v == hubView, dp, v == HubView.VIDEO)
+        hubSortBtn?.visibility = if (hubView == HubView.AUDIO || hubView == HubView.VIDEO) View.VISIBLE else View.GONE
         hubChips.firstOrNull { it.second == hubView }?.first?.let { cur ->
             (typeBar as? HorizontalScrollView)?.post {
                 (typeBar as HorizontalScrollView).smoothScrollTo((cur.left - 24 * dp).toInt().coerceAtLeast(0), 0)
@@ -1285,9 +1487,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         fun rows(files: List<LibItem>, emptyMsg: Int, grid: Boolean = false, flat: Boolean = false) {
             shownNow = files
             if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
-            else if (grid) list.addView(TextView(context).apply {
-                text = context.getString(R.string.vid_count_n, files.size); textSize = 14f; setTextColor(sub)
-                setPadding(px(18), px(6), px(18), px(10))
+            else if (grid) list.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(18), px(6), px(16), px(10))
+                addView(TextView(context).apply {
+                    text = context.getString(R.string.vid_count_n, files.size); textSize = 14f; setTextColor(sub)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
             })
             addRowsChunked(files, dp, sub, grid, flat)
         }
@@ -1314,13 +1519,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
         when (hubView) {
             HubView.AUDIO -> {
-                val songsNow = sorted(audio, Sort.NEWEST)
+                val songsNow = hubOrdered(audio, false)
                 if (songsNow.isNotEmpty()) list.addView(shuffleAllRow(dp, songsNow))
                 rows(songsNow, R.string.lib_empty, false, true)
             }
             HubView.VIDEO -> {
-                if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
-                rows(videoShuffle ?: video, R.string.lib_empty, true)
+                val vm = hubSortOf(true)
+                if (vm == HubSort.RANDOM) {
+                    if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
+                    rows(videoShuffle ?: video, R.string.lib_empty, true)
+                } else rows(hubOrdered(video, true), R.string.lib_empty, true)
             }
             HubView.FAVS -> rows(sorted(base.filter { it.kind == FileKind.AUDIO && it.uri.toString() in favs }, Sort.NEWEST), R.string.lib_fav_empty)
             HubView.SHORTS -> {
@@ -1990,15 +2198,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             contentDescription = context.getString(R.string.song_options)
             setOnClickListener { itemMenu(item) }
         }, FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(0, px(6), px(6), 0) })
+        if (!selecting) thumb.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_play); setColorFilter(Color.WHITE); setPadding(px(7), px(7), px(7), px(7))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x66FFFFFF) }
+            contentDescription = context.getString(R.string.vid_preview)
+            setOnClickListener { previewVideo(item) }
+        }, FrameLayout.LayoutParams(px(34), px(34), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6), px(6)) })
         col.addView(thumb, LinearLayout.LayoutParams(cw, (cw * 9 / 16f).toInt()))
         col.addView(TextView(context).apply {
             text = item.name; maxLines = 1; textSize = 14.5f; paint.isFakeBoldText = true
             setTextColor(Ui.primaryText(context)); ellipsize = android.text.TextUtils.TruncateAt.END
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
-        val metaTv = TextView(context).apply { textSize = 12f; setTextColor(sub); maxLines = 1; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
-        metaCache[key]?.let { metaTv.text = it } ?: artPool.execute { val t = videoInfo(item); ui.post { metaTv.text = t } }
-        col.addView(metaTv, LinearLayout.LayoutParams(-1, -2))
+        // Quality and length sit on the picture as two small chips (bottom-left), like the reference.
+        val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        fun fillChips(t: String) {
+            chipRow.removeAllViews()
+            for (part in t.split(" | ").filter { it.isNotBlank() }) chipRow.addView(TextView(context).apply {
+                text = part; textSize = 11f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
+                setPadding(px(7), px(2), px(7), px(2))
+                background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(0x99000000.toInt()) }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(4) })
+        }
+        thumb.addView(chipRow, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(px(6), 0, 0, px(6)) })
+        metaCache[key]?.let { fillChips(it) } ?: artPool.execute { val t = videoInfo(item); ui.post { fillChips(t) } }
         val paint: (Boolean) -> Unit = { on ->
             tick.visibility = if (on) View.VISIBLE else View.GONE
             thumb.alpha = if (on) 0.6f else 1f
@@ -2008,6 +2231,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         return col
     }
 
+    /** Quick look at a video: a muted clip from about a fifth in, looping, inside a glass card. "Open" goes to the full player. */
+    private fun previewVideo(item: LibItem) {
+        val vv = android.widget.VideoView(context)
+        val parts = GlassDialog.build(context, item.name, null,
+            context.getString(R.string.menu_open), { open(item) },
+            context.getString(R.string.prev_close), null,
+            positiveIcon = R.drawable.ic_play)
+        val box = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+        box.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        val h = (context.resources.displayMetrics.widthPixels * 0.9f * 0.78f * 9f / 16f).toInt()
+        parts.body.addView(box, LinearLayout.LayoutParams(-1, h))
+        vv.setOnPreparedListener { mp ->
+            try { mp.setVolume(0f, 0f); mp.isLooping = true } catch (_: Exception) {}
+            val d = try { vv.duration } catch (_: Exception) { 0 }
+            if (d > 10_000) vv.seekTo(d / 5)
+            vv.start()
+        }
+        vv.setOnErrorListener { _, _, _ -> Toast.makeText(context, R.string.lib_cannot_open, Toast.LENGTH_SHORT).show(); parts.dialog.dismiss(); true }
+        parts.dialog.setOnDismissListener { try { vv.stopPlayback() } catch (_: Exception) {} }
+        parts.dialog.show()
+        vv.setVideoURI(item.uri)
+    }
+
     /** The menu of one file (list row three-dot button or the grid's corner button). */
     private fun itemMenu(item: LibItem) {
                 val entries = if (showTrash) listOf(
@@ -2015,6 +2261,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
                 ) else listOf(
                     GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
+                ) + (if (item.kind == FileKind.AUDIO) listOf(
+                    GlassMenu.Entry(R.drawable.ic_queue_order, context.getString(R.string.queue_add)) { queueSongs(listOf(item)) },
+                ) else emptyList()) + listOf(
                     GlassMenu.Entry(R.drawable.ic_heart, context.getString(if (Favs.has(context, item.uri)) R.string.fav_remove else R.string.fav_add)) {
                         Favs.toggle(context, item.uri); render()
                     },
@@ -2043,14 +2292,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setOnClickListener {
                 context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit().putBoolean("loop_video", false)
                     .putBoolean("autoplay_next", true).putBoolean("play_shuffle", true).putBoolean("loop_all", false).apply()
-                open(songs.random())
+                open(songs.random(), true)
             }
             Press.apply(this)
         }
         row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(Ui.gold(context)) }, LinearLayout.LayoutParams(px(26), px(26)))
         row.addView(TextView(context).apply {
             text = context.getString(R.string.shuffle_all); textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
-        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(18) })
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(18) })
         return row
     }
 
@@ -2404,7 +2653,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
     }
 
-    private fun open(it: LibItem) {
+    private fun open(it: LibItem, shuffleStart: Boolean = false) {
         if (it.kind == FileKind.OTHER) {
             // No in-app viewer for arbitrary files: hand off, only on the user's tap.
             try {
@@ -2417,9 +2666,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         // Queue for "auto-play next": the videos in the order currently shown.
         // Songs: a fresh queue with the chosen song first and the other songs of this list (the open playlist, when inside one) in random order.
+        // A song tapped in the list plays the list as shown (the chosen sort); only "Shuffle all" starts a random order.
         val queue = if (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))
-            listOf(it) + shownNow.filter { v -> v.kind == FileKind.AUDIO && v.uri != it.uri }.shuffled()
+            (if (shuffleStart) listOf(it) + shownNow.filter { v -> v.kind == FileKind.AUDIO && v.uri != it.uri }.shuffled()
+                else shownNow.filter { v -> v.kind == FileKind.AUDIO })
         else if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == it.kind } else emptyList()
+        // Shuffle stays on only when the user asked for it just now; a plain tap plays the list in order.
+        if (!shuffleStart && queue.isNotEmpty()) context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
+            .putBoolean("play_shuffle", false).apply()
         context.startActivity(Intent(context, PlayerActivity::class.java)
             .setData(it.uri)
             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))

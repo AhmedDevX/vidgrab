@@ -1,0 +1,234 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 637dc7b..ab714cd 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.10
++- Player tab opens much faster: the file list is read in the background, a tab that is not on screen is not redrawn, and long lists draw their first rows at once and the rest while you scroll.
++- Selecting files no longer redraws the whole list on every tap, so every row responds the same way, and Select all is instant.
++- Add new card: the plus and its text are centred like the reference player.
++- Export copies the files you select (Select all or tap them), as described in the Export button.
++
+ ## v1.5.9
+ - Import moved from the Downloads page to the Player tab: a large glass Import button on the Videos page (video files), the Songs page (audio files) and the Playlists page (a shared playlist file).
+ - Export: a second large glass button on the Videos and Songs pages copies all your videos or songs into a folder you pick (a copy, nothing is moved or deleted).
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 8ba356c..943a7d9 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -66,6 +66,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     // Multi-select: long-press a row to start, tap rows to add or remove.
+     private var selecting = false
+     private val selected = linkedSetOf<String>()
++    /** Visual updater of every row currently on screen, by file address: lets a tap change one row without rebuilding the list. */
++    private val rowRefs = HashMap<String, (Boolean) -> Unit>()
+     private lateinit var selBar: LinearLayout
+     private val selCount = TextView(context)
+     private lateinit var selRestoreOrTrash: Button
+@@ -329,7 +331,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val btnAll = selBtn(R.string.sel_all) {
+             val all = shownNow.map { it.uri.toString() }
+             if (selected.containsAll(all)) selected.clear() else selected.addAll(all)
+-            render()
++            rowRefs.forEach { (k, f) -> f(k in selected) }
++            selCount.text = context.getString(R.string.sel_count, selected.size)
+         }
+         selRestoreOrTrash = selBtn(R.string.lib_delete, danger = false) { moveSelected() }
+         selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
+@@ -381,7 +384,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         root.addView(empty)
+         if (hub) buildProgressCard(dp)
+         // Player tab: a horizontal finger swipe on the page moves to the neighbouring page.
+-        val scroller: ScrollView = if (hub) SwipeScroll(context, dp) { d -> goPage(d) } else ScrollView(context)
++        val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }) { if (pendIdx < pendFiles.size) addMoreRows() } else ScrollView(context)
+         scroller.addView(list)
+         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+         if (hub) buildMiniPlayer(dp)
+@@ -391,10 +394,21 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     /** For tests and previews. */
+     fun setItems(list: List<LibItem>) { items = list; render() }
+ 
++    private var refreshGen = 0
++
++    /** Reads the file list off the main thread (the MediaStore query was blocking the UI), then redraws once.
++     *  A page that is not on screen only stores the new list; it is drawn when its tab opens (which calls refresh again). */
+     fun refresh() {
+-        items = try { query(context) } catch (_: Exception) { emptyList() }
+-        trashItems = try { query(context, trash = true) } catch (_: Exception) { emptyList() }
+-        render()
++        val gen = ++refreshGen
++        Thread {
++            val its = try { query(context) } catch (_: Exception) { emptyList() }
++            val tr = if (hub) emptyList() else try { query(context, trash = true) } catch (_: Exception) { emptyList() }
++            ui.post {
++                if (gen != refreshGen) return@post
++                items = its; trashItems = tr
++                if (root.isShown) render()
++            }
++        }.start()
+     }
+ 
+     private fun kindLabel(k: FileKind) = context.getString(when (k) {
+@@ -590,6 +604,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+         val first = files.firstOrNull()
+         if (first != null) artPool.execute {
++            if (!tile.isAttachedToWindow) return@execute
+             val bmp = try {
+                 when (first.kind) {
+                     FileKind.AUDIO -> Covers.loadCover(context, first.uri, first.name, 240)
+@@ -639,6 +654,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     }
+ 
+     private fun render() {
++        rowRefs.clear(); pendFiles = emptyList(); pendIdx = 0
+         val dp = context.resources.displayMetrics.density
+         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
+         val sub = MaterialColors.getColor(context,
+@@ -874,7 +890,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         fun rows(files: List<LibItem>, emptyMsg: Int) {
+             shownNow = files
+             if (files.isEmpty()) { empty.text = context.getString(emptyMsg); empty.visibility = View.VISIBLE }
+-            files.forEach { list.addView(rowFor(it, dp, sub)) }
++            addRowsChunked(files, dp, sub)
+         }
+         fun groupsScreen(groups: List<Group>, tile: Int, icon: Int) {
+             val open = openKey?.let { k -> groups.firstOrNull { it.key == k } }
+@@ -974,13 +990,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+             }
+             addCol.addView(TextView(context).apply {
+-                text = "+"; textSize = 44f; gravity = Gravity.CENTER
++                text = "+"; textSize = 44f; gravity = Gravity.CENTER; includeFontPadding = false
++                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                 setTextColor(Ui.secondaryText(context))
+-            })
++            }, LinearLayout.LayoutParams(-1, -2))
+             addCol.addView(TextView(context).apply {
+                 text = context.getString(R.string.pl_new); textSize = 14.5f; paint.isFakeBoldText = true
++                gravity = Gravity.CENTER; includeFontPadding = false
++                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                 setTextColor(Ui.secondaryText(context))
+-            })
++            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
+             addCard.addView(addCol, FrameLayout.LayoutParams(-1, -1))
+             list.addView(addCard)
+             list.addView(glassButton(dp, R.drawable.ic_inbox, R.string.import_playlist, R.string.import_playlist_sub, true) { onImportPlaylist?.invoke() }.apply {
+@@ -1021,7 +1040,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             text = context.getString(R.string.pl_empty_one); gravity = Gravity.CENTER; setTextColor(sub)
+             setPadding((24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt(), 0)
+         })
+-        songs.forEach { list.addView(rowFor(it, dp, sub)) }
++        addRowsChunked(songs, dp, sub)
++    }
++
++    private var pendFiles: List<LibItem> = emptyList()
++    private var pendIdx = 0
++    private var pendDp = 1f
++    private var pendSub = 0
++
++    /** Builds the first rows now and the rest as the list is scrolled near its end, so a library of
++     *  hundreds or thousands of files opens at once instead of building every row first. */
++    private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int) {
++        pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub
++        addMoreRows(30)
++    }
++
++    private fun addMoreRows(n: Int = 40) {
++        val end = minOf(pendFiles.size, pendIdx + n)
++        while (pendIdx < end) { list.addView(rowFor(pendFiles[pendIdx], pendDp, pendSub)); pendIdx++ }
+     }
+ 
+     // ---- mini-player (Player tab): controls the track that kept playing after the full player closed
+@@ -1298,14 +1334,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                 if (selecting) toggleSelected(item) else { selecting = true; selected.clear(); selected.add(item.uri.toString()); render() }
+                 true
+             }
+-            if (selecting && item.uri.toString() in selected) {
+-                strokeColor = 0xFFD9BC90.toInt(); strokeWidth = px(2)
+-                setCardBackgroundColor(0x33D9BC90)
+-            }
+             layoutParams = LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+             ).apply { setMargins(px(16), px(5), px(16), px(5)) }
+         }
++        val baseBg = card.cardBackgroundColor
++        val baseStroke = card.strokeColor
++        val baseStrokeW = card.strokeWidth
+         val row = LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+@@ -1326,6 +1361,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             // Cover art (saved thumbnail or embedded picture), loaded off the main thread.
+             tile.clipToOutline = true
+             artPool.execute {
++                if (!tile.isAttachedToWindow) return@execute
+                 val bmp = Covers.loadCover(context, item.uri, item.name, 160)
+                 if (bmp != null) ui.post {
+                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+@@ -1337,6 +1373,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             // Real preview picture from the system (video frame or image), loaded off the main thread.
+             tile.clipToOutline = true
+             artPool.execute {
++                if (!tile.isAttachedToWindow) return@execute
+                 val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
+                 if (bmp != null) ui.post {
+                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+@@ -1401,16 +1438,21 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+         if (selecting) {
+             // Selection mode: a round check mark instead of the menu button.
+-            val on = item.uri.toString() in selected
+             more.setOnClickListener { toggleSelected(item) }
+             more.setPadding(px(9), px(9), px(9), px(9))
+             more.setColorFilter(0xFF2A1F14.toInt())
+-            more.background = GradientDrawable().apply {
+-                shape = GradientDrawable.OVAL
+-                if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
++            // Selected: gold circle with a dark check mark and a gold card. Not selected: an empty ring.
++            val paint: (Boolean) -> Unit = { on ->
++                more.background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL
++                    if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
++                }
++                if (on) more.setImageResource(R.drawable.ic_check) else more.setImageDrawable(null)
++                if (on) { card.strokeColor = 0xFFD9BC90.toInt(); card.strokeWidth = px(2); card.setCardBackgroundColor(0x33D9BC90) }
++                else { card.strokeColor = baseStroke; card.strokeWidth = baseStrokeW; card.setCardBackgroundColor(baseBg) }
+             }
+-            // Selected: gold circle with a dark check mark. Not selected: an empty ring.
+-            if (on) more.setImageResource(R.drawable.ic_check) else more.setImageDrawable(null)
++            paint(item.uri.toString() in selected)
++            rowRefs[item.uri.toString()] = paint
+         }
+         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
+         card.addView(row)
+@@ -1542,7 +1584,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     private fun toggleSelected(item: LibItem) {
+         val k = item.uri.toString()
+         if (!selected.add(k)) selected.remove(k)
+-        render()
++        val upd = rowRefs[k]
++        if (upd != null) { upd(k in selected); selCount.text = context.getString(R.string.sel_count, selected.size) }
++        else render()
+     }
+ 
+     private fun selectedItems(): List<LibItem> =
+@@ -1629,7 +1673,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+ 
+ /** The Player tab's list: reports a clearly horizontal finger swipe (1 = left, next page; -1 = right, previous page).
+  *  It only watches the touches, so taps, long presses and vertical scrolling work as before. */
+-private class SwipeScroll(context: Context, private val dp: Float, private val onSwipe: (Int) -> Unit) : ScrollView(context) {
++private class SwipeScroll(context: Context, private val dp: Float, private val onSwipe: (Int) -> Unit,
++                          private val onNearEnd: () -> Unit) : ScrollView(context) {
++    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
++        super.onScrollChanged(l, t, oldl, oldt)
++        val c = getChildAt(0) ?: return
++        if (c.bottom - (height + t) < 1400) onNearEnd()
++    }
++
+     private var x0 = 0f
+     private var y0 = 0f
+     private var t0 = 0L

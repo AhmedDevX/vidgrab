@@ -1,0 +1,805 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 8914266..8d247be 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -45,10 +45,6 @@
+             android:name=".MainActivity"
+             android:exported="true"
+             android:launchMode="singleTop">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+             <!-- Appear in the system share sheet for links and text -->
+             <intent-filter>
+                 <action android:name="android.intent.action.SEND" />
+@@ -57,6 +53,76 @@
+             </intent-filter>
+         </activity>
+ 
++        <activity-alias
++            android:name=".IconSand"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="true"
++            android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
++        <activity-alias
++            android:name=".IconOcean"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="false"
++            android:icon="@mipmap/ic_launcher_ocean"
++            android:roundIcon="@mipmap/ic_launcher_ocean"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
++        <activity-alias
++            android:name=".IconRose"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="false"
++            android:icon="@mipmap/ic_launcher_rose"
++            android:roundIcon="@mipmap/ic_launcher_rose"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
++        <activity-alias
++            android:name=".IconGreen"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="false"
++            android:icon="@mipmap/ic_launcher_green"
++            android:roundIcon="@mipmap/ic_launcher_green"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
++        <activity-alias
++            android:name=".IconDark"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="false"
++            android:icon="@mipmap/ic_launcher_dark"
++            android:roundIcon="@mipmap/ic_launcher_dark"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
+         <activity
+             android:name=".PlayerActivity"
+             android:exported="false"
+diff --git a/android/app/src/main/java/com/vidgrab/app/Covers.kt b/android/app/src/main/java/com/vidgrab/app/Covers.kt
+new file mode 100644
+index 0000000..6b5f7cb
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/Covers.kt
+@@ -0,0 +1,138 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import android.media.MediaMetadataRetriever
++import android.net.Uri
++import android.util.LruCache
++import java.io.File
++import java.security.MessageDigest
++
++/** Cover art and lyrics for downloaded audio. yt-dlp writes the thumbnail and any real (uploaded) subtitles
++ *  next to the audio file; we keep copies in the app's private folder, keyed by the saved file name. */
++object Covers {
++    class Line(val ms: Long, val text: String)
++
++    private val cache = LruCache<String, Bitmap>(40)
++    private val sidecarExt = setOf("jpg", "jpeg", "png", "webp", "lrc", "vtt", "srt", "ass", "json", "description", "part")
++
++    fun isSidecar(f: File) = f.extension.lowercase() in sidecarExt
++
++    private fun key(name: String): String =
++        MessageDigest.getInstance("SHA-1").digest(name.toByteArray()).joinToString("") { "%02x".format(it) }
++
++    private fun dir(ctx: Context, sub: String) = File(ctx.filesDir, sub).apply { mkdirs() }
++    fun coverFile(ctx: Context, name: String) = File(dir(ctx, "covers"), key(name) + ".jpg")
++    fun lyricsFile(ctx: Context, name: String) = File(dir(ctx, "lyrics"), key(name) + ".txt")
++
++    /** Copies the thumbnail and the first lyrics/subtitle file that belong to [audio] in [tmpDir]. Never throws. */
++    fun saveSidecars(ctx: Context, audio: File, savedName: String, tmpDir: File) {
++        try {
++            val base = audio.nameWithoutExtension
++            val files = tmpDir.listFiles()?.filter { it.name.startsWith(base) && it != audio } ?: return
++            files.firstOrNull { it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp") }?.let {
++                val bmp = BitmapFactory.decodeFile(it.absolutePath)
++                if (bmp != null) coverFile(ctx, savedName).outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, o) }
++            }
++            files.firstOrNull { it.extension.lowercase() == "lrc" }?.let {
++                it.copyTo(lyricsFile(ctx, savedName), overwrite = true)
++            }
++        } catch (_: Exception) {}
++    }
++
++    /** Saved thumbnail first, then a picture embedded in the file. Null if none. Blocking: call off the main thread for lists. */
++    fun loadCover(ctx: Context, uri: Uri, name: String, maxPx: Int): Bitmap? {
++        val ck = "$name@$maxPx"
++        cache.get(ck)?.let { return it }
++        var bmp: Bitmap? = null
++        try {
++            val f = coverFile(ctx, name)
++            if (f.exists()) {
++                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++                BitmapFactory.decodeFile(f.absolutePath, o)
++                var s = 1
++                while (o.outWidth / (s * 2) >= maxPx) s *= 2
++                bmp = BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })
++            }
++            if (bmp == null) {
++                val r = MediaMetadataRetriever()
++                try {
++                    r.setDataSource(ctx, uri)
++                    r.embeddedPicture?.let { bmp = BitmapFactory.decodeByteArray(it, 0, it.size) }
++                } finally { try { r.release() } catch (_: Exception) {} }
++            }
++        } catch (_: Exception) {}
++        bmp?.let { cache.put(ck, it) }
++        return bmp
++    }
++
++    /** Lyrics text from the saved .lrc, else an ID3v2 USLT frame inside an mp3. Null if none. */
++    fun lyricsText(ctx: Context, uri: Uri, name: String): String? {
++        try {
++            val f = lyricsFile(ctx, name)
++            if (f.exists()) return f.readText().takeIf { it.isNotBlank() }
++        } catch (_: Exception) {}
++        return try { id3Lyrics(ctx, uri) } catch (_: Exception) { null }
++    }
++
++    /** Minimal ID3v2.3/2.4 reader for the unsynchronised lyrics frame (USLT). */
++    private fun id3Lyrics(ctx: Context, uri: Uri): String? {
++        ctx.contentResolver.openInputStream(uri)?.use { ins ->
++            val h = ByteArray(10)
++            if (ins.read(h) < 10 || String(h, 0, 3) != "ID3") return null
++            val ver = h[3].toInt()
++            if (ver != 3 && ver != 4) return null
++            val size = ((h[6].toInt() and 0x7f) shl 21) or ((h[7].toInt() and 0x7f) shl 14) or
++                ((h[8].toInt() and 0x7f) shl 7) or (h[9].toInt() and 0x7f)
++            if (size <= 0 || size > 4_000_000) return null
++            val tag = ByteArray(size)
++            var read = 0
++            while (read < size) { val n = ins.read(tag, read, size - read); if (n < 0) break; read += n }
++            var p = 0
++            while (p + 10 <= read) {
++                val id = String(tag, p, 4)
++                if (id[0] == '\u0000') break
++                val fs = if (ver == 4)
++                    ((tag[p + 4].toInt() and 0x7f) shl 21) or ((tag[p + 5].toInt() and 0x7f) shl 14) or
++                        ((tag[p + 6].toInt() and 0x7f) shl 7) or (tag[p + 7].toInt() and 0x7f)
++                else ((tag[p + 4].toInt() and 0xff) shl 24) or ((tag[p + 5].toInt() and 0xff) shl 16) or
++                    ((tag[p + 6].toInt() and 0xff) shl 8) or (tag[p + 7].toInt() and 0xff)
++                if (fs <= 0 || p + 10 + fs > read) break
++                if (id == "USLT" && fs > 5) {
++                    val enc = tag[p + 10].toInt()
++                    var q = p + 14 // skip encoding + 3-byte language
++                    val end = p + 10 + fs
++                    val wide = enc == 1 || enc == 2
++                    // skip the content descriptor (terminated by 1 or 2 zero bytes)
++                    while (q < end) {
++                        if (wide) { if (q + 1 < end && tag[q].toInt() == 0 && tag[q + 1].toInt() == 0) { q += 2; break } ; q += 2 }
++                        else { if (tag[q].toInt() == 0) { q += 1; break }; q += 1 }
++                    }
++                    val cs = when (enc) { 0 -> Charsets.ISO_8859_1; 1 -> Charsets.UTF_16; 2 -> Charsets.UTF_16BE; else -> Charsets.UTF_8 }
++                    return String(tag, q, (end - q).coerceAtLeast(0), cs).takeIf { it.isNotBlank() }
++                }
++                p += 10 + fs
++            }
++        }
++        return null
++    }
++
++    /** "[mm:ss.xx] text" lines in time order. Empty list when the text has no timestamps (plain lyrics). */
++    fun parseLrc(text: String): List<Line> {
++        val re = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
++        val out = mutableListOf<Line>()
++        for (raw in text.lines()) {
++            val stamps = re.findAll(raw).toList()
++            if (stamps.isEmpty()) continue
++            val body = raw.replace(re, "").trim()
++            for (m in stamps) {
++                val frac = m.groupValues[3]
++                val ms = m.groupValues[1].toLong() * 60_000 + m.groupValues[2].toLong() * 1000 +
++                    (if (frac.isEmpty()) 0 else (frac.padEnd(3, '0').take(3)).toLong())
++                out += Line(ms, body)
++            }
++        }
++        return out.sortedBy { it.ms }
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index 46d4020..aa43eb0 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -32,7 +32,9 @@ class DownloadService : Service() {
+         const val EXTRA_USER_AGENT = "userAgent"
+         const val EXTRA_COOKIE = "cookie"
+         const val EXTRA_REFERER = "referer"
++        const val ACTION_CANCEL = "com.vidgrab.app.CANCEL_DOWNLOAD"
+         private const val NOTIF_ID = 1
++        @Volatile var cancelRequested = false
+     }
+ 
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+@@ -43,6 +45,12 @@ class DownloadService : Service() {
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        if (intent?.action == ACTION_CANCEL) {
++            if (!running) { stopSelf(); return START_NOT_STICKY }
++            cancelRequested = true
++            try { YoutubeDL.getInstance().destroyProcessById("vidgrab") } catch (_: Throwable) {}
++            return START_STICKY
++        }
+         val url = intent?.getStringExtra(EXTRA_URL)
+         val urls = intent?.getStringArrayExtra(EXTRA_URLS)?.toList()?.takeIf { it.isNotEmpty() }
+             ?: listOfNotNull(url)
+@@ -62,6 +70,7 @@ class DownloadService : Service() {
+         startForeground(NOTIF_ID, Notifs.builder(this).setContentTitle("VidGrab downloading").build())
+         acquireWakeLock()
+         val direct = intent.getBooleanExtra(EXTRA_DIRECT, false)
++        cancelRequested = false
+         scope.launch {
+             if (direct) doDirectDownload(
+                 url,
+@@ -105,6 +114,7 @@ class DownloadService : Service() {
+                     conn.inputStream.use { ins ->
+                         val buf = ByteArray(1024 * 1024)
+                         while (true) {
++                            if (cancelRequested) throw IllegalStateException("cancelled")
+                             val n = ins.read(buf)
+                             if (n < 0) break
+                             out.write(buf, 0, n)
+@@ -140,10 +150,15 @@ class DownloadService : Service() {
+                 false, 100f, "Saved to Downloads/VidGrab/$name", done = true))
+             notifyDone("Download complete", name)
+         } catch (e: Exception) {
+-            ProgressBus.post(ProgressBus.State(
+-                false, 0f, "", error = e.message ?: e.toString()))
+-            notifyDone("Download failed", e.message ?: "unknown error")
++            if (cancelRequested) {
++                ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
++            } else {
++                ProgressBus.post(ProgressBus.State(
++                    false, 0f, "", error = e.message ?: e.toString()))
++                notifyDone("Download failed", e.message ?: "unknown error")
++            }
+         } finally {
++            cancelRequested = false
+             running = false
+             wakeLock?.let { if (it.isHeld) it.release() }
+             stopForeground(STOP_FOREGROUND_REMOVE)
+@@ -170,7 +185,7 @@ class DownloadService : Service() {
+                     lastName = downloadOne(u, format, audioOnly, audioFmt)
+                     ok++
+                 } catch (e: Exception) {
+-                    if (urls.size == 1) throw e
++                    if (cancelRequested || urls.size == 1) throw e
+                     failed++
+                     lastErr = e
+                 }
+@@ -183,10 +198,17 @@ class DownloadService : Service() {
+             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
+             notifyDone("Download complete", if (urls.size == 1) lastName else summary)
+         } catch (e: Exception) {
+-            val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
+-            ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
+-            notifyDone("Download failed", msg.take(200))
++            if (cancelRequested) {
++                // Stopped by the user: remove the partial files and say so, no error.
++                File(cacheDir, "dl").deleteRecursively()
++                ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
++            } else {
++                val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
++                ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
++                notifyDone("Download failed", msg.take(200))
++            }
+         } finally {
++            cancelRequested = false
+             batchLabel = ""
+             running = false
+             wakeLock?.let { if (it.isHeld) it.release() }
+@@ -232,6 +254,12 @@ class DownloadService : Service() {
+                     if (audioOnly) {
+                         req.addOption("-x")
+                         req.addOption("--audio-format", audioFmt)
++                        // Cover art and uploaded lyrics/subtitles are saved next to the audio; failures are warnings only.
++                        req.addOption("--write-thumbnail")
++                        req.addOption("--convert-thumbnails", "jpg")
++                        req.addOption("--write-subs")
++                        req.addOption("--sub-langs", "en.*,ar.*")
++                        req.addOption("--convert-subs", "lrc")
+                     }
+                     try {
+                         YoutubeDL.getInstance().execute(req, "vidgrab", onProg)
+@@ -247,6 +275,7 @@ class DownloadService : Service() {
+             try {
+                 runWithFormatFallback()
+             } catch (first: Exception) {
++                if (cancelRequested) throw first
+                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
+                 if (nightlyTried) throw first
+                 nightlyTried = true
+@@ -260,9 +289,10 @@ class DownloadService : Service() {
+                 runWithFormatFallback()
+             }
+ 
+-            val produced = tmpDir.listFiles()?.maxByOrNull { it.lastModified() }
++            val produced = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
+                 ?: throw IllegalStateException("No output file produced")
+             val savedName = copyToDownloads(produced)
++            if (audioOnly) Covers.saveSidecars(this, produced, savedName, tmpDir)
+             tmpDir.deleteRecursively()
+             return savedName
+     }
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index adc3c71..d51f9d3 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -44,6 +44,17 @@ class LibraryPage(private val context: Context) {
+     private var query: String = ""
+     private var trashItems: List<LibItem> = emptyList()
+     private var shownNow: List<LibItem> = emptyList()
++    private val activeCard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
++    private val activeText = TextView(context)
++    private val activeBar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
++    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
++
++    /** Live progress of the download that is running now (the app downloads one at a time; batches show [3/20]). */
++    fun showActive(s: ProgressBus.State) {
++        activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
++        activeBar.progress = s.percent.toInt()
++        activeText.text = "${s.percent.toInt()}%  ${s.line}"
++    }
+     private var showTrash = false
+     private var sort = Sort.NEWEST
+     private lateinit var typeBar: View
+@@ -183,6 +194,30 @@ class LibraryPage(private val context: Context) {
+             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+             addView(emptyTrashBtn)
+         })
++        activeCard.apply {
++            background = GradientDrawable().apply {
++                cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
++                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
++            }
++            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
++            addView(TextView(context).apply {
++                text = context.getString(R.string.lib_active); textSize = 14f; paint.isFakeBoldText = true
++                setTextColor(Ui.primaryText(context))
++            })
++            activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
++            addView(activeText)
++            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
++            addView(Button(context).apply {
++                text = context.getString(android.R.string.cancel)
++                isAllCaps = false
++                setOnClickListener {
++                    context.startService(Intent(context, DownloadService::class.java)
++                        .setAction(DownloadService.ACTION_CANCEL))
++                }
++            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (6 * dp).toInt() })
++        }
++        root.addView(activeCard, LinearLayout.LayoutParams(-1, -2)
++            .apply { setMargins((16 * dp).toInt(), (6 * dp).toInt(), (16 * dp).toInt(), (2 * dp).toInt()) })
+         empty.apply {
+             text = context.getString(R.string.lib_empty)
+             gravity = Gravity.CENTER
+@@ -287,6 +322,17 @@ class LibraryPage(private val context: Context) {
+             setImageResource(iconRes); setColorFilter(0xFF2A1F14.toInt())
+             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+         }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
++        if (item.kind == FileKind.AUDIO) {
++            // Cover art (saved thumbnail or embedded picture), loaded off the main thread.
++            tile.clipToOutline = true
++            Thread {
++                val bmp = Covers.loadCover(context, item.uri, item.name, 160)
++                if (bmp != null) ui.post {
++                    tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
++                        FrameLayout.LayoutParams(-1, -1))
++                }
++            }.start()
++        }
+         row.addView(tile, LinearLayout.LayoutParams(px(52), px(52)))
+         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+         col.addView(TextView(context).apply {
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 0c7133b..01b8ddd 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -113,6 +113,66 @@ class MainActivity : AppCompatActivity() {
+             if (ok) action?.invoke() else denied?.invoke()
+         }
+ 
++    /** Gallery photo as the app background: decoded with the right rotation, shrunk, saved privately. */
++    private val pickBg = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
++        if (uri == null) return@registerForActivityResult
++        lifecycleScope.launch {
++            val ok = withContext(Dispatchers.IO) {
++                try {
++                    val bmp = android.graphics.ImageDecoder.decodeBitmap(
++                        android.graphics.ImageDecoder.createSource(contentResolver, uri)
++                    ) { dec, info, _ ->
++                        val m = maxOf(info.size.width, info.size.height)
++                        if (m > 1600) {
++                            val k = 1600f / m
++                            dec.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
++                        }
++                        dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
++                    }
++                    Ui.photoFile(this@MainActivity).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
++                    true
++                } catch (_: Throwable) { false }
++            }
++            if (ok) {
++                prefs.edit().putString("theme", "photo").apply()
++                recreate()
++            } else Toast.makeText(this@MainActivity, R.string.bg_failed, Toast.LENGTH_LONG).show()
++        }
++    }
++
++    private val iconAliases = listOf(
++        "IconSand" to R.string.icon_sand, "IconOcean" to R.string.icon_ocean, "IconRose" to R.string.icon_rose,
++        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark)
++
++    private fun aliasEnabled(name: String): Boolean {
++        val st = packageManager.getComponentEnabledSetting(android.content.ComponentName(this, "com.vidgrab.app.$name"))
++        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
++            (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && name == "IconSand")
++    }
++
++    private fun showIconPicker() {
++        val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }.coerceAtLeast(0)
++        AlertDialog.Builder(this)
++            .setTitle(R.string.icon_pick)
++            .setSingleChoiceItems(iconAliases.map { getString(it.second) }.toTypedArray(), cur) { d, which ->
++                // Enable the chosen alias first, then disable the others, so the app always has a launcher icon.
++                iconAliases.forEachIndexed { i, (n, _) ->
++                    if (i == which) packageManager.setComponentEnabledSetting(
++                        android.content.ComponentName(this, "com.vidgrab.app.$n"),
++                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
++                }
++                iconAliases.forEachIndexed { i, (n, _) ->
++                    if (i != which) packageManager.setComponentEnabledSetting(
++                        android.content.ComponentName(this, "com.vidgrab.app.$n"),
++                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
++                }
++                Toast.makeText(this, R.string.icon_note, Toast.LENGTH_LONG).show()
++                d.dismiss()
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
+     private val pickFiles =
+         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+             if (!uris.isNullOrEmpty()) {
+@@ -480,10 +540,12 @@ class MainActivity : AppCompatActivity() {
+         when (prefs.getString("theme", "dark")) {
+             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
+             "glass" -> findViewById<RadioButton>(R.id.themeGlass).isChecked = true
+-            "custom" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
++            "custom", "photo" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
+             else -> findViewById<RadioButton>(R.id.themeDark).isChecked = true
+         }
+         findViewById<View>(R.id.accentPickBtn).setOnClickListener { showColorPicker() }
++        findViewById<View>(R.id.bgPickBtn).setOnClickListener { pickBg.launch("image/*") }
++        findViewById<View>(R.id.iconPickBtn).setOnClickListener { showIconPicker() }
+         val isArabic = resources.configuration.locales[0]?.language == "ar"
+         findViewById<RadioButton>(if (isArabic) R.id.langAr else R.id.langEn).isChecked = true
+ 
+@@ -889,6 +951,7 @@ class MainActivity : AppCompatActivity() {
+             else -> s.line
+         }
+         if (s.error != null) showErrorOnce(s.error)
++        library?.showActive(s)
+         if (s.done) library?.refresh()
+     }
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index ffb3cf8..5381fdd 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -48,6 +48,11 @@ class PlayerActivity : AppCompatActivity() {
+     private val handler = Handler(Looper.getMainLooper())
+     private var ticker: Runnable? = null
+     private var nameView: TextView? = null
++    private var lyricLines: List<Covers.Line> = emptyList()
++    private var lyricViews: List<TextView> = emptyList()
++    private var lyricScroll: android.widget.ScrollView? = null
++    private var lyricBox: LinearLayout? = null
++    private var lyricIdx = -1
+     private var queueUris: List<String> = emptyList()
+     private var queueNames: List<String> = emptyList()
+     private var queueIdx = -1
+@@ -194,18 +199,78 @@ class PlayerActivity : AppCompatActivity() {
+             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                 intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
+         }
+-        cover.addView(ImageView(this).apply {
+-            setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt())
+-        }, FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
++        val uri = intent.data
++        val art = if (uri != null) Covers.loadCover(this, uri, name, 900) else null
++        if (art != null) {
++            cover.clipToOutline = true
++            cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) },
++                FrameLayout.LayoutParams(-1, -1))
++        } else {
++            cover.addView(ImageView(this).apply {
++                setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt())
++            }, FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
++        }
+         root.addView(cover, FrameLayout.LayoutParams(px(240), px(240), Gravity.CENTER_HORIZONTAL or Gravity.TOP)
+             .apply { topMargin = px(150) })
+-        root.addView(TextView(this).apply {
++        val title = TextView(this).apply {
+             text = name; textSize = 18f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+             setTextColor(Color.WHITE); maxLines = 2
+             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+             textDirection = View.TEXT_DIRECTION_LTR
+-        }, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
++        }
++        root.addView(title, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+             .apply { setMargins(px(28), px(420), px(28), 0) })
++
++        // Lyrics: synced if the text has [mm:ss] stamps, otherwise plain scrolling text.
++        val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
++        lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
++        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(8), px(8), px(8)) }
++        fun lyricText(s: String, big: Boolean) = TextView(this).apply {
++            this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
++            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
++        }
++        lyricViews = if (text == null) {
++            box.addView(lyricText(getString(R.string.lyrics_none), false)); emptyList()
++        } else if (lyricLines.isNotEmpty()) {
++            lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
++        } else {
++            box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
++        }
++        val scroll = android.widget.ScrollView(this).apply { visibility = View.GONE; addView(box) }
++        lyricScroll = scroll; lyricBox = box
++        root.addView(scroll, FrameLayout.LayoutParams(-1, px(340), Gravity.TOP).apply { setMargins(px(24), px(110), px(24), 0) })
++        val pill = TextView(this).apply {
++            this.text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
++            setTextColor(Color.WHITE); background = glass(20)
++            setPadding(px(22), px(8), px(22), px(8))
++            setOnClickListener {
++                val show = scroll.visibility != View.VISIBLE
++                scroll.visibility = if (show) View.VISIBLE else View.GONE
++                cover.visibility = if (show) View.GONE else View.VISIBLE
++                title.visibility = if (show) View.GONE else View.VISIBLE
++                this.text = getString(if (show) R.string.lyrics_cover else R.string.lyrics_btn)
++                lyricIdx = -1
++            }
++        }
++        root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP)
++            .apply { topMargin = px(480) })
++    }
++
++    /** Highlights the current synced line and keeps it in view. */
++    private fun updateLyrics(posMs: Long) {
++        if (lyricLines.isEmpty() || lyricScroll?.visibility != View.VISIBLE) return
++        var idx = -1
++        for (i in lyricLines.indices) if (lyricLines[i].ms <= posMs) idx = i else break
++        if (idx == lyricIdx) return
++        lyricIdx = idx
++        lyricViews.forEachIndexed { i, v ->
++            v.setTextColor(if (i == idx) Color.WHITE else 0x88FFFFFF.toInt())
++            v.paint.isFakeBoldText = i == idx
++        }
++        if (idx >= 0) {
++            val v = lyricViews[idx]
++            lyricScroll?.smoothScrollTo(0, (v.top - px(120)).coerceAtLeast(0))
++        }
+     }
+ 
+     private fun buildPanel(root: FrameLayout, p: ExoPlayer, video: Boolean, pv: PlayerView?, top: View) {
+@@ -304,6 +369,7 @@ class PlayerActivity : AppCompatActivity() {
+                     cur.text = clock(p.currentPosition)
+                     rem.text = "-" + clock(d - p.currentPosition)
+                 }
++                updateLyrics(p.currentPosition)
+                 handler.postDelayed(this, 500)
+             }
+         }
+diff --git a/android/app/src/main/java/com/vidgrab/app/Ui.kt b/android/app/src/main/java/com/vidgrab/app/Ui.kt
+index e474643..1eedf50 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Ui.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Ui.kt
+@@ -18,6 +18,7 @@ object Ui {
+     fun background(ctx: Context): Drawable {
+         val t = themeName(ctx)
+         if (t == "custom") return customBackground(ctx)
++        if (t == "photo") photoBackground(ctx)?.let { return it }
+         val (top, bottom, glowA, glowB) = when (t) {
+             "light" -> listOf(0xFFFAF6EF.toInt(), 0xFFEDE3D3.toInt(), 0x338A6D4F, 0x33C9A97A)
+             "glass" -> listOf(0xFF1A1315.toInt(), 0xFF3A2B2E.toInt(), 0x66C9A0A0, 0x55D9B38C)
+@@ -37,6 +38,31 @@ object Ui {
+         return layers
+     }
+ 
++    private var photoCache: Pair<Long, android.graphics.Bitmap>? = null
++
++    fun photoFile(ctx: Context) = java.io.File(ctx.filesDir, "bg.jpg")
++
++    /** The user's own photo, cropped to the screen shape, under a dark veil so text stays readable. */
++    private fun photoBackground(ctx: Context): Drawable? {
++        val f = photoFile(ctx)
++        if (!f.exists()) return null
++        var c = photoCache
++        if (c == null || c.first != f.lastModified()) {
++            val src = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return null
++            val dm = ctx.resources.displayMetrics
++            val tw = dm.widthPixels; val th = dm.heightPixels
++            val scale = maxOf(tw / src.width.toFloat(), th / src.height.toFloat())
++            val sw = (src.width * scale).toInt().coerceAtLeast(tw); val sh = (src.height * scale).toInt().coerceAtLeast(th)
++            val scaled = android.graphics.Bitmap.createScaledBitmap(src, sw, sh, true)
++            val out = android.graphics.Bitmap.createBitmap(scaled, (sw - tw) / 2, (sh - th) / 2, tw, th)
++            c = f.lastModified() to out
++            photoCache = c
++        }
++        return LayerDrawable(arrayOf(
++            android.graphics.drawable.BitmapDrawable(ctx.resources, c.second),
++            android.graphics.drawable.ColorDrawable(0xA6000000.toInt())))
++    }
++
+     /** The accent picked on the colour wheel, or null when no custom colour is set. */
+     fun customAccent(ctx: Context): Int? {
+         val p = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index ca8dbd9..922fc9b 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -629,6 +629,22 @@
+                             android:layout_height="wrap_content"
+                             android:layout_marginTop="8dp"
+                             android:text="@string/accent_pick" />
++
++                        <com.google.android.material.button.MaterialButton
++                            android:id="@+id/bgPickBtn"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/bg_pick" />
++
++                        <com.google.android.material.button.MaterialButton
++                            android:id="@+id/iconPickBtn"
++                            style="?attr/materialButtonOutlinedStyle"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="8dp"
++                            android:text="@string/icon_pick" />
+                     </LinearLayout>
+                 </com.google.android.material.card.MaterialCardView>
+ 
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_dark.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_dark.xml
+new file mode 100644
+index 0000000..0e662c2
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_dark.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_bg_dark" />
++    <foreground android:drawable="@drawable/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_green.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_green.xml
+new file mode 100644
+index 0000000..6ffb197
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_green.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_bg_green" />
++    <foreground android:drawable="@drawable/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_ocean.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_ocean.xml
+new file mode 100644
+index 0000000..3e6dfa7
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_ocean.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_bg_ocean" />
++    <foreground android:drawable="@drawable/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_rose.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_rose.xml
+new file mode 100644
+index 0000000..54f75f6
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_rose.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_bg_rose" />
++    <foreground android:drawable="@drawable/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 6afc575..380ecbb 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -211,4 +211,17 @@
+     <string name="update_failed">تعذر تنزيل أو تثبيت التحديث. حاول لاحقا.</string>
+     <string name="update_allow_install">اسمح لـ VidGrab بتثبيت التطبيقات ثم اضغط تحديث مرة أخرى.</string>
+     <string name="update_no_apk">لا يوجد APK لهذا الجهاز في الإصدار. سيتم فتح صفحة الإصدار.</string>
++    <string name="lib_active">جاري التنزيل الآن</string>
++    <string name="icon_pick">أيقونة التطبيق</string>
++    <string name="icon_sand">رملي (الافتراضي)</string>
++    <string name="icon_ocean">أزرق</string>
++    <string name="icon_rose">وردي</string>
++    <string name="icon_green">أخضر</string>
++    <string name="icon_dark">داكن</string>
++    <string name="icon_note">تم تغيير الأيقونة. قد يستغرق اللانشر بضع ثوان لتحديثها وقد يغلق بعضها التطبيق.</string>
++    <string name="bg_pick">خلفية من صورة (المعرض)</string>
++    <string name="bg_failed">تعذر استخدام هذه الصورة</string>
++    <string name="lyrics_btn">الكلمات</string>
++    <string name="lyrics_cover">الغلاف</string>
++    <string name="lyrics_none">لا توجد كلمات لهذه الأغنية</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/colors.xml b/android/app/src/main/res/values/colors.xml
+index a072113..211e3e1 100644
+--- a/android/app/src/main/res/values/colors.xml
++++ b/android/app/src/main/res/values/colors.xml
+@@ -26,4 +26,8 @@
+     <color name="text_secondary">#FF7A6D62</color>
+     <color name="glass_card_fill">#26FFFFFF</color>
+     <color name="glass_card_stroke">#44E6CDBD</color>
++    <color name="ic_bg_ocean">#2F5D8A</color>
++    <color name="ic_bg_rose">#8A4F5F</color>
++    <color name="ic_bg_green">#3F6B4F</color>
++    <color name="ic_bg_dark">#1A1512</color>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 12914c8..5098522 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -211,4 +211,17 @@
+     <string name="update_failed">Could not download or install the update. Try again later.</string>
+     <string name="update_allow_install">Allow VidGrab to install apps, then press Update again.</string>
+     <string name="update_no_apk">No APK for this device in the release. Opening the release page.</string>
++    <string name="lib_active">Downloading now</string>
++    <string name="icon_pick">App icon</string>
++    <string name="icon_sand">Sand (default)</string>
++    <string name="icon_ocean">Ocean blue</string>
++    <string name="icon_rose">Rose</string>
++    <string name="icon_green">Green</string>
++    <string name="icon_dark">Dark</string>
++    <string name="icon_note">Icon changed. Your launcher may take a few seconds to refresh it, and some launchers close the app.</string>
++    <string name="bg_pick">Photo background (from gallery)</string>
++    <string name="bg_failed">Could not use this image</string>
++    <string name="lyrics_btn">Lyrics</string>
++    <string name="lyrics_cover">Cover</string>
++    <string name="lyrics_none">No lyrics found for this song</string>
+ </resources>

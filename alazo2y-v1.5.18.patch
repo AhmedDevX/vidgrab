@@ -1,0 +1,1663 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e38ed68..5a9e269 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,24 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.18
++- Song screen: swipe down and the whole screen follows your finger, then slides away to the page below (it springs back if you let go early). The screen is see-through for this.
++- Lyrics: Edit lyrics is now shown even when the song already has lyrics.
++- Volume keys: volume down was swallowed by the boost code when no boost was on. Fixed, the system volume changes as normal; the boost still works at maximum volume.
++- Downloads: the progress screen and notification refresh about 4 times a second instead of on every yt-dlp line, so the output reader is not slowed. No change to what is downloaded.
++- Buttons and accents in the player, library, dialogs and browser follow the colour picked on the colour wheel (the original gold when no custom colour is chosen).
++
++- Tapping a song in the Songs lists or inside a playlist starts a new queue: that song first, the other songs of that list (only the playlist when inside one) in random order.
++- Queue Shuffle mixes the real queue order (playing song first) on every press, also when shuffle is already on. In shuffle mode the queue plays top to bottom and is mixed again at the end. Manual reordering and swipe-to-remove are unchanged.
++- The queue button next to Lyrics is the queue icon with a badge for the mode: shuffle, repeat, repeat one, play once or in order. The queue handle is two lines.
++- Import and Export buttons are short rectangles, same width.
++- Motion: the song screen follows the finger down, shrinks a little and slides away (or springs back with a small bounce). The player slides up when opened and down when closed. The queue sheet slides in and out. Switching tabs slides the new page in from the side it lives on, and every dialog and menu pops in with a small scale and fade.
++
++- Custom colour themes: the background is the picked colour, buttons and accents use the opposite (complementary) colour so they stay clearly visible; text on them switches between dark and white by brightness. Black and grey picks keep the original gold.
++- Settings: 14 entries became 9. Download settings, Clipboard, Subtitles, Speed and Topic words are one Downloads page; Theme and Language are one page; Player and Notifications are one page; Made by Ahmed and Support are one page. Nothing was removed.
++
++- Volume keys in the player show the app's own animated volume bar (theme colour) instead of the system one. 0-100 is the normal phone volume; after 100 there are three more steps shown as 167, 233 and 300 (a louder software gain, +4.4, +7.4 and +9.5 dB). Volume down and normal volume work as before.
++
+ ## v1.5.17
+ - Selection bar: smaller buttons that all fit and stay visible (Select all, Share, Delete; Add to playlist, Favorites). Inside a playlist it also has Remove from this playlist (the files stay on the phone).
+ - The Lyrics entry is gone from the three-dot menu on song rows. Lyrics are only in the song screen. The rest of that menu stays, except Set topic, which is removed everywhere (folders still sort by themselves).
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 2485336..37792ce 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -158,7 +158,7 @@
+             android:name=".PlayerActivity"
+             android:exported="false"
+             android:supportsPictureInPicture="true"
+-            android:theme="@style/Theme.VidGrab"
++            android:theme="@style/Theme.VidGrab.Player"
+             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+ 
+         <activity
+diff --git a/android/app/src/main/java/com/vidgrab/app/AppLock.kt b/android/app/src/main/java/com/vidgrab/app/AppLock.kt
+index 8388fb7..cb64f71 100644
+--- a/android/app/src/main/java/com/vidgrab/app/AppLock.kt
++++ b/android/app/src/main/java/com/vidgrab/app/AppLock.kt
+@@ -158,9 +158,9 @@ object AppLock {
+             setPadding(px(32), px(32), px(32), px(32))
+         }
+         col.addView(ImageView(act).apply {
+-            setImageResource(R.drawable.ic_lock); setColorFilter(0xFF2A1F14.toInt())
++            setImageResource(R.drawable.ic_lock); setColorFilter(Ui.ink(act))
+             setPadding(px(22), px(22), px(22), px(22))
+-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) }
++            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(act)) }
+         }, LinearLayout.LayoutParams(px(88), px(88)))
+         col.addView(TextView(act).apply {
+             text = act.getString(R.string.lock_locked); textSize = 22f; paint.isFakeBoldText = true
+@@ -177,10 +177,10 @@ object AppLock {
+             text = label; isAllCaps = false; textSize = 16f; paint.isFakeBoldText = true
+             minimumHeight = px(50)
+             stateListAnimator = null
+-            setTextColor(if (primary) 0xFF2A1F14.toInt() else Ui.primaryText(act))
++            setTextColor(if (primary) Ui.ink(act) else Ui.primaryText(act))
+             background = GradientDrawable().apply {
+                 cornerRadius = 28 * dp
+-                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                if (primary) { colors = intArrayOf(Ui.goldLight(act), Ui.goldDeep(act)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                 else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+             }
+             setOnClickListener { onClick() }
+diff --git a/android/app/src/main/java/com/vidgrab/app/BrowserPage.kt b/android/app/src/main/java/com/vidgrab/app/BrowserPage.kt
+index b876a05..7884df4 100644
+--- a/android/app/src/main/java/com/vidgrab/app/BrowserPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/BrowserPage.kt
+@@ -70,7 +70,7 @@ class BrowserPage(
+         val on = siteOn()
+         shield.text = context.getString(
+             if (on) R.string.shield_pill_on else R.string.shield_pill_off, blockedCount.get() + popupCount)
+-        val tint = if (on) 0xFFD9BC90.toInt() else Ui.secondaryText(context)
++        val tint = if (on) Ui.gold(context) else Ui.secondaryText(context)
+         shield.setTextColor(tint)
+         shieldIcon.setColorFilter(tint)
+         shield.isEnabled = h != null
+@@ -122,7 +122,7 @@ class BrowserPage(
+         }
+         progress.apply {
+             max = 100
+-            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
++            progressTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
+             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
+         }
+         // ---- web area, rounded and clipped
+@@ -140,9 +140,9 @@ class BrowserPage(
+             background = Ui.background(context)
+             setPadding(px(32), 0, px(32), px(60))
+             addView(FrameLayout(context).apply {
+-                setBackgroundResource(R.drawable.orb)
++                background = Ui.orb(context)
+                 addView(ImageView(context).apply {
+-                    setImageResource(R.drawable.ic_compass); setColorFilter(0xFF2A1F14.toInt())
++                    setImageResource(R.drawable.ic_compass); setColorFilter(Ui.ink(context))
+                 }, FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+             }, LinearLayout.LayoutParams(px(84), px(84)))
+             addView(TextView(context).apply {
+@@ -187,7 +187,7 @@ class BrowserPage(
+         val dl = LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+-                intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = 26 * dp }
++                intArrayOf(Ui.goldTop(context), Ui.goldDeep(context))).apply { cornerRadius = 26 * dp }
+             setPadding(px(12), px(12), px(14), px(12))
+             isClickable = true
+             contentDescription = context.getString(R.string.download_this_page)
+@@ -195,11 +195,11 @@ class BrowserPage(
+                 val u = web.url
+                 if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) onDownloadPage(u)
+             }
+-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt()) },
++            addView(ImageView(context).apply { setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(context)) },
+                 LinearLayout.LayoutParams(px(20), px(20)))
+             addView(TextView(context).apply {
+                 text = context.getString(R.string.download); textSize = 15f; paint.isFakeBoldText = true
+-                setTextColor(0xFF2A1F14.toInt())
++                setTextColor(Ui.ink(context))
+             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+         }
+         val controls = LinearLayout(context).apply {
+diff --git a/android/app/src/main/java/com/vidgrab/app/DictUi.kt b/android/app/src/main/java/com/vidgrab/app/DictUi.kt
+index b5413b9..b5e328f 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DictUi.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DictUi.kt
+@@ -65,7 +65,7 @@ object DictUi {
+                 }
+                 line.addView(TextView(ctx).apply {
+                     text = r.display + if (r.egyptian) "  " + ctx.getString(R.string.dict_egyptian) else ""
+-                    textSize = 15f; paint.isFakeBoldText = true; setTextColor(0xFFE3C99F.toInt())
++                    textSize = 15f; paint.isFakeBoldText = true; setTextColor(Ui.goldLight(ctx))
+                 }, LinearLayout.LayoutParams(0, -2, 1f))
+                 line.addView(TextView(ctx).apply {
+                     text = r.gloss; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.END
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index 814e1f6..00f6d98 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -356,15 +356,24 @@ class DownloadService : Service() {
+             }
+             job.curPhase = 0
+             job.ytLog.setLength(0)
++            var lastUiAt = 0L
++            var lastUiPhase = -1
+             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
+                 val pct = if (progress < 0) 0f else progress
+                 // Raw yt-dlp lines are never shown: they only pick a friendly phase and feed the subtitle result.
+                 if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
+                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
++                val phaseBefore = lastUiPhase
+                 job.percent = pct
+                 detailFrom(line)?.let { job.detail = it }
+-                publish()
+-                notifyProgress(job, pct.toInt(), false)
++                // yt-dlp prints many progress lines per second. Rebuilding the notification for each one (and posting to the
++                // screen) slows the reader that yt-dlp's output waits on, so the display is refreshed about 4 times a second.
++                val now = android.os.SystemClock.elapsedRealtime()
++                if (now - lastUiAt >= 250 || pct >= 100f || job.curPhase != phaseBefore) {
++                    lastUiAt = now; lastUiPhase = job.curPhase
++                    publish()
++                    notifyProgress(job, pct.toInt(), false)
++                }
+             }
+             // Format fallback chain: chosen selector -> yt-dlp default (no -f)
+             // -> "best*" (any single stream). Only for "format not available".
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt b/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
+index 49f419d..fdb4ab1 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
+@@ -34,7 +34,7 @@ object GlassDialog {
+             setPadding((10 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (8 * dp).toInt())
+             background = GradientDrawable().apply {
+                 cornerRadius = 30 * dp
+-                if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                if (primary) { colors = intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                 else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
+             }
+             val circle = FrameLayout(ctx).apply {
+@@ -45,13 +45,13 @@ object GlassDialog {
+             }
+             circle.addView(ImageView(ctx).apply {
+                 setImageResource(icon)
+-                setColorFilter(if (primary) 0xFFE3C99F.toInt() else Color.WHITE)
++                setColorFilter(if (primary) Ui.goldLight(ctx) else Color.WHITE)
+                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+             }, FrameLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt(), Gravity.CENTER))
+             addView(circle, LinearLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt()))
+             addView(TextView(ctx).apply {
+                 this.text = text; textSize = 15.5f; paint.isFakeBoldText = true
+-                setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
++                setTextColor(if (primary) Ui.ink(ctx) else Color.WHITE)
+                 setPadding((10 * dp).toInt(), 0, 0, 0)
+             })
+             setOnClickListener {
+@@ -88,11 +88,11 @@ object GlassDialog {
+         if (badge != null) {
+             val b = FrameLayout(ctx).apply {
+                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+-                    intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
++                    intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx))).apply { shape = GradientDrawable.OVAL }
+                 elevation = 8 * dp
+             }
+             b.addView(ImageView(ctx).apply {
+-                setImageResource(badge); setColorFilter(0xFF2A1F14.toInt())
++                setImageResource(badge); setColorFilter(Ui.ink(ctx))
+                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+             }, FrameLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt(), Gravity.CENTER))
+             card.addView(b, LinearLayout.LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt b/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
+index 25ff94a..a993101 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
+@@ -63,7 +63,7 @@ class GlowProgress(context: Context) : View(context) {
+             rect.set(x.coerceAtLeast(0f), 0f, (x + bw).coerceAtMost(w), h)
+             if (rect.width() <= 0f) return
+             fill.shader = LinearGradient(x, 0f, x + bw, 0f,
+-                intArrayOf(0x00D8BC92, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), 0x00B98F6A), null, Shader.TileMode.CLAMP)
++                intArrayOf(Ui.alpha(Ui.goldTop(context), 0), Ui.goldTop(context), Ui.goldDeep(context), Ui.alpha(Ui.goldDeep(context), 0)), null, Shader.TileMode.CLAMP)
+             c.save()
+             clip.reset(); clip.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW); c.clipPath(clip)
+             c.drawRect(rect, fill)
+@@ -72,7 +72,7 @@ class GlowProgress(context: Context) : View(context) {
+         }
+         val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
+         if (fw <= 0f) return
+-        fill.shader = LinearGradient(0f, 0f, fw, 0f, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), Shader.TileMode.CLAMP)
++        fill.shader = LinearGradient(0f, 0f, fw, 0f, Ui.goldTop(context), Ui.goldDeep(context), Shader.TileMode.CLAMP)
+         rect.set(0f, 0f, fw, h)
+         c.save()
+         clip.reset(); clip.addRoundRect(rect, r, r, Path.Direction.CW); c.clipPath(clip)
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 6b24eca..9995d22 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -312,7 +312,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             orientation = LinearLayout.VERTICAL
+             setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+             background = GradientDrawable().apply {
+-                cornerRadius = 22 * dp; setColor(0xFF2A1F14.toInt()); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt())
++                cornerRadius = 22 * dp; setColor(0xFF2A1F14.toInt()); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context))
+             }
+             elevation = 10 * dp
+             visibility = View.GONE
+@@ -325,11 +325,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+             setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
+             stateListAnimator = null
+-            setTextColor(if (danger) Color.WHITE else 0xFF2A1F14.toInt())
++            setTextColor(if (danger) Color.WHITE else Ui.ink(context))
+             background = GradientDrawable().apply {
+                 cornerRadius = 16 * dp
+                 if (danger) setColor(0xFFC4564A.toInt())
+-                else { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                else { colors = intArrayOf(Ui.goldTop(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+             }
+             setOnClickListener { onClick() }
+         }
+@@ -347,7 +347,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
+         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
+             setTextColor(0xFFF1E3CC.toInt())
+-            background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
++            background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context)) }
+             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+             minimumHeight = (38 * dp).toInt()
+         }
+@@ -435,10 +435,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         b.alpha = 1f
+         b.background = GradientDrawable().apply {
+             cornerRadius = 20 * dp
+-            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++            if (on) { colors = intArrayOf(Ui.goldTop(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+             else { setColor(context.getColor(R.color.card_fill)); setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke)) }
+         }
+-        b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
++        b.setTextColor(if (on) Ui.ink(context) else Ui.primaryText(context))
+     }
+ 
+     /** Player tab page chips: one plain pill style, the open page filled. Videos carries a small play icon. */
+@@ -447,11 +447,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         b.textSize = 15f
+         b.background = GradientDrawable().apply {
+             cornerRadius = 26 * dp
+-            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++            if (on) { colors = intArrayOf(Ui.goldTop(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+             else setColor(context.getColor(R.color.card_fill))
+         }
+         b.setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
+-        val fg = if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context)
++        val fg = if (on) Ui.ink(context) else Ui.primaryText(context)
+         b.setTextColor(fg)
+         if (video) {
+             b.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+@@ -492,15 +492,17 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+      *  taller card meant to sit next to a second one (weight 1 each). */
+     private fun glassButton(dp: Float, icon: Int, title: Int, subtitle: Int, wide: Boolean, onClick: (() -> Unit)?): View {
+         fun px(n: Int) = (n * dp).toInt()
++        // Import and Export are short rectangles: icon and title on one line, same width as before.
++        val compact = true
+         val row = LinearLayout(context).apply {
+-            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+-            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
++            orientation = if (wide || compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
++            gravity = if (wide || compact) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+             isClickable = true; isFocusable = true
+-            setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
++            if (compact) setPadding(px(12), px(8), px(12), px(8)) else setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
+             background = GradientDrawable().apply {
+-                cornerRadius = 28 * dp
++                cornerRadius = (if (compact) 14 else 28) * dp
+                 colors = intArrayOf(0x33FFFFFF, 0x14FFFFFF); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+-                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
++                setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldLight(context), 0x88))
+             }
+             elevation = 4 * dp
+             setOnClickListener { onClick?.invoke() }
+@@ -508,27 +510,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val circle = FrameLayout(context).apply {
+             background = GradientDrawable().apply {
+                 shape = GradientDrawable.OVAL
+-                colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
++                colors = intArrayOf(Ui.goldLight(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+             }
+         }
+         circle.addView(ImageView(context).apply {
+-            setImageResource(icon); setColorFilter(0xFF2A1F14.toInt())
++            setImageResource(icon); setColorFilter(Ui.ink(context))
+             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+-        }, FrameLayout.LayoutParams(px(28), px(28), Gravity.CENTER))
+-        row.addView(circle, LinearLayout.LayoutParams(px(56), px(56)))
++        }, FrameLayout.LayoutParams(px(if (compact) 18 else 28), px(if (compact) 18 else 28), Gravity.CENTER))
++        row.addView(circle, LinearLayout.LayoutParams(px(if (compact) 32 else 56), px(if (compact) 32 else 56)))
+         val col = LinearLayout(context).apply {
+             orientation = LinearLayout.VERTICAL
+             gravity = if (wide) Gravity.START else Gravity.CENTER_HORIZONTAL
+         }
+         col.addView(TextView(context).apply {
+-            text = context.getString(title); textSize = 18f; paint.isFakeBoldText = true
+-            setTextColor(Ui.primaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
++            text = context.getString(title); textSize = if (compact) 14f else 18f; paint.isFakeBoldText = true
++            if (compact) { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
++            setTextColor(Ui.primaryText(context)); gravity = if (wide || compact) Gravity.START else Gravity.CENTER
+         })
+-        col.addView(TextView(context).apply {
++        if (!compact) col.addView(TextView(context).apply {
+             text = context.getString(subtitle); textSize = 12.5f
+             setTextColor(Ui.secondaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
+         })
+-        if (wide) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(16) })
++        if (compact) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
++        else if (wide) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(16) })
+         else row.addView(col, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+         return row
+     }
+@@ -547,8 +551,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             if (kindVideo) R.string.export_videos_sub else R.string.export_songs_sub, false) {
+             beginExport(if (kindVideo) FileKind.VIDEO else FileKind.AUDIO)
+         }
+-        row.addView(imp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = px(5) })
+-        row.addView(exp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = px(5) })
++        row.addView(imp, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(5) })
++        row.addView(exp, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(5) })
+         row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(10), px(16), px(6)) }
+         return row
+     }
+@@ -578,7 +582,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             setPadding(px(18), px(14), px(18), px(14))
+             background = GradientDrawable().apply {
+                 cornerRadius = 26 * dp; setColor(context.getColor(R.color.card_fill))
+-                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
++                setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldLight(context), 0x88))
+             }
+             visibility = View.GONE
+         }
+@@ -589,7 +593,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+         val bar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+             max = 1000
+-            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD8BC92.toInt())
++            progressTintList = android.content.res.ColorStateList.valueOf(Ui.goldTop(context))
+         }
+         card.addView(t); card.addView(d, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) })
+         card.addView(bar, LinearLayout.LayoutParams(-1, px(10)).apply { topMargin = px(10) })
+@@ -623,7 +627,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             setPadding(px(12), px(12), px(14), px(12))
+         }
+         val tile = FrameLayout(context).apply { setBackgroundResource(fallbackTile); clipToOutline = true }
+-        tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
++        tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(context)) },
+             FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+         val first = files.firstOrNull()
+         if (first != null) artPool.execute {
+@@ -673,7 +677,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             if (on) { setColor(accent) } else { setColor((accent and 0x00FFFFFF) or 0x26000000) }
+             setStroke((1.5f * dp).toInt().coerceAtLeast(1), accent)
+         }
+-        b.setTextColor(if (on) 0xFF2A1F14.toInt() else accent)
++        b.setTextColor(if (on) Ui.ink(context) else accent)
+     }
+ 
+     private fun render() {
+@@ -1171,14 +1175,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             if (art != null) coverImg.post { coverImg.setImageBitmap(art) }
+         }.start()
+         fun plBtn(text: String?, icon: Int, primary: Boolean, desc: String, onClick: () -> Unit): View {
+-            val fg = if (primary) 0xFF2A1F14.toInt() else Color.WHITE
++            val fg = if (primary) Ui.ink(context) else Color.WHITE
+             return LinearLayout(context).apply {
+                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                 isClickable = true; isFocusable = true; contentDescription = desc
+                 setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+                 background = GradientDrawable().apply {
+                     cornerRadius = 22 * dp
+-                    if (primary) { colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                    if (primary) { colors = intArrayOf(Ui.goldLight(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
+                     else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
+                 }
+                 addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
+@@ -1235,7 +1239,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                     val v = super.getView(position, convertView, parent) as android.widget.CheckedTextView
+                     v.setTextColor(Color.WHITE); v.maxLines = 2; v.textSize = 14f
+-                    v.checkMarkTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
++                    v.checkMarkTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
+                     return v
+                 }
+             }
+@@ -1367,12 +1371,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+             setPadding(px(12), px(10), px(12), px(10))
+             background = GradientDrawable().apply {
+-                cornerRadius = 30 * dp; colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFC9A57A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
++                cornerRadius = 30 * dp; colors = intArrayOf(Ui.goldLight(context), 0xFFC9A57A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+             }
+             visibility = View.GONE
+         }
+         val artBox = FrameLayout(context).apply { setBackgroundResource(R.drawable.tile_orange); clipToOutline = true }
+-        artBox.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
++        artBox.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(context)) },
+             FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+         val art = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+         artBox.addView(art, FrameLayout.LayoutParams(-1, -1))
+@@ -1380,7 +1384,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+         val t = TextView(context).apply {
+             textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+-            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFF2A1F14.toInt())
++            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.ink(context))
+         }
+         val a = TextView(context).apply {
+             textSize = 12f; maxLines = 1; visibility = View.GONE
+@@ -1389,7 +1393,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         col.addView(t); col.addView(a)
+         bar.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
+         fun ctrl(res: Int, onClick: () -> Unit) = ImageView(context).apply {
+-            setImageResource(res); setColorFilter(0xFF2A1F14.toInt())
++            setImageResource(res); setColorFilter(Ui.ink(context))
+             setPadding(px(8), px(8), px(8), px(8))
+             setOnClickListener { onClick() }
+         }
+@@ -1399,7 +1403,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             updateMiniPlayer()
+         }
+         // Circular progress ring around play/pause. A long press on the bar stops playback (the notification also has Stop).
+-        val ring = Ring(context, dp).apply { color = 0xFF2A1F14.toInt() }
++        val ring = Ring(context, dp).apply { color = Ui.ink(context) }
+         val playBox = FrameLayout(context)
+         playBox.addView(ring, FrameLayout.LayoutParams(-1, -1))
+         playBox.addView(play, FrameLayout.LayoutParams(-1, -1))
+@@ -1668,8 +1672,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             if (bmp != null) { thumbCache.put(key, bmp); ui.post { img.setImageBitmap(bmp) } }
+         }
+         val tick = ImageView(context).apply {
+-            setImageResource(R.drawable.ic_check); setColorFilter(0xFF2A1F14.toInt()); setPadding(px(4), px(4), px(4), px(4))
+-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) }
++            setImageResource(R.drawable.ic_check); setColorFilter(Ui.ink(context)); setPadding(px(4), px(4), px(4), px(4))
++            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(context)) }
+             visibility = View.GONE
+         }
+         thumb.addView(tick, FrameLayout.LayoutParams(px(26), px(26), Gravity.TOP or Gravity.START).apply { setMargins(px(8), px(8), 0, 0) })
+@@ -1736,7 +1740,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             }
+             Press.apply(this)
+         }
+-        row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(0xFFD9BC90.toInt()) }, LinearLayout.LayoutParams(px(26), px(26)))
++        row.addView(ImageView(context).apply { setImageResource(R.drawable.ic_shuffle); setColorFilter(Ui.gold(context)) }, LinearLayout.LayoutParams(px(26), px(26)))
+         row.addView(TextView(context).apply {
+             text = context.getString(R.string.shuffle_all); textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
+         }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(18) })
+@@ -1778,7 +1782,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+         val tile = FrameLayout(context).apply { setBackgroundResource(tileRes) }
+         tile.addView(ImageView(context).apply {
+-            setImageResource(iconRes); setColorFilter(0xFF2A1F14.toInt())
++            setImageResource(iconRes); setColorFilter(Ui.ink(context))
+             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+         }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
+         if (item.kind == FileKind.AUDIO) {
+@@ -1809,7 +1813,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+         col.addView(TextView(context).apply {
+             text = item.name; maxLines = 1; textSize = 15.5f; paint.isFakeBoldText = true
+-            setTextColor(if (playingNow) 0xFFD9BC90.toInt() else Ui.primaryText(context))
++            setTextColor(if (playingNow) Ui.gold(context) else Ui.primaryText(context))
+             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+             textDirection = View.TEXT_DIRECTION_LTR
+             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+@@ -1838,15 +1842,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             // Selection mode: a round check mark instead of the menu button.
+             more.setOnClickListener { toggleSelected(item) }
+             more.setPadding(px(9), px(9), px(9), px(9))
+-            more.setColorFilter(0xFF2A1F14.toInt())
++            more.setColorFilter(Ui.ink(context))
+             // Selected: gold circle with a dark check mark and a gold card. Not selected: an empty ring.
+             val paint: (Boolean) -> Unit = { on ->
+                 more.background = GradientDrawable().apply {
+                     shape = GradientDrawable.OVAL
+-                    if (on) setColor(0xFFD9BC90.toInt()) else { setColor(0x00000000); setStroke(px(1), sub) }
++                    if (on) setColor(Ui.gold(context)) else { setColor(0x00000000); setStroke(px(1), sub) }
+                 }
+                 if (on) more.setImageResource(R.drawable.ic_check) else more.setImageDrawable(null)
+-                if (on) { card.strokeColor = 0xFFD9BC90.toInt(); card.strokeWidth = px(2); card.setCardBackgroundColor(0x33D9BC90) }
++                if (on) { card.strokeColor = Ui.gold(context); card.strokeWidth = px(2); card.setCardBackgroundColor(Ui.alpha(Ui.gold(context), 0x33)) }
+                 else { card.strokeColor = baseStroke; card.strokeWidth = baseStrokeW; card.setCardBackgroundColor(baseBg) }
+             }
+             paint(item.uri.toString() in selected)
+@@ -1952,7 +1956,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             return
+         }
+         // Queue for "auto-play next": the videos in the order currently shown.
+-        val queue = if (it.kind == FileKind.VIDEO || (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))) shownNow.filter { v -> v.kind == it.kind } else emptyList()
++        // Songs: a fresh queue with the chosen song first and the other songs of this list (the open playlist, when inside one) in random order.
++        val queue = if (it.kind == FileKind.AUDIO && (hub || (inPlaylists && openPlaylist != null)))
++            listOf(it) + shownNow.filter { v -> v.kind == FileKind.AUDIO && v.uri != it.uri }.shuffled()
++        else if (it.kind == FileKind.VIDEO) shownNow.filter { v -> v.kind == it.kind } else emptyList()
+         context.startActivity(Intent(context, PlayerActivity::class.java)
+             .setData(it.uri)
+             .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE_URIS, ArrayList(queue.map { v -> v.uri.toString() }))
+@@ -1961,6 +1968,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             .putExtra(PlayerActivity.EXTRA_KIND, it.kind.name)
+             .putExtra(PlayerActivity.EXTRA_NAME, it.name)
+             .putExtra(PlayerActivity.EXTRA_MIME, it.mime))
++        (context as? android.app.Activity)?.overridePendingTransition(R.anim.player_in, R.anim.stay)
+     }
+ 
+     /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 8381241..d9d0d65 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -369,8 +369,8 @@ class MainActivity : AppCompatActivity() {
+         selectQuality(0)
+         findViewById<com.google.android.material.button.MaterialButton>(R.id.downloadButton).apply {
+             backgroundTintList = null
+-            setBackgroundResource(R.drawable.btn_gradient)
+-            setTextColor(0xFF2A1F14.toInt())
++            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.goldTop(this@MainActivity), Ui.goldDeep(this@MainActivity))).apply { cornerRadius = 28 * resources.displayMetrics.density }
++            setTextColor(Ui.ink(this@MainActivity))
+         }
+ 
+         setupSearch()
+@@ -507,7 +507,7 @@ class MainActivity : AppCompatActivity() {
+         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+         if (onYoutube && youtube?.onBack() == true) return
+         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
+-        if (settingsSub != null) { closeSettingsSub(); return }
++        if (settingsSubs.isNotEmpty()) { closeSettingsSub(); return }
+         super.onBackPressed()
+     }
+ 
+@@ -630,10 +630,17 @@ class MainActivity : AppCompatActivity() {
+ 
+     private lateinit var allPages: List<View>
+ 
+-    private fun showOnly(page: View) {
++    private var lastNavIdx = 0
++
++    /** Tab and page switches slide sideways (direction follows the tab order) and fade in. */
++    private fun showOnly(page: View, idx: Int = -1) {
+         allPages.forEach { it.visibility = if (it === page) View.VISIBLE else View.GONE }
+-        page.alpha = 0f
+-        page.animate().alpha(1f).setDuration(180).start()
++        val dp = resources.displayMetrics.density
++        val dx = if (idx >= 0) (idx - lastNavIdx).coerceIn(-1, 1) * 44 * dp else 0f
++        if (idx >= 0) lastNavIdx = idx
++        page.alpha = 0f; page.translationX = dx; page.translationY = if (idx >= 0) 0f else 12 * dp
++        page.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(240)
++            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+     }
+ 
+     /** Share hub: two big buttons, Send and Receive. */
+@@ -701,12 +708,12 @@ class MainActivity : AppCompatActivity() {
+             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
+         )) { idx ->
+             when (idx) {
+-                0 -> showOnly(pageDownload)
+-                1 -> { showOnly(pageLibrary); library?.refresh() }
+-                2 -> { showOnly(pagePlayer); playerHub?.refresh() }
+-                3 -> { showOnly(pageYoutube); openYoutubeTab() }
+-                4 -> showOnly(pageShare)
+-                else -> showOnly(pageSettings)
++                0 -> showOnly(pageDownload, 0)
++                1 -> { showOnly(pageLibrary, 1); library?.refresh() }
++                2 -> { showOnly(pagePlayer, 2); playerHub?.refresh() }
++                3 -> { showOnly(pageYoutube, 3); openYoutubeTab() }
++                4 -> showOnly(pageShare, 4)
++                else -> showOnly(pageSettings, 5)
+             }
+         }
+         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
+@@ -777,14 +784,14 @@ class MainActivity : AppCompatActivity() {
+     }
+ 
+     // ---- Settings as a menu of grouped glass cards; each row opens its own sub-page ----
+-    private var settingsSub: View? = null
++    private var settingsSubs: List<View> = emptyList()
+     private var settingsMenu: View? = null
+     private var settingsHeader: View? = null
+     private var settingsTitleViews: List<View> = emptyList()
+ 
+     private fun closeSettingsSub() {
+-        settingsSub?.visibility = View.GONE
+-        settingsSub = null
++        settingsSubs.forEach { it.visibility = View.GONE }
++        settingsSubs = emptyList()
+         settingsHeader?.visibility = View.GONE
+         settingsMenu?.visibility = View.VISIBLE
+         settingsTitleViews.forEach { it.visibility = View.VISIBLE }
+@@ -849,7 +856,7 @@ class MainActivity : AppCompatActivity() {
+             setPadding(px(18), px(14), px(18), px(14))
+         }
+         line.addView(ImageView(this).apply {
+-            setImageResource(R.drawable.ic_file); setColorFilter(0xFFD9BC90.toInt())
++            setImageResource(R.drawable.ic_file); setColorFilter(Ui.gold(this@MainActivity))
+             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+         }, LinearLayout.LayoutParams(px(24), px(24)))
+         val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+@@ -1308,26 +1315,31 @@ class MainActivity : AppCompatActivity() {
+             buildDownloadsCard(col) + buildTopicsCard(col)
+         cards.forEach { it.visibility = View.GONE }
+         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
+-        class Row(val card: Int, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
++        class Row(val cards: List<Int>, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
++        // Related pages share one entry; each page inside gets a small heading.
++        val cardTitles = mapOf(2 to R.string.theme, 3 to R.string.language, 4 to R.string.autopaste_title, 5 to R.string.player_title,
++            7 to R.string.more_title, 8 to R.string.support_title, 9 to R.string.notif_title, 10 to R.string.subs_title,
++            11 to R.string.speed_title, 13 to R.string.dlset_title, 14 to R.string.topic_words_title)
++        val labels = HashMap<Int, TextView>()
++        for (grp in listOf(listOf(2, 3), listOf(13, 4, 10, 11, 14), listOf(5, 9), listOf(7, 8))) for (c in grp) {
++            val lab = TextView(this).apply {
++                text = getString(cardTitles.getValue(c)); textSize = 15f; paint.isFakeBoldText = true
++                setTextColor(Ui.gold(this@MainActivity)); setPadding(px(6), px(14), px(6), px(2)); visibility = View.GONE
++            }
++            col.addView(lab, col.indexOfChild(cards[c - 2])); labels[c] = lab
++        }
+         val groups = listOf(
+-            listOf(Row(-1, R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
+-                Row(6, R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+-                Row(-1, R.string.dict_title, R.drawable.ic_search, R.drawable.tile_teal) { DictUi.show(this) },
+-                Row(7, R.string.more_title, R.drawable.ic_bolt, R.drawable.tile_blue),
+-                Row(8, R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
+-            listOf(Row(2, R.string.theme, R.drawable.ic_palette, R.drawable.tile_pink),
+-                Row(3, R.string.language, R.drawable.ic_globe, R.drawable.tile_purple)),
+-            listOf(Row(4, R.string.autopaste_title, R.drawable.ic_clip, R.drawable.tile_teal),
+-                Row(5, R.string.player_title, R.drawable.ic_play, R.drawable.tile_orange),
+-                Row(9, R.string.notif_title, R.drawable.ic_bell, R.drawable.tile_blue),
+-                Row(10, R.string.subs_title, R.drawable.ic_file, R.drawable.tile_teal),
+-                Row(11, R.string.speed_title, R.drawable.ic_bolt, R.drawable.tile_yellow),
+-                Row(12, R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green)),
+-            listOf(Row(13, R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+-                Row(-1, R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
++            listOf(Row(emptyList(), R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
++                Row(listOf(6), R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
++                Row(emptyList(), R.string.dict_title, R.drawable.ic_search, R.drawable.tile_teal) { DictUi.show(this) },
++                Row(listOf(7, 8), R.string.settings_about, R.drawable.ic_heart, R.drawable.tile_pink)),
++            listOf(Row(listOf(2, 3), R.string.settings_look, R.drawable.ic_palette, R.drawable.tile_pink),
++                Row(listOf(13, 4, 10, 11, 14), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
++                Row(listOf(5, 9), R.string.settings_player_notif, R.drawable.ic_play, R.drawable.tile_orange),
++                Row(listOf(12), R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_green),
++                Row(emptyList(), R.string.wa_title, R.drawable.ic_inbox, R.drawable.tile_green) {
+                     startActivity(Intent(this, StatusActivity::class.java))
+-                },
+-                Row(14, R.string.topic_words_title, R.drawable.ic_compass, R.drawable.tile_purple)))
++                }))
+         val menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+         // back header, shown only inside a sub-page
+@@ -1365,19 +1377,22 @@ class MainActivity : AppCompatActivity() {
+                     foreground = getDrawable(out.resourceId)
+                     setOnClickListener {
+                         r.action?.let { run -> run(); return@setOnClickListener }
+-                        val target = cards[r.card - 2]
+                         settingsMenu?.visibility = View.GONE
+                         settingsTitleViews.forEach { it.visibility = View.GONE }
+                         headerTitle.text = getString(r.title)
+                         header.visibility = View.VISIBLE
+-                        target.visibility = View.VISIBLE
+-                        settingsSub = target
++                        val shown = ArrayList<View>()
++                        for (c in r.cards) {
++                            if (r.cards.size > 1) labels[c]?.let { it.visibility = View.VISIBLE; shown.add(it) }
++                            cards[c - 2].visibility = View.VISIBLE; shown.add(cards[c - 2])
++                        }
++                        settingsSubs = shown
+                         scroll.scrollTo(0, 0)
+                     }
+                 }
+                 val tile = FrameLayout(this).apply { setBackgroundResource(r.tile) }
+                 tile.addView(ImageView(this).apply {
+-                    setImageResource(r.icon); setColorFilter(0xFF2A1F14.toInt())
++                    setImageResource(r.icon); setColorFilter(Ui.ink(this@MainActivity))
+                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                 }, FrameLayout.LayoutParams(px(22), px(22), android.view.Gravity.CENTER))
+                 line.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))
+@@ -1421,7 +1436,7 @@ class MainActivity : AppCompatActivity() {
+             isClickable = true; isFocusable = true
+             contentDescription = getString(R.string.download)
+             addView(ImageView(this@MainActivity).apply {
+-                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
++                setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(this@MainActivity))
+                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+             }, FrameLayout.LayoutParams(px(72), px(72), android.view.Gravity.CENTER))
+             setOnClickListener {
+@@ -1720,7 +1735,7 @@ class MainActivity : AppCompatActivity() {
+             }
+             card.addView(TextView(this).apply {
+                 this.text = head; textSize = 13.5f; paint.isFakeBoldText = true; letterSpacing = 0.04f
+-                setTextColor(0xFFE3C99F.toInt())
++                setTextColor(Ui.goldLight(this@MainActivity))
+             })
+             if (text.isNotEmpty()) card.addView(TextView(this).apply {
+                 this.text = text; textSize = 14f; setTextColor(0xFFD9CDBF.toInt()); setLineSpacing(0f, 1.12f)
+@@ -2037,8 +2052,8 @@ class MainActivity : AppCompatActivity() {
+     /** Selected pill in the app's sand accent with dark text, not the
+      *  default violet Material tint. */
+     private fun tintSendMode() {
+-        val sand = 0xFFD9BC90.toInt()
+-        val ink = 0xFF2A1F14.toInt()
++        val sand = Ui.gold(this)
++        val ink = Ui.ink(this@MainActivity)
+         for (i in 0 until sendModeGroup.childCount) {
+             val b = sendModeGroup.getChildAt(i) as? com.google.android.material.button.MaterialButton
+                 ?: continue
+diff --git a/android/app/src/main/java/com/vidgrab/app/Notifs.kt b/android/app/src/main/java/com/vidgrab/app/Notifs.kt
+index f9df921..103273a 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Notifs.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Notifs.kt
+@@ -33,14 +33,14 @@ object Notifs {
+     }
+ 
+     fun builder(context: Context): NotificationCompat.Builder =
+-        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(0xFFB98F6A.toInt())
++        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(Ui.goldDeep(context))
+ 
+     /** Download-progress notification. Android requires one for a background download, so when the
+      *  user turns it off it is not removed, it just moves to the minimized, silent channel. */
+     fun progressBuilder(context: Context): NotificationCompat.Builder {
+         if (enabled(context, KEY_PROGRESS)) return builder(context)
+         return NotificationCompat.Builder(context, QUIET_CHANNEL_ID)
+-            .setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(0xFFB98F6A.toInt())
++            .setSmallIcon(R.drawable.ic_stat_vidgrab).setColor(Ui.goldDeep(context))
+             .setPriority(NotificationCompat.PRIORITY_MIN)
+             .setSilent(true)
+     }
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+index 3a510a0..5cc10ab 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+@@ -216,7 +216,7 @@ class PlaybackService : Service() {
+             .setSilent(true)
+             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+-            .setColor(0xFFB98F6A.toInt())
++            .setColor(Ui.goldDeep(this))
+             .setColorized(true)
+             .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
+                 .setMediaSession(ensureSession().sessionToken)
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 81c224b..461a148 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -194,6 +194,19 @@ class PlayerActivity : AppCompatActivity() {
+             .putBoolean("loop_all", m == MODE_ALL)
+             .apply()
+         shuffleLeft.clear()
++        // Shuffle really mixes the queue: the song playing now goes first, everything else in a fresh random order.
++        if (m == MODE_SHUFFLE) shuffleQueue()
++    }
++
++    private fun shuffleQueue() {
++        if (queueIdx !in queueUris.indices || queueUris.size < 2) return
++        val order = queueUris.indices.filter { it != queueIdx }.shuffled()
++        val u = ArrayList<String>(); val n = ArrayList<String>()
++        u.add(queueUris[queueIdx]); n.add(queueNames.getOrNull(queueIdx) ?: "")
++        for (i in order) { u.add(queueUris[i]); n.add(queueNames.getOrNull(i) ?: "") }
++        queueUris = u; queueNames = n; queueIdx = 0
++        syncQueue()
++        queueAdapter?.notifyDataSetChanged()
+     }
+ 
+     /** The next queue index for the current mode, or -1 to stop. */
+@@ -204,8 +217,8 @@ class PlayerActivity : AppCompatActivity() {
+             MODE_ALL -> if (queueIdx + 1 < queueUris.size) queueIdx + 1 else 0
+             MODE_SHUFFLE -> {
+                 if (queueUris.size < 2) return -1
+-                if (shuffleLeft.isEmpty()) shuffleLeft.addAll((queueUris.indices).filter { it != queueIdx }.shuffled())
+-                shuffleLeft.removeAt(0)
++                // The queue itself is already in random order: play it from top to bottom, then mix it again.
++                if (queueIdx + 1 < queueUris.size) queueIdx + 1 else { shuffleQueue(); 1 }
+             }
+             else -> -1
+         }
+@@ -232,6 +245,7 @@ class PlayerActivity : AppCompatActivity() {
+         title = name
+         val root = FrameLayout(this).apply { background = Ui.background(this@PlayerActivity) }
+         setContentView(root)
++        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+ 
+         if (kind == FileKind.IMAGE) {
+             root.setBackgroundColor(Color.BLACK)
+@@ -303,6 +317,8 @@ class PlayerActivity : AppCompatActivity() {
+             PlaybackBridge.queueUris = queueUris
+             PlaybackBridge.queueNames = queueNames
+             PlaybackBridge.queueIdx = queueIdx
++            // Shuffle already on when a list is opened: mix it now (a reopen from the mini-player keeps its queue as it was).
++            if (playMode() == MODE_SHUFFLE && !intent.hasExtra(EXTRA_SEEK_MS)) shuffleQueue()
+             // Repeat mode comes from the play mode (Settings > Player switches and the player's mode button).
+             p.repeatMode = if (playMode() == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+             navRefresh()
+@@ -672,7 +688,7 @@ class PlayerActivity : AppCompatActivity() {
+             }
+             overlay.addView(FrameLayout(this).apply {
+                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+-                    intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
++                    intArrayOf(Ui.goldTop(this@PlayerActivity), Ui.goldDeeper(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { cornerRadius = px(40).toFloat() }
+                 addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
+                     FrameLayout.LayoutParams(px(110), px(110), Gravity.CENTER))
+             }, FrameLayout.LayoutParams(px(220), px(220), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(150) })
+@@ -692,7 +708,7 @@ class PlayerActivity : AppCompatActivity() {
+                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                         .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnlyMode).build()
+                     overlay.visibility = if (audioOnlyMode) View.VISIBLE else View.GONE
+-                    setColorFilter(if (audioOnlyMode) 0xFFD9BC90.toInt() else Color.WHITE)
++                    setColorFilter(if (audioOnlyMode) Ui.gold(this@PlayerActivity) else Color.WHITE)
+                     syncService()
+                 }
+             }
+@@ -721,7 +737,7 @@ class PlayerActivity : AppCompatActivity() {
+                             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                             .setOverrideForType(androidx.media3.common.TrackSelectionOverride(text[0].mediaTrackGroup, 0)).build()
+                     }
+-                    cc.setTextColor(if (text.any { it.isSelected }) 0xFFD9BC90.toInt() else Color.WHITE)
++                    cc.setTextColor(if (text.any { it.isSelected }) Ui.gold(this@PlayerActivity) else Color.WHITE)
+                     cc.alpha = if (text.isEmpty()) 0.45f else 1f
+                 }
+             })
+@@ -734,14 +750,14 @@ class PlayerActivity : AppCompatActivity() {
+         // Cover: our own artwork (rounded gradient tile with a note), no album-art extraction.
+         val cover = FrameLayout(this).apply {
+             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+-                intArrayOf(0xFFD8BC92.toInt(), 0xFF8A6D4F.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = px(40).toFloat() }
++                intArrayOf(Ui.goldTop(this@PlayerActivity), Ui.goldDeeper(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { cornerRadius = px(40).toFloat() }
+         }
+         coverBox = cover
+         rootView = root
+         root.addView(cover, FrameLayout.LayoutParams(-1, px(300), Gravity.TOP).apply { setMargins(px(36), px(84), px(36), 0) })
+         val title = TextView(this).apply {
+             text = name; textSize = 22f; paint.isFakeBoldText = true; gravity = Gravity.START
+-            setTextColor(0xFFD9BC90.toInt()); maxLines = 2
++            setTextColor(Ui.gold(this@PlayerActivity)); maxLines = 2
+             ellipsize = android.text.TextUtils.TruncateAt.END
+             textDirection = View.TEXT_DIRECTION_LTR
+         }
+@@ -822,22 +838,22 @@ class PlayerActivity : AppCompatActivity() {
+             this.text = s; textSize = if (big) 20f else 16f; gravity = Gravity.CENTER
+             setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
+         }
++        fun lyBtn(label: Int, icon: Int, primary: Boolean, go: () -> Unit) = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
++            background = GradientDrawable().apply {
++                cornerRadius = px(26).toFloat()
++                if (primary) setColor(Ui.goldSoft(this@PlayerActivity)) else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
++            }
++            val fg = if (primary) Ui.ink(this@PlayerActivity) else Color.WHITE
++            addView(ImageView(this@PlayerActivity).apply { setImageResource(icon); setColorFilter(fg) }, LinearLayout.LayoutParams(px(20), px(20)))
++            addView(TextView(this@PlayerActivity).apply { this.text = getString(label); textSize = 14f; paint.isFakeBoldText = true; setTextColor(fg) },
++                LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
++            setOnClickListener { go() }
++            Press.apply(this)
++        }
+         box.removeAllViews()
+         lyricViews = if (text == null) {
+             box.addView(lyricText(getString(R.string.lyrics_none), false))
+-            fun lyBtn(label: Int, icon: Int, primary: Boolean, go: () -> Unit) = LinearLayout(this).apply {
+-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
+-                background = GradientDrawable().apply {
+-                    cornerRadius = px(26).toFloat()
+-                    if (primary) setColor(0xFFEDE3D6.toInt()) else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+-                }
+-                val fg = if (primary) 0xFF2A1F14.toInt() else Color.WHITE
+-                addView(ImageView(this@PlayerActivity).apply { setImageResource(icon); setColorFilter(fg) }, LinearLayout.LayoutParams(px(20), px(20)))
+-                addView(TextView(this@PlayerActivity).apply { this.text = getString(label); textSize = 14f; paint.isFakeBoldText = true; setTextColor(fg) },
+-                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+-                setOnClickListener { go() }
+-                Press.apply(this)
+-            }
+             box.addView(lyBtn(R.string.lyrics_add_btn, R.drawable.ic_note, true) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(18); setMargins(px(20), px(18), px(20), 0) })
+             box.addView(lyBtn(R.string.lyrics_search_btn, R.drawable.ic_search, false) { searchLyricsWeb() }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(12), px(20), 0) })
+             emptyList()
+@@ -846,13 +862,15 @@ class PlayerActivity : AppCompatActivity() {
+         } else {
+             box.addView(lyricText(text.trim(), false).apply { setTextColor(Color.WHITE) }); emptyList()
+         }
++        // Lyrics that came with the song can be edited too.
++        if (text != null) box.addView(lyBtn(R.string.lyrics_edit, R.drawable.ic_note, false) { editLyricsHere(null) }, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(20), px(24), px(20), px(24)) })
+         lyricIdx = -1
+     }
+ 
+     // ---- sound: equalizer presets, bass boost, volume booster (Android audio effects on the player's session)
+ 
+     /** Volume boost: with the phone volume already at maximum, one more press of the volume button raises a gain (up to 3 steps, about +9.5 dB). */
+-    private val boostMb = intArrayOf(0, 300, 600, 950)
++    private val boostMb = intArrayOf(0, 440, 740, 950)   // gain for 167%, 233% and 300% of the amplitude (20*log10(1.67) = 4.4 dB ...)
+ 
+     private fun applyEffects(p: ExoPlayer) {
+         val sid = p.audioSessionId
+@@ -866,19 +884,202 @@ class PlayerActivity : AppCompatActivity() {
+         } catch (_: Exception) {}
+     }
+ 
++    // ---- swipe down on the song screen: the whole screen follows the finger, then slides away to the page below
++    private var dragStartX = 0f
++    private var dragStartY = 0f
++    private var dragDy = 0f
++    private var dragging = false
++    private var swipedAway = false
++    private var dragTracker: android.view.VelocityTracker? = null
++
++    private fun canStartDrag(): Boolean {
++        val sc = lyricScroll
++        if (sc != null && sc.visibility == View.VISIBLE && sc.scrollY > 0) {
++            val r = android.graphics.Rect()
++            if (sc.getGlobalVisibleRect(r) && r.contains(dragStartX.toInt(), dragStartY.toInt())) return false
++        }
++        return true
++    }
++
++    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
++        if (kindNow != FileKind.AUDIO) return super.dispatchTouchEvent(ev)
++        val dv = window.decorView
++        when (ev.actionMasked) {
++            android.view.MotionEvent.ACTION_DOWN -> {
++                dragStartX = ev.rawX; dragStartY = ev.rawY; dragDy = 0f; dragging = false
++                dragTracker?.recycle(); dragTracker = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
++            }
++            android.view.MotionEvent.ACTION_MOVE -> {
++                dragTracker?.addMovement(ev)
++                val dy = ev.rawY - dragStartY; val dx = ev.rawX - dragStartX
++                val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
++                if (!dragging && dy > slop * 2 && dy > Math.abs(dx) * 1.5f && canStartDrag()) {
++                    dragging = true
++                    val c = android.view.MotionEvent.obtain(ev); c.action = android.view.MotionEvent.ACTION_CANCEL
++                    super.dispatchTouchEvent(c); c.recycle()
++                }
++                if (dragging) {
++                    dragDy = dy.coerceAtLeast(0f)
++                    // The screen follows the finger and shrinks a little as it goes down.
++                    val f = (dragDy / dv.height.coerceAtLeast(1)).coerceIn(0f, 1f)
++                    dv.pivotX = dv.width / 2f; dv.pivotY = 0f
++                    dv.translationY = dragDy
++                    dv.scaleX = 1f - 0.08f * f; dv.scaleY = 1f - 0.08f * f
++                    dv.alpha = 1f - 0.5f * f
++                    return true
++                }
++            }
++            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
++                if (dragging) {
++                    dragging = false
++                    dragTracker?.addMovement(ev); dragTracker?.computeCurrentVelocity(1000)
++                    val vy = dragTracker?.yVelocity ?: 0f
++                    dragTracker?.recycle(); dragTracker = null
++                    val h = dv.height.toFloat().coerceAtLeast(1f)
++                    if (ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > h * 0.25f || vy > 1200f)) {
++                        // Carries on in the direction of the finger; a faster flick takes less time.
++                        swipedAway = true
++                        val ms = (260f - (vy / 40f)).coerceIn(140f, 260f).toLong()
++                        dv.animate().translationY(h).scaleX(0.9f).scaleY(0.9f).alpha(0f).setDuration(ms)
++                            .setInterpolator(android.view.animation.AccelerateInterpolator(1.3f)).withEndAction {
++                                finish(); overridePendingTransition(0, 0)
++                            }.start()
++                    } else {
++                        // Not far enough: springs back with a small bounce.
++                        dv.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(320)
++                            .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
++                    }
++                    return true
++                }
++                dragTracker?.recycle(); dragTracker = null
++            }
++        }
++        return super.dispatchTouchEvent(ev)
++    }
++
++    // ---- volume keys: the app's own animated volume bar instead of the system one.
++    // 0-100 is the phone's normal music volume. Above 100 are three extra steps (167, 233, 300), each a louder gain.
++    private val boostPct = intArrayOf(100, 167, 233, 300)
++    private var volPill: VolPill? = null
++    private var lastVolPct = -1
++    private val hideVol = Runnable {
++        volPill?.animate()?.alpha(0f)?.translationY(-px(14).toFloat())?.setDuration(220)?.start()
++    }
++
++    private inner class VolPill(ctx: android.content.Context) : View(ctx) {
++        var shown = 0f      // animated value, 0..300
++        var target = 0f
++        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
++        private val icon = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_volume)!!.mutate()
++        private var anim: android.animation.ValueAnimator? = null
++        var flash = 0f                  // 1 -> 0 on every key step: the visible bump
++        var flashUp = true
++        private var flashAnim: android.animation.ValueAnimator? = null
++        // A clear motion beat on every single volume key step (up or down), not just a smooth bar slide.
++        fun pulse(up: Boolean) {
++            flashUp = up
++            flashAnim?.cancel()
++            flashAnim = android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
++                duration = 240; interpolator = android.view.animation.DecelerateInterpolator()
++                addUpdateListener { flash = it.animatedValue as Float; invalidate() }
++                start()
++            }
++        }
++        fun animateTo(v: Float) {
++            target = v
++            anim?.cancel()
++            anim = android.animation.ValueAnimator.ofFloat(shown, v).apply {
++                duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
++                addUpdateListener { shown = it.animatedValue as Float; invalidate() }
++                start()
++            }
++        }
++        override fun onDraw(c: android.graphics.Canvas) {
++            val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
++            val accent = Ui.themeAccent(context)
++            c.save()
++            val sc = 1f + 0.07f * flash
++            c.scale(sc, sc, w / 2f, h / 2f)
++            p.style = android.graphics.Paint.Style.FILL
++            p.color = 0xE61A1512.toInt()
++            c.drawRoundRect(0f, 0f, w, h, r, r, p)
++            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = px(1).toFloat(); p.color = Ui.alpha(accent, 0x88)
++            c.drawRoundRect(px(1).toFloat() / 2, px(1).toFloat() / 2, w - px(1).toFloat() / 2, h - px(1).toFloat() / 2, r, r, p)
++            val pad = px(14).toFloat()
++            val ic = px(22)
++            icon.setBounds(pad.toInt(), ((h - ic) / 2).toInt(), pad.toInt() + ic, ((h + ic) / 2).toInt())
++            icon.setTint(accent); icon.draw(c)
++            val txtW = px(46).toFloat()
++            val x0 = pad + ic + px(12); val x1 = w - pad - txtW - px(8)
++            val bh = px(8).toFloat(); val cy = h / 2
++            p.style = android.graphics.Paint.Style.FILL
++            p.color = 0x33FFFFFF
++            c.drawRoundRect(x0, cy - bh / 2, x1, cy + bh / 2, bh / 2, bh / 2, p)
++            val fw = (x1 - x0) * (shown / 300f).coerceIn(0f, 1f)
++            val grad = android.graphics.LinearGradient(x0, 0f, x1, 0f, accent, Ui.goldLight(context), android.graphics.Shader.TileMode.CLAMP)
++            p.shader = grad
++            if (fw > 0f) c.drawRoundRect(x0, cy - bh / 2, x0 + fw, cy + bh / 2, bh / 2, bh / 2, p)
++            p.shader = null
++            // Marks at 100 (end of the normal volume) and the three boost steps.
++            p.color = 0xAAFFFFFF.toInt(); p.strokeWidth = px(2).toFloat(); p.style = android.graphics.Paint.Style.STROKE
++            for (m in intArrayOf(100, 167, 233)) { val mx = x0 + (x1 - x0) * m / 300f; c.drawLine(mx, cy - bh, mx, cy + bh, p) }
++            p.style = android.graphics.Paint.Style.FILL
++            p.color = if (shown > 100.5f) Ui.goldLight(context) else Color.WHITE
++            p.textSize = px(15).toFloat(); p.isFakeBoldText = true; p.textAlign = android.graphics.Paint.Align.RIGHT
++            c.drawText(Math.round(shown).toString(), w - pad, cy + px(5), p)
++            p.textAlign = android.graphics.Paint.Align.LEFT
++            // A soft glow at the head of the bar that flares on each step.
++            if (flash > 0.01f) {
++                p.style = android.graphics.Paint.Style.FILL
++                p.color = Ui.alpha(Ui.goldLight(context), (0x99 * flash).toInt())
++                c.drawCircle(x0 + fw, cy, bh * (1.1f + 0.9f * flash), p)
++            }
++            c.restore()
++        }
++    }
++
++    private fun showVolume(pct: Int) {
++        val root = rootView ?: return
++        var v = volPill
++        if (v == null) {
++            v = VolPill(this)
++            root.addView(v, FrameLayout.LayoutParams(px(260), px(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(56) })
++            volPill = v; v.alpha = 0f; v.translationY = -px(14).toFloat()
++            v.shown = pct.toFloat()
++        }
++        v.bringToFront()
++        v.animate().cancel()
++        handler.removeCallbacks(hideVol)
++        v.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
++        v.animateTo(pct.toFloat())
++        handler.postDelayed(hideVol, 1500)
++    }
++
+     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+         val p = player
+         if (p != null && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+             val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+-            val step = prefs.getInt("boost_step", 0).coerceIn(0, 3)
+-            val atMax = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) >= am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+-            val next = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) (if (atMax) step + 1 else step) else step - 1
+-            if (next != step && next in 0..3) {
+-                prefs.edit().putInt("boost_step", next).apply(); applyEffects(p)
+-                Toast.makeText(this, if (next == 0) getString(R.string.boost_off) else getString(R.string.boost_n, next), Toast.LENGTH_SHORT).show()
+-                return true
++            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
++            val up = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
++            var step = prefs.getInt("boost_step", 0).coerceIn(0, 3)
++            if (up) {
++                if (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) >= max) { if (step < 3) step++ }
++                else am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
++            } else {
++                if (step > 0) step--
++                else am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
+             }
+-            if (next != step) return true   // already at the top of the boost
++            if (step != prefs.getInt("boost_step", 0)) { prefs.edit().putInt("boost_step", step).apply(); applyEffects(p) }
++            val vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
++            val pct = if (step > 0) boostPct[step] else Math.round(vol * 100f / max)
++            // A small tick when the level lands on 100 or on one of the three boost steps.
++            if (pct != lastVolPct && (pct == 100 || pct == 167 || pct == 233 || pct == 300)) {
++                rootView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
++            }
++            lastVolPct = pct
++            showVolume(pct)
++            volPill?.pulse(up)
++            return true
+         }
+         return super.onKeyDown(keyCode, event)
+     }
+@@ -929,7 +1130,7 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     private class VizView(ctx: android.content.Context, private val dp: Float) : View(ctx) {
+         val mags = FloatArray(24)
+-        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6D9BC90.toInt() }
++        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Ui.alpha(Ui.gold(ctx), 0xE6) }
+         override fun onDraw(c: android.graphics.Canvas) {
+             val n = mags.size
+             val w = width.toFloat() / n
+@@ -1004,7 +1205,7 @@ class PlayerActivity : AppCompatActivity() {
+     private fun refreshHeart() {
+         val h = heartView ?: return
+         val on = curUri().isNotEmpty() && Favs.has(this, Uri.parse(curUri()))
+-        h.setColorFilter(if (on) 0xFFD9BC90.toInt() else Color.WHITE)
++        h.setColorFilter(if (on) Ui.gold(this@PlayerActivity) else Color.WHITE)
+         h.alpha = if (on) 1f else 0.85f
+         h.contentDescription = getString(if (on) R.string.fav_remove else R.string.fav_add)
+     }
+@@ -1181,7 +1382,12 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     private fun showQueue() {
+         val root = rootView ?: return
+-        queueSheet?.let { root.removeView(it); queueSheet = null; queueAdapter = null; return }
++        queueSheet?.let { s ->
++            queueSheet = null; queueAdapter = null
++            s.animate().translationY(px(360).toFloat()).alpha(0f).setDuration(200)
++                .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { root.removeView(s) }.start()
++            return
++        }
+         if (queueUris.isEmpty()) { Toast.makeText(this, R.string.queue_none, Toast.LENGTH_LONG).show(); return }
+         val r = px(28).toFloat()
+         val sheet = LinearLayout(this).apply {
+@@ -1219,7 +1425,7 @@ class PlayerActivity : AppCompatActivity() {
+                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                 }
+                 val handle = ImageView(this@PlayerActivity).apply {
+-                    setImageResource(R.drawable.ic_order); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
++                    setImageResource(R.drawable.ic_handle); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
+                 }
+                 val row = LinearLayout(this@PlayerActivity).apply {
+                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+@@ -1236,8 +1442,8 @@ class PlayerActivity : AppCompatActivity() {
+                 val nm = queueNames.getOrNull(pos) ?: ""
+                 val cur = pos == queueIdx
+                 h.t.text = (if (cur) "\u25B6  " else "") + nm.substringBeforeLast('.', nm)
+-                h.t.setTextColor(if (cur) 0xFFD9BC90.toInt() else Color.WHITE)
+-                h.row.setBackgroundColor(if (cur) 0x22D9BC90 else 0)
++                h.t.setTextColor(if (cur) Ui.gold(this@PlayerActivity) else Color.WHITE)
++                h.row.setBackgroundColor(if (cur) Ui.alpha(Ui.gold(this@PlayerActivity), 0x22) else 0)
+                 h.img.tag = u
+                 h.img.setImageDrawable(null)
+                 artExec.execute {
+@@ -1301,8 +1507,8 @@ class PlayerActivity : AppCompatActivity() {
+             val m = playMode()
+             for ((mode, v) in views) {
+                 val on = m == mode
+-                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) 0xFFD9BC90.toInt() else 0x22FFFFFF) }
+-                val fg = if (on) 0xFF2A1F14.toInt() else Color.WHITE
++                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) Ui.gold(this@PlayerActivity) else 0x22FFFFFF) }
++                val fg = if (on) Ui.ink(this@PlayerActivity) else Color.WHITE
+                 (v.getChildAt(0) as ImageView).setColorFilter(fg); (v.getChildAt(1) as TextView).setTextColor(fg)
+             }
+         }
+@@ -1310,7 +1516,8 @@ class PlayerActivity : AppCompatActivity() {
+             val v = LinearLayout(this).apply {
+                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
+                 setOnClickListener {
+-                    val on = playMode() != mode
++                    // Shuffle is a fresh mix on every press, also when it is already on; the repeat buttons switch on and off.
++                    val on = mode == MODE_SHUFFLE || playMode() != mode
+                     savePlayMode(if (on) mode else MODE_ORDER); paintBtns(); modeRefresh()
+                     val nm = getString(if (on) lab else R.string.mode_order)
+                     Toast.makeText(this@PlayerActivity, if (on) nm + ": " + getString(R.string.shuffle_on) else nm, Toast.LENGTH_SHORT).show()
+@@ -1327,6 +1534,8 @@ class PlayerActivity : AppCompatActivity() {
+         sheet.addView(btns, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+         queueSheet = sheet
+         root.addView(sheet, FrameLayout.LayoutParams(-1, -1).apply { topMargin = px(96) })
++        sheet.translationY = px(360).toFloat(); sheet.alpha = 0f
++        sheet.animate().translationY(0f).alpha(1f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+         rv.scrollToPosition((queueIdx - 1).coerceAtLeast(0))
+     }
+ 
+@@ -1359,7 +1568,7 @@ class PlayerActivity : AppCompatActivity() {
+             max = 1000
+             val ld = android.graphics.drawable.LayerDrawable(arrayOf(
+                 trackBar(0x55FFFFFF),
+-                android.graphics.drawable.ClipDrawable(trackBar(0xFFD9BC90.toInt()), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
++                android.graphics.drawable.ClipDrawable(trackBar(Ui.gold(this@PlayerActivity)), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
+             ld.setId(0, android.R.id.background); ld.setId(1, android.R.id.progress)
+             progressDrawable = ld
+             thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(px(12), px(12)) }
+@@ -1412,14 +1621,14 @@ class PlayerActivity : AppCompatActivity() {
+         val play = ImageView(this).apply {
+             setImageResource(R.drawable.ic_pause)
+             if (video) {
+-                setColorFilter(0xFF2A1F14.toInt())
++                setColorFilter(Ui.ink(this@PlayerActivity))
+                 setPadding(px(13), px(13), px(13), px(13))
+                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+-                    intArrayOf(0xFFD9BC90.toInt(), 0xFFB98F6A.toInt())).apply { shape = GradientDrawable.OVAL }
++                    intArrayOf(Ui.gold(this@PlayerActivity), Ui.goldDeep(this@PlayerActivity))).apply { shape = GradientDrawable.OVAL }
+             } else {
+-                setColorFilter(0xFF2A1F14.toInt())
++                setColorFilter(Ui.ink(this@PlayerActivity))
+                 setPadding(px(20), px(20), px(20), px(20))
+-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFEDE3D6.toInt()) }
++                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.goldSoft(this@PlayerActivity)) }
+             }
+             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
+         }
+@@ -1444,7 +1653,7 @@ class PlayerActivity : AppCompatActivity() {
+         val cycle = intArrayOf(MODE_ORDER, MODE_ALL, MODE_REPEAT, MODE_SHUFFLE, MODE_ONCE)
+         val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once, R.drawable.ic_repeat)
+         val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once, R.string.mode_repeat_all)
+-        val icon = ImageView(this).apply { setColorFilter(0xFFD9BC90.toInt()) }
++        val icon = ImageView(this).apply { setColorFilter(Ui.gold(this@PlayerActivity)) }
+         val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
+         val box = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+@@ -1457,9 +1666,11 @@ class PlayerActivity : AppCompatActivity() {
+             icon.setImageResource(icons[m]); label.setText(labels[m])
+             box.contentDescription = getString(labels[m])
+             val sh = m == MODE_SHUFFLE
+-            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) 0xFFD9BC90.toInt() else 0xFFD6CBC0.toInt())
+-            shuffleBtn.setColorFilter(if (sh) 0xFF2A1F14.toInt() else 0xCCFFFFFF.toInt())
+-            shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFD9BC90.toInt()) } else null
++            // The queue button shows the current mode: shuffle arrows, repeat, repeat one, play once, or plain in-order.
++            queueIconRef?.setImageResource(when (m) { MODE_SHUFFLE -> R.drawable.ic_queue_shuffle; MODE_ALL -> R.drawable.ic_queue_repeat; MODE_REPEAT -> R.drawable.ic_queue_repeat1; MODE_ONCE -> R.drawable.ic_queue_once; else -> R.drawable.ic_queue_order })
++            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) Ui.gold(this@PlayerActivity) else 0xFFD6CBC0.toInt())
++            shuffleBtn.setColorFilter(if (sh) Ui.ink(this@PlayerActivity) else 0xCCFFFFFF.toInt())
++            shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(this@PlayerActivity)) } else null
+             shuffleBtn.contentDescription = getString(R.string.mode_shuffle) + (if (sh) ": " + getString(R.string.shuffle_on) else ": " + getString(R.string.shuffle_off))
+             p.repeatMode = if (m == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+             navRefresh()
+@@ -1478,7 +1689,7 @@ class PlayerActivity : AppCompatActivity() {
+         }
+         // Row 1: shuffle (video) or repeat/mode (songs), previous, play/pause, next, repeat/mode (video) or queue (songs).
+         val queueBtn = ImageView(this).apply {
+-            setImageResource(R.drawable.ic_order); setColorFilter(Color.WHITE); setPadding(px(8), px(8), px(8), px(8))
++            setImageResource(R.drawable.ic_queue_order); setColorFilter(Color.WHITE); setPadding(px(8), px(8), px(8), px(8))
+             contentDescription = getString(R.string.queue_title)
+             setOnClickListener { showQueue() }
+         }
+@@ -1742,6 +1953,12 @@ class PlayerActivity : AppCompatActivity() {
+         AppLock.onStart(this)
+     }
+ 
++    override fun finish() {
++        super.finish()
++        // Closing with the arrow or the back key slides the screen down; a swipe has already moved it away.
++        if (!swipedAway) overridePendingTransition(R.anim.stay, R.anim.player_out)
++    }
++
+     override fun onBackPressed() {
+         if (queueSheet != null) { showQueue(); return }
+         if (AppLock.locked()) { moveTaskToBack(true); return }
+diff --git a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+index 65eb63c..c58adeb 100644
+--- a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
++++ b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+@@ -19,7 +19,6 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
+  *  and, once the link has been read, a Subtitles row. Reading the link starts when the picker opens,
+  *  so the wait overlaps with choosing, and the download reuses the saved result. */
+ object QualityPicker {
+-    private const val ACCENT = 0xFFE3C99F.toInt()
+     private const val SOFT = 0xFFD9CDBF.toInt()
+ 
+     private fun label(act: Activity, q: Quality) = when (q.label) {
+@@ -46,7 +45,7 @@ object QualityPicker {
+                 }
+             }
+             circle.addView(ImageView(act).apply {
+-                setImageResource(icon); setColorFilter(ACCENT)
++                setImageResource(icon); setColorFilter(Ui.goldLight(act))
+                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+             }, FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+             addView(circle, LinearLayout.LayoutParams(px(42), px(42)))
+@@ -66,7 +65,7 @@ object QualityPicker {
+         val dp = act.resources.displayMetrics.density
+         row.background = GradientDrawable().apply {
+             cornerRadius = 26 * dp
+-            if (selected) { setColor(0x33D9BC90); setStroke((1.8f * dp).toInt().coerceAtLeast(1), 0xFFD9BC90.toInt()) }
++            if (selected) { setColor(Ui.alpha(Ui.gold(act), 0x33)); setStroke((1.8f * dp).toInt().coerceAtLeast(1), Ui.gold(act)) }
+             else { setColor(0x1AFFFFFF); setStroke((1f * dp).toInt().coerceAtLeast(1), 0x33FFFFFF) }
+         }
+     }
+diff --git a/android/app/src/main/java/com/vidgrab/app/QualityRow.kt b/android/app/src/main/java/com/vidgrab/app/QualityRow.kt
+index f111a83..839a535 100644
+--- a/android/app/src/main/java/com/vidgrab/app/QualityRow.kt
++++ b/android/app/src/main/java/com/vidgrab/app/QualityRow.kt
+@@ -15,7 +15,7 @@ import com.google.android.material.card.MaterialCardView
+ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
+     val view: MaterialCardView
+     private val size: TextView
+-    private val accent = 0xFFD9BC90.toInt()
++    private val accent get() = Ui.gold(ctx)
+ 
+     init {
+         val dp = ctx.resources.displayMetrics.density
+@@ -39,13 +39,13 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
+             background = android.graphics.drawable.GradientDrawable().apply {
+                 shape = android.graphics.drawable.GradientDrawable.OVAL
+                 setColor(0x33FFFFFF)
+-                setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x66B98F6A)
++                setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldDeep(ctx), 0x66))
+             }
+             elevation = 2 * dp
+         }
+         tile.addView(ImageView(ctx).apply {
+             setImageResource(if (q.audioOnly) R.drawable.ic_note else R.drawable.ic_play)
+-            setColorFilter(0xFFB98F6A.toInt())
++            setColorFilter(Ui.goldDeep(ctx))
+             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+         }, FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER))
+         row.addView(tile, LinearLayout.LayoutParams(px(42), px(42)))
+diff --git a/android/app/src/main/java/com/vidgrab/app/Ui.kt b/android/app/src/main/java/com/vidgrab/app/Ui.kt
+index 1eedf50..9f6f8eb 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Ui.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Ui.kt
+@@ -63,6 +63,53 @@ object Ui {
+             android.graphics.drawable.ColorDrawable(0xA6000000.toInt())))
+     }
+ 
++
++    // ---- Button / accent colours that follow the colour wheel. With no custom colour they are the original sand and gold.
++    /** The button colour for a custom theme: the colour opposite the wheel pick (complementary hue), light and clear, so the
++     *  controls stand out from the tinted background instead of blending into it. Null for black and grey picks (the original gold is used). */
++    private fun custom(ctx: Context): Int? {
++        if (themeName(ctx) != "custom") return null
++        val c = customAccent(ctx) ?: return null
++        val hsv = FloatArray(3); Color.colorToHSV(c, hsv)
++        if (hsv[2] < 0.06f || hsv[1] < 0.12f) return null
++        return Color.HSVToColor(floatArrayOf((hsv[0] + 180f) % 360f, 0.55f, 0.92f))
++    }
++    private fun mixc(a: Int, b: Int, t: Float): Int = Color.rgb(
++        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
++        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
++        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
++    private fun lifted(c: Int): Int = c
++    /** Text and icon colour on a gold button: the original dark brown, or white if a custom button colour is dark. */
++    fun ink(ctx: Context): Int {
++        val c = custom(ctx) ?: return 0xFF2A1F14.toInt()
++        return if (androidx.core.graphics.ColorUtils.calculateLuminance(c) > 0.4) 0xFF1B1B1B.toInt() else Color.WHITE
++    }
++    /** The colour of the picked theme itself (blue for a blue theme), for things that should match the screen, like the volume overlay. */
++    fun themeAccent(ctx: Context): Int {
++        if (themeName(ctx) == "custom") {
++            val c = customAccent(ctx)
++            if (c != null) {
++                val hsv = FloatArray(3); Color.colorToHSV(c, hsv)
++                if (hsv[2] >= 0.06f && hsv[1] >= 0.12f) { if (hsv[2] < 0.7f) hsv[2] = 0.7f; return Color.HSVToColor(hsv) }
++            }
++        }
++        return 0xFFD9BC90.toInt()
++    }
++    fun gold(ctx: Context): Int = custom(ctx)?.let { lifted(it) } ?: 0xFFD9BC90.toInt()
++    fun goldTop(ctx: Context): Int = custom(ctx)?.let { lifted(it) } ?: 0xFFD8BC92.toInt()
++    fun goldLight(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.2f) } ?: 0xFFE3C99F.toInt()
++    fun goldDeep(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.25f) } ?: 0xFFB98F6A.toInt()
++    fun goldDeeper(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.45f) } ?: 0xFF8A6D4F.toInt()
++    fun alpha(c: Int, a: Int): Int = (c and 0x00FFFFFF) or (a shl 24)
++    fun orb(ctx: Context): Drawable {
++        val glow = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(alpha(goldTop(ctx), 0x55), alpha(goldTop(ctx), 0))).apply { shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = 90f * ctx.resources.displayMetrics.density }
++        val core = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(goldTop(ctx), goldDeep(ctx))).apply { shape = GradientDrawable.OVAL }
++        val d = (14 * ctx.resources.displayMetrics.density).toInt()
++        return LayerDrawable(arrayOf(glow, core)).apply { setLayerInset(1, d, d, d, d) }
++    }
++    fun goldSoft(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.75f) } ?: 0xFFEDE3D6.toInt()
++
++
+     /** The accent picked on the colour wheel, or null when no custom colour is set. */
+     fun customAccent(ctx: Context): Int? {
+         val p = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index dc489c7..3bf3f91 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.18", listOf(R.string.wn_1518_1, R.string.wn_1518_2, R.string.wn_1518_3, R.string.wn_1518_4, R.string.wn_1518_5, R.string.wn_1518_6, R.string.wn_1518_7)),
+         Entry("1.5.17", listOf(R.string.wn_1517_1, R.string.wn_1517_2, R.string.wn_1517_3)),
+         Entry("1.5.16", listOf(R.string.wn_1516_1, R.string.wn_1514_1, R.string.wn_1514_2, R.string.wn_1514_3, R.string.wn_1514_4, R.string.wn_1515_1)),
+         Entry("1.5.13", listOf(R.string.wn_1513_1, R.string.wn_1513_2, R.string.wn_1513_3)),
+@@ -77,7 +78,7 @@ object WhatsNew {
+         for (e in list) {
+             if (list.size > 1) col.addView(TextView(act).apply {
+                 text = act.getString(R.string.wn_version, e.version); textSize = 15f; paint.isFakeBoldText = true
+-                setTextColor(0xFFE3C99F.toInt()); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
++                setTextColor(Ui.goldLight(act)); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
+             })
+             for (id in e.items) col.addView(TextView(act).apply {
+                 text = "\u2022  " + act.getString(id); textSize = 14.5f; setTextColor(0xFFD9CDBF.toInt())
+diff --git a/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt b/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
+index 0622296..dd1b28d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
+@@ -114,9 +114,9 @@ class YouTubePage(
+         val dp = context.resources.displayMetrics.density
+         fun style(t: TextView, on: Boolean) {
+             t.background = if (on) GradientDrawable().apply {
+-                cornerRadius = 22 * dp; setColor(0xFFD8BC92.toInt())
++                cornerRadius = 22 * dp; setColor(Ui.goldTop(context))
+             } else glass(22f, dp)
+-            t.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
++            t.setTextColor(if (on) Ui.ink(context) else Ui.primaryText(context))
+         }
+         style(homeTab, !showingSubs)
+         style(subsTab, showingSubs)
+@@ -144,14 +144,14 @@ class YouTubePage(
+         }
+         progress.apply {
+             max = 100
+-            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD9BC90.toInt())
++            progressTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
+             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
+         }
+ 
+         floatBtn.apply {
+             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+-                intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt())).apply { cornerRadius = 26 * dp }
++                intArrayOf(Ui.goldTop(context), Ui.goldDeep(context))).apply { cornerRadius = 26 * dp }
+             setPadding(px(14), px(12), px(16), px(12))
+             isClickable = true
+             visibility = View.GONE
+@@ -160,11 +160,11 @@ class YouTubePage(
+                 if (id != null) onDownload("https://www.youtube.com/watch?v=$id")
+             }
+             addView(android.widget.ImageView(context).apply {
+-                setImageResource(R.drawable.ic_download); setColorFilter(0xFF2A1F14.toInt())
++                setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(context))
+             }, LinearLayout.LayoutParams(px(20), px(20)))
+             addView(TextView(context).apply {
+                 text = context.getString(R.string.download); textSize = 15f; paint.isFakeBoldText = true
+-                setTextColor(0xFF2A1F14.toInt())
++                setTextColor(Ui.ink(context))
+             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+         }
+ 
+@@ -225,7 +225,7 @@ class YouTubePage(
+                 updateFloat(url)
+                 val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
+                 if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+-                    view.evaluateJavascript(SCRIPT, null)
++                    view.evaluateJavascript(SCRIPT.replace("#D8BC92", String.format("#%06X", Ui.goldTop(context) and 0xFFFFFF)), null)
+                 }
+                 CookieManager.getInstance().flush()
+             }
+diff --git a/android/app/src/main/res/anim/player_in.xml b/android/app/src/main/res/anim/player_in.xml
+new file mode 100644
+index 0000000..e4e0adb
+--- /dev/null
++++ b/android/app/src/main/res/anim/player_in.xml
+@@ -0,0 +1,4 @@
++<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:interpolator/decelerate_cubic">
++    <translate android:fromYDelta="12%p" android:toYDelta="0" android:duration="280"/>
++    <alpha android:fromAlpha="0.0" android:toAlpha="1.0" android:duration="220"/>
++</set>
+diff --git a/android/app/src/main/res/anim/player_out.xml b/android/app/src/main/res/anim/player_out.xml
+new file mode 100644
+index 0000000..88c9fd3
+--- /dev/null
++++ b/android/app/src/main/res/anim/player_out.xml
+@@ -0,0 +1,4 @@
++<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:interpolator/accelerate_cubic">
++    <translate android:fromYDelta="0" android:toYDelta="14%p" android:duration="220"/>
++    <alpha android:fromAlpha="1.0" android:toAlpha="0.0" android:duration="200"/>
++</set>
+diff --git a/android/app/src/main/res/anim/stay.xml b/android/app/src/main/res/anim/stay.xml
+new file mode 100644
+index 0000000..6baaf0f
+--- /dev/null
++++ b/android/app/src/main/res/anim/stay.xml
+@@ -0,0 +1,3 @@
++<set xmlns:android="http://schemas.android.com/apk/res/android">
++    <alpha android:fromAlpha="1.0" android:toAlpha="1.0" android:duration="280"/>
++</set>
+diff --git a/android/app/src/main/res/drawable/ic_handle.xml b/android/app/src/main/res/drawable/ic_handle.xml
+new file mode 100644
+index 0000000..d40f3a5
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_handle.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M4,8.5h16v2H4zM4,13.5h16v2H4z"/></vector>
+diff --git a/android/app/src/main/res/drawable/ic_queue_once.xml b/android/app/src/main/res/drawable/ic_queue_once.xml
+new file mode 100644
+index 0000000..c855cc6
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_queue_once.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3,10h8v2H3zM3,15h13v2H3zM3,20h13v2H3z"/><group android:translateX="12" android:translateY="0.5" android:scaleX="0.5" android:scaleY="0.5"><path android:fillColor="#FFFFFFFF" android:pathData="M4,3h7v7H4z"/></group></vector>
+diff --git a/android/app/src/main/res/drawable/ic_queue_order.xml b/android/app/src/main/res/drawable/ic_queue_order.xml
+new file mode 100644
+index 0000000..dd09c04
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_queue_order.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3,10h8v2H3zM3,15h13v2H3zM3,20h13v2H3z"/><group android:translateX="12" android:translateY="0.5" android:scaleX="0.5" android:scaleY="0.5"><path android:fillColor="#FFFFFFFF" android:pathData="M5,3v14l12,-7z"/></group></vector>
+diff --git a/android/app/src/main/res/drawable/ic_queue_repeat.xml b/android/app/src/main/res/drawable/ic_queue_repeat.xml
+new file mode 100644
+index 0000000..fc73c76
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_queue_repeat.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3,10h8v2H3zM3,15h13v2H3zM3,20h13v2H3z"/><group android:translateX="12" android:translateY="0.5" android:scaleX="0.5" android:scaleY="0.5"><path android:fillColor="#FFFFFFFF" android:pathData="M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zm10,10H7v-3l-4,4 4,4v-3h12v-6h-2v4z"/></group></vector>
+diff --git a/android/app/src/main/res/drawable/ic_queue_repeat1.xml b/android/app/src/main/res/drawable/ic_queue_repeat1.xml
+new file mode 100644
+index 0000000..ece7514
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_queue_repeat1.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3,10h8v2H3zM3,15h13v2H3zM3,20h13v2H3z"/><group android:translateX="12" android:translateY="0.5" android:scaleX="0.5" android:scaleY="0.5"><path android:fillColor="#FFFFFFFF" android:pathData="M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zm10,10H7v-3l-4,4 4,4v-3h12v-6h-2v4zM12,9.5h1.3v5h-1.2v-3.6l-1,.4v-1z"/></group></vector>
+diff --git a/android/app/src/main/res/drawable/ic_queue_shuffle.xml b/android/app/src/main/res/drawable/ic_queue_shuffle.xml
+new file mode 100644
+index 0000000..d95c471
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_queue_shuffle.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3,10h8v2H3zM3,15h13v2H3zM3,20h13v2H3z"/><group android:translateX="12" android:translateY="0.5" android:scaleX="0.5" android:scaleY="0.5"><path android:fillColor="#FFFFFFFF" android:pathData="M10.59,9.17L5.41,4 4,5.41l5.17,5.17 1.42,-1.41zM14.5,4l2.04,2.04L4,18.59 5.41,20 17.96,7.46 20,9.5L20,4h-5.5zM14.83,13.41l-1.41,1.41 3.13,3.13L14.5,20L20,20v-5.5l-2.04,2.04 -3.13,-3.13z"/></group></vector>
+diff --git a/android/app/src/main/res/drawable/ic_volume.xml b/android/app/src/main/res/drawable/ic_volume.xml
+new file mode 100644
+index 0000000..76f6be8
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_volume.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z"/></vector>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 225b923..ee4f94e 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت المساعدة والأسئلة الشائعة.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع WAGHA) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، WAGHA بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). WAGHA بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه WAGHA، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى WAGHA. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. زر الثلاث نقط على كل ملف فيه: إعادة التسمية، المفضلة، قوائم التشغيل، المشاركة، وتعيين الصوت كنغمة رنين. اضغط مطولاً على ملف لتحديده، وبعدين استخدم الشريط اللي تحت: إضافة لقايمة، المفضلة، مشاركة أو حذف (جوه القايمة فيه كمان إزالة من القايمة دي).\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: WAGHA بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. WAGHA بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: WAGHA بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: WAGHA بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: WAGHA بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ WAGHA على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية بتعرض الغلاف والاسم وقلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة ومشاركة. تحت شريط التقدم: السابق وتشغيل/إيقاف والتالي. تحتهم: زر الكلمات وعلى اليمين زر قايمة التشغيل. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأزرار اللي تحت: تكرار واحد، تكرار الكل وعشوائي: اضغط على واحد يشتغل (بيتلون بالدهبي وفيه رسالة تأكيد)، واضغط تاني يرجع للترتيب العادي. لو الأغنية مالهاش كلمات اضغط الكلمات، وبعدين إضافة كلمات (كتابة أو لصق) أو البحث عن الكلمات في الإنترنت: انسخ الكلمات من المتصفح وارجع وWAGHA هيعرض عليك لصقها. تعزيز الصوت: خلي صوت التليفون على الآخر واضغط رفع الصوت تاني لحد ٣ درجات زيادة (حوالي ٩٫٥ ديسيبل كحد أقصى)؛ وخفض الصوت بينزل التعزيز الأول. بيشتغل والشاشة مفتوحة، وبيبدأ من الصفر كل مرة تفتح المشغل، والصوت العالي ممكن يضر الودن والسماعات. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.\n\nصفحة القايمة\nافتح قايمة تشوف غلافها واسمها. تشغيل بيبدأها بالترتيب، وعشوائي بيبدأها بترتيب عشوائي. الترتيب (الزر اللي فوق جنب الاسم): الاسم أ إلى ي، الحجم، أو ترتيبي (اللي رتبته بنفسك). قايمة الثلاث نقط فيها: إضافة أغاني، إدارة الأغاني (اسحب المقبض لتغيير الترتيب، اضغط X لحذف أغنية)، مشاركة وحذف القايمة.\n\nصفحة الفيديوهات\nالفيديوهات بتظهر صور مصغرة، اتنين في السطر، وتحت كل واحد الاسم والجودة والمدة. اضغط على الصورة للتشغيل، اضغط مطولاً للتحديد، أو استخدم زر الثلاث نقط الصغير على الصورة.\n\nصفحة الأغاني\nالأغاني بتظهر في قايمة مسطحة فيها الغلاف والاسم والفنان. الأغنية الشغالة بلون دهبي. تشغيل الكل عشوائي فوق بيشغل كل الأغاني بترتيب عشوائي. الشريط اللي تحت هو المشغل المصغر.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع WAGHA) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، WAGHA بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). WAGHA بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه WAGHA، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى WAGHA. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. زر الثلاث نقط على كل ملف فيه: إعادة التسمية، المفضلة، قوائم التشغيل، المشاركة، وتعيين الصوت كنغمة رنين. اضغط مطولاً على ملف لتحديده، وبعدين استخدم الشريط اللي تحت: إضافة لقايمة، المفضلة، مشاركة أو حذف (جوه القايمة فيه كمان إزالة من القايمة دي).\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: WAGHA بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. WAGHA بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. عدّل الكلمات من الإعدادات > التحميل > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > التحميل > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: WAGHA بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: WAGHA بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > التحميل > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nافتح الأغنية واضغط الكلمات، وبعدين إضافة الكلمات (أو تعديل الكلمات لو فيها كلمات أصلاً، حتى لو جت مع الأغنية) والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: WAGHA بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ WAGHA على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية بتعرض الغلاف والاسم وقلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة ومشاركة. تحت شريط التقدم: السابق وتشغيل/إيقاف والتالي. تحتهم: زر الكلمات وعلى اليمين زر قايمة التشغيل. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأزرار اللي تحت: تكرار واحد، تكرار الكل وعشوائي: اضغط على واحد يشتغل (بيتلون بالدهبي وفيه رسالة تأكيد)، واضغط تاني يرجع للترتيب العادي. لو الأغنية مالهاش كلمات اضغط الكلمات، وبعدين إضافة كلمات (كتابة أو لصق) أو البحث عن الكلمات في الإنترنت: انسخ الكلمات من المتصفح وارجع وWAGHA هيعرض عليك لصقها. لوحة الصوت: وإنت فاتح شاشة الأغنية، أزرار الصوت بتطلّع شريط صوت التطبيق بلون الثيم بدل شريط النظام. الشريط بيتحرك بنعومة وهو بيعلى وبيوطى، وكل ضغطة ليها رجة حركة خفيفة، وفيه هزة صغيرة لما توصل لـ100 وعند كل خطوة فوقيها. تعزيز الصوت: خلي صوت التليفون على الآخر واضغط رفع الصوت تاني لحد ٣ درجات زيادة (حوالي ٩٫٥ ديسيبل كحد أقصى)؛ وخفض الصوت بينزل التعزيز الأول. بيشتغل والشاشة مفتوحة، وبيبدأ من الصفر كل مرة تفتح المشغل، والصوت العالي ممكن يضر الودن والسماعات. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.\n\nصفحة القايمة\nافتح قايمة تشوف غلافها واسمها. تشغيل بيبدأها بالترتيب، وعشوائي بيبدأها بترتيب عشوائي. الترتيب (الزر اللي فوق جنب الاسم): الاسم أ إلى ي، الحجم، أو ترتيبي (اللي رتبته بنفسك). قايمة الثلاث نقط فيها: إضافة أغاني، إدارة الأغاني (اسحب المقبض لتغيير الترتيب، اضغط X لحذف أغنية)، مشاركة وحذف القايمة.\n\nصفحة الفيديوهات\nالفيديوهات بتظهر صور مصغرة، اتنين في السطر، وتحت كل واحد الاسم والجودة والمدة. اضغط على الصورة للتشغيل، اضغط مطولاً للتحديد، أو استخدم زر الثلاث نقط الصغير على الصورة.\n\nصفحة الأغاني\nالأغاني بتظهر في قايمة مسطحة فيها الغلاف والاسم والفنان. الأغنية الشغالة بلون دهبي. تشغيل الكل عشوائي فوق بيشغل كل الأغاني بترتيب عشوائي. الشريط اللي تحت هو المشغل المصغر.</string>
+     <string name="more_title">من صنع أحمد</string>
+     <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وWAGHA واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+@@ -468,7 +468,7 @@
+     <string name="wn_153_1">النافذة دي: بعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.</string>
+     <string name="wn_152_1">الإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض، وحد للسرعة، وواي فاي بس.</string>
+     <string name="wn_152_2">صفحة التحميلات: غيّر أسماء الملفات، حط مفضلة، اعمل قوائم تشغيل، وفلتر الشورتس.</string>
+-    <string name="wn_152_3">الفنان والألبوم والموضوع في تبويب المشغل. عدّل كلمات المواضيع من الإعدادات > كلمات المواضيع.</string>
++    <string name="wn_152_3">الفنان والألبوم والموضوع في تبويب المشغل. عدّل كلمات المواضيع من الإعدادات > التحميل > كلمات المواضيع.</string>
+     <string name="wn_152_4">الخزنة المحمية: انقل ملفات من التحميلات لخزنة خاصة بتتفتح بقفل التطبيق.</string>
+     <string name="wn_152_5">حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظها.</string>
+     <string name="wn_152_6">قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.</string>
+@@ -617,4 +617,14 @@
+     <string name="wn_1517_1">شريط التحديد: كل الأزرار ظاهرة، وجوه القايمة فيه إزالة من القايمة دي.</string>
+     <string name="wn_1517_2">خيار الكلمات اتشال من قايمة الثلاث نقط في القوايم. الكلمات بتفضل في شاشة الأغنية.</string>
+     <string name="wn_1517_3">الخزنة المحمية وتحديد الموضوع اتشالوا.</string>
++    <string name="wn_1518_1">شاشة الأغنية: اسحب لتحت والشاشة تمشي مع صباعك وبعدين تنزل للصفحة اللي تحتها. التنقل بين التابات بيحرك الصفحات يمين وشمال، والديالوجز والمنيوهات بتظهر بحركة.</string>
++    <string name="wn_1518_2">تعديل الكلمات موجود دايماً، حتى للكلمات اللي جت مع الأغنية.</string>
++    <string name="wn_1518_3">أزرار الصوت اشتغلت تاني في المشغل، والأزرار بقت تتبع اللون اللي بتختاره من عجلة الألوان.</string>
++    <string name="wn_1518_4">اضغط على أغنية: بتبدأ قايمة جديدة الأغنية دي فيها الأولى وباقي القايمة عشوائي. زر الخلط جوه القايمة بيخلط القايمة كلها من جديد في كل مرة.</string>
++    <string name="wn_1518_5">زر القايمة بيوريك الوضع الحالي، ومقبض القايمة بقى خطين، وأزرار الاستيراد والتصدير بقت قصيرة.</string>
++    <string name="settings_about">حول التطبيق والدعم</string>
++    <string name="settings_look">المظهر واللغة</string>
++    <string name="settings_player_notif">المشغل والإشعارات</string>
++    <string name="wn_1518_6">الإعدادات بقت أقصر: الصفحات المتشابهة في مدخل واحد (التحميل، المظهر واللغة، المشغل والإشعارات، حول التطبيق والدعم). وثيمات الألوان المخصصة بقت تستخدم لون مخالف للأزرار.</string>
++    <string name="wn_1518_7">أزرار الصوت في المشغل بتظهر شريط صوت التطبيق بلون الثيم بتاعك: بيتحرك مع كل ضغطة ويهز هزة خفيفة عند 100 وعند كل خطوة من التلاتة اللي فوقيها (167 و233 و300).</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 56243b9..43f84b5 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under Help and FAQ.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into WAGHA; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: copy the words in your browser, come back, and WAGHA offers to paste them. Volume boost: set the phone volume to maximum and press volume up again for up to 3 extra steps (about +9.5 dB at most); volume down lowers the boost first. It works while the player screen is open, starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into WAGHA; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: copy the words in your browser, come back, and WAGHA offers to paste them. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. WAGHA is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+@@ -468,7 +468,7 @@
+     <string name="wn_153_1">This popup: after an update, WAGHA shows what was added once, the first time you open it.</string>
+     <string name="wn_152_1">Settings > Downloads: choose the download folder, how many downloads run at once, a speed limit, and Wi-Fi only.</string>
+     <string name="wn_152_2">Downloads page: rename files, mark favorites, make your own playlists, and filter Shorts.</string>
+-    <string name="wn_152_3">Sort by Artist, Album or Topic in the Player tab. Edit the topic words in Settings > Topic words.</string>
++    <string name="wn_152_3">Sort by Artist, Album or Topic in the Player tab. Edit the topic words in Settings > Downloads > Topic words.</string>
+     <string name="wn_152_4">Protected vault: move files out of Downloads into a private vault opened with your app lock.</string>
+     <string name="wn_152_5">WhatsApp statuses: see statuses you viewed in WhatsApp and save them.</string>
+     <string name="wn_152_6">App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.</string>
+@@ -617,4 +617,14 @@
+     <string name="wn_1517_1">Selection bar: every button fits, and inside a playlist it has Remove from this playlist.</string>
+     <string name="wn_1517_2">The Lyrics entry is gone from the song three-dot menu in lists. Lyrics stay in the song screen.</string>
+     <string name="wn_1517_3">The protected vault and Set topic were removed.</string>
++    <string name="wn_1518_1">Song screen: swipe down and the screen follows your finger, then slides away to the page below. Switching tabs slides the pages sideways, and dialogs and menus pop in.</string>
++    <string name="wn_1518_2">Edit lyrics is always there, even for lyrics that came with the song.</string>
++    <string name="wn_1518_3">Volume keys work in the player again, and buttons now follow the colour you pick on the colour wheel.</string>
++    <string name="wn_1518_4">Tap a song: a new queue starts with that song first and the rest of the list in random order. Shuffle in the queue mixes the whole queue again on every press.</string>
++    <string name="wn_1518_5">The queue button shows the current mode, the queue handle is two lines, and Import and Export are short buttons.</string>
++    <string name="settings_about">About and support</string>
++    <string name="settings_look">Look and language</string>
++    <string name="settings_player_notif">Player and notifications</string>
++    <string name="wn_1518_6">Settings are shorter: related pages share one entry (Downloads, Look and language, Player and notifications, About and support). Custom colour themes now use a contrasting colour for buttons.</string>
++    <string name="wn_1518_7">Volume keys in the player show the app\'s own volume bar in your theme colour: it moves with every press and vibrates lightly at 100 and at each of the three steps above it (167, 233 and 300).</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/themes.xml b/android/app/src/main/res/values/themes.xml
+index b2c85d0..7289566 100644
+--- a/android/app/src/main/res/values/themes.xml
++++ b/android/app/src/main/res/values/themes.xml
+@@ -14,6 +14,12 @@
+         <item name="textInputStyle">@style/Widget.VidGrab.Input</item>
+     </style>
+ 
++    <!-- The song screen is see-through so a swipe down shows the page below while it slides away. -->
++    <style name="Theme.VidGrab.Player" parent="Theme.VidGrab">
++        <item name="android:windowIsTranslucent">true</item>
++        <item name="android:windowBackground">@android:color/transparent</item>
++    </style>
++
+     <!-- Glass: always-dark violet layered look, visibly distinct from Dark.
+          No platform blur is claimed or required; the layering carries it. -->
+     <style name="Theme.VidGrab.Glass" parent="Theme.Material3.Dark.NoActionBar">

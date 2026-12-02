@@ -1,0 +1,531 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8aa5826..52aaece 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,11 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.4.9
++- Progress card shows friendly steps (Preparing, Downloading, Merging, Finishing) with an animated bar instead of raw yt-dlp text. Errors show a plain message, with the technical details behind a Copy details button.
++- Subtitles: auto-generated captions are now kept as .srt, a failed subtitle step no longer drops the video, a second try fetches subtitles alone, and the app says "Subtitles saved: Arabic" or the reason it failed.
++- The menu on each download row is a glass list with icons.
++
+ ## v1.4.8
+ - "Made by Ahmed" page: Facebook and WhatsApp buttons next to GitHub.
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index b49f7c5..45e9cbf 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -70,7 +70,7 @@ class DownloadService : Service() {
+             return START_NOT_STICKY
+         }
+         if (running) {
+-            ProgressBus.post(ProgressBus.State(true, 0f, "A download is already running"))
++            ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 0))
+             return START_STICKY
+         }
+         running = true
+@@ -155,15 +155,15 @@ class DownloadService : Service() {
+                 conn.disconnect()
+             }
+             ProgressBus.post(ProgressBus.State(
+-                false, 100f, "Saved to Downloads/VidGrab/$name", done = true))
+-            notifyDone("Download complete", name)
++                false, 100f, getString(R.string.dl_done_named, name), done = true))
++            notifyDone(getString(R.string.dl_complete_title), name)
+         } catch (e: Exception) {
+             if (cancelRequested) {
+                 ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
+             } else {
+                 ProgressBus.post(ProgressBus.State(
+                     false, 0f, "", error = e.message ?: e.toString()))
+-                notifyDone("Download failed", e.message ?: "unknown error")
++                notifyDone(getString(R.string.dl_failed_title), getString(R.string.dl_failed_short))
+             }
+         } finally {
+             cancelRequested = false
+@@ -178,6 +178,8 @@ class DownloadService : Service() {
+     @Volatile private var nightlyTried = false
+     @Volatile private var subSaveMode = 2
+     @Volatile private var subsNote = ""
++    @Volatile private var curPhase = 0
++    private val ytLog = StringBuilder()
+ 
+     /** Downloads each URL in turn (one URL = a normal single download). */
+     private fun doDownload(urls: List<String>, format: String, audioOnly: Boolean, audioFmt: String, subs: SubSel? = null) {
+@@ -202,11 +204,11 @@ class DownloadService : Service() {
+             }
+             batchLabel = ""
+             if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
+-            val summary = if (urls.size == 1) "Saved to Downloads/VidGrab/$lastName" + subsNote
+-            else "Saved $ok of ${urls.size} to Downloads/VidGrab" +
+-                (if (failed > 0) " ($failed failed)" else "")
++            val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + subsNote
++            else getString(R.string.dl_done_many, ok, urls.size) +
++                (if (failed > 0) " " + getString(R.string.dl_n_failed, failed) else "")
+             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
+-            notifyDone("Download complete", if (urls.size == 1) lastName else summary)
++            notifyDone(getString(R.string.dl_complete_title), if (urls.size == 1) lastName else summary)
+         } catch (e: Exception) {
+             if (cancelRequested) {
+                 // Stopped by the user: remove the partial files and say so, no error.
+@@ -215,7 +217,7 @@ class DownloadService : Service() {
+             } else {
+                 val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
+                 ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
+-                notifyDone("Download failed", msg.take(200))
++                notifyDone(getString(R.string.dl_failed_title), getString(R.string.dl_failed_short))
+             }
+         } finally {
+             cancelRequested = false
+@@ -240,9 +242,14 @@ class DownloadService : Service() {
+                 request.addOption("-x")
+                 request.addOption("--audio-format", audioFmt)
+             }
++            curPhase = 0
++            ytLog.setLength(0)
+             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
+                 val pct = if (progress < 0) 0f else progress
+-                ProgressBus.post(ProgressBus.State(true, pct, batchLabel + line.take(80)))
++                // Raw yt-dlp lines are never shown: they only pick a friendly phase and feed the subtitle result.
++                if (ytLog.length < 6000 && line.isNotBlank()) ytLog.append(line.take(300)).append('\n')
++                ProgressText.phaseOf(line, pct, curPhase)?.let { curPhase = it }
++                ProgressBus.post(ProgressBus.State(true, pct, "", phase = curPhase))
+                 val n = Notifs.progressBuilder(this)
+                     .setContentTitle("VidGrab downloading")
+                     .setContentText(batchLabel + "${pct.toInt()}%")
+@@ -256,6 +263,7 @@ class DownloadService : Service() {
+             // Reuse the info read when the link was checked (no second page read / JS challenge) while it is fresh.
+             var infoFile: File? = InfoCache.fresh(this, url)
+             var fast = infoFile == null && Engine.fastModeEnabled(this)
++            var useSubs = true
+             fun runWithFormatFallback() {
+                 val selectors = listOf(format, null, "best*")
+                 var last: Exception? = null
+@@ -281,7 +289,7 @@ class DownloadService : Service() {
+                             req.addOption("--write-subs")
+                             req.addOption("--sub-langs", "en.*,ar.*")
+                             req.addOption("--convert-subs", "lrc")
+-                        } else if (subs != null) {
++                        } else if (subs != null && useSubs) {
+                             // Video subtitles: written as .srt (kept), and embedded when the user chose that.
+                             for ((flag, value) in Subs.options(subs, subSaveMode != 1)) {
+                                 if (value == null) req.addOption(flag) else req.addOption(flag, value)
+@@ -297,7 +305,7 @@ class DownloadService : Service() {
+                             if (infoFile != null) {
+                                 infoFile = null; InfoCache.drop(this, url)
+                                 tmpDir.deleteRecursively(); tmpDir.mkdirs()
+-                                ProgressBus.post(ProgressBus.State(true, 0f, "Reading the link again..."))
++                                ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 0))
+                                 continue
+                             }
+                             if (fast) {
+@@ -305,6 +313,13 @@ class DownloadService : Service() {
+                                 tmpDir.deleteRecursively(); tmpDir.mkdirs()
+                                 continue
+                             }
++                            if (subs != null && useSubs) {
++                                // Maybe the subtitle step broke the run (for example embedding): get the video without it,
++                                // the subtitles are fetched on their own afterwards.
++                                useSubs = false
++                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
++                                continue
++                            }
+                             last = e
+                             formatMissing = e.message?.contains("Requested format is not available") == true
+                             if (!formatMissing) throw e
+@@ -322,7 +337,7 @@ class DownloadService : Service() {
+                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
+                 if (nightlyTried) throw first
+                 nightlyTried = true
+-                ProgressBus.post(ProgressBus.State(true, 0f, "Retrying with nightly yt-dlp..."))
++                ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 0))
+                 try {
+                     Engine.update(this, nightly = true)
+                 } catch (_: Exception) {
+@@ -336,17 +351,58 @@ class DownloadService : Service() {
+                 ?: throw IllegalStateException("No output file produced")
+             val savedName = copyToDownloads(produced)
+             if (!audioOnly && subs != null) {
+-                val srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
+-                // Separate file wanted, or the container (webm) cannot hold the embedded track: save the .srt too.
+-                val keepSeparate = subSaveMode != 0 || produced.extension.equals("webm", true)
+-                if (srts.isEmpty()) subsNote = " (no subtitles could be saved)"
+-                else if (keepSeparate) srts.forEach { try { copyToDownloads(it) } catch (_: Exception) {} }
++                var srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
++                var secondPass = false
++                if (srts.isEmpty() && !cancelRequested) {
++                    // The video came without subtitles. Try once more for the subtitles alone, with a fresh read of the link
++                    // (the saved read may have old subtitle links), and keep what yt-dlp says about why it failed.
++                    ProgressBus.post(ProgressBus.State(true, 0f, "", phase = 3))
++                    try {
++                        val req = YoutubeDLRequest(url)
++                        Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
++                        req.addOption("--no-playlist")
++                        req.addOption("--skip-download")
++                        for ((flag, value) in Subs.options(subs, false)) {
++                            if (value == null) req.addOption(flag) else req.addOption(flag, value)
++                        }
++                        req.addOption("--sleep-subtitles", "2")
++                        req.addOption("-o", "${tmpDir.absolutePath}/%(title)s.%(ext)s")
++                        YoutubeDL.getInstance().execute(req, "vidgrab-subs") { _, _, line ->
++                            if (ytLog.length < 6000 && line.isNotBlank()) ytLog.append(line.take(300)).append('\n')
++                        }
++                    } catch (e: Exception) {
++                        if (ytLog.length < 6000) ytLog.append(e.message?.take(300) ?: "").append('\n')
++                    }
++                    srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
++                    secondPass = srts.isNotEmpty()
++                }
++                val langName = Subs.languageName(subs.lang)
++                if (srts.isEmpty()) {
++                    subsNote = " " + getString(subsFailReason(ytLog.toString()), langName)
++                } else {
++                    // Always keep the .srt when it was fetched alone, when the user wants a file, or when the container
++                    // (webm) cannot hold the embedded track.
++                    val keepSeparate = secondPass || subSaveMode != 0 || produced.extension.equals("webm", true)
++                    if (keepSeparate) srts.forEach { try { copyToDownloads(it) } catch (_: Exception) {} }
++                    subsNote = " " + getString(R.string.subs_saved, langName)
++                }
+             }
+             if (audioOnly) Covers.saveSidecars(this, produced, savedName, tmpDir)
+             tmpDir.deleteRecursively()
+             return savedName
+     }
+ 
++    /** A plain reason for the subtitle result, from what yt-dlp printed. */
++    private fun subsFailReason(log: String): Int {
++        val l = log.lowercase()
++        return when {
++            "429" in l || "too many requests" in l -> R.string.subs_fail_429
++            "no subtitles" in l || "no automatic captions" in l -> R.string.subs_fail_none
++            "subtitle" in l || "caption" in l || "unable to download" in l -> R.string.subs_fail_blocked
++            else -> R.string.subs_fail_generic
++        }
++    }
++
+     private fun copyToDownloads(file: File): String {
+         val values = ContentValues().apply {
+             put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt b/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
+new file mode 100644
+index 0000000..c68e155
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/GlassMenu.kt
+@@ -0,0 +1,25 @@
++package com.vidgrab.app
++
++import android.content.Context
++import android.widget.LinearLayout
++
++/** A glass popup list: each entry has a frosted circle icon, same look as the quality picker. */
++object GlassMenu {
++    class Entry(val icon: Int, val label: String, val danger: Boolean = false, val action: () -> Unit)
++
++    fun show(ctx: Context, title: String, entries: List<Entry>) {
++        val parts = GlassDialog.build(ctx, title, null, null, null, null, null)
++        val dp = ctx.resources.displayMetrics.density
++        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
++        for (e in entries) {
++            val row = QualityPicker.glassRow(ctx, e.icon, e.label, null, titleView = {
++                if (e.danger) it.setTextColor(0xFFFFB4A8.toInt())
++            })
++            QualityPicker.setRowStyle(ctx, row, false)
++            row.setOnClickListener { parts.dialog.dismiss(); e.action() }
++            col.addView(row)
++        }
++        parts.body.addView(col, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
++        parts.dialog.show()
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt b/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
+index 67100e4..25ff94a 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
+@@ -28,6 +28,13 @@ class GlowProgress(context: Context) : View(context) {
+         addUpdateListener { shinePos = it.animatedValue as Float; invalidate() }
+     }
+ 
++    private var indeterminate = false
++
++    /** While true (preparing, merging...) a soft block sweeps across the bar instead of a percent. */
++    fun setIndeterminate(on: Boolean) {
++        if (indeterminate != on) { indeterminate = on; invalidate() }
++    }
++
+     /** Percent 0..100. Animates from the value shown now. */
+     fun setTarget(percent: Float) {
+         val t = percent.coerceIn(0f, 100f)
+@@ -50,6 +57,19 @@ class GlowProgress(context: Context) : View(context) {
+         val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
+         rect.set(0f, 0f, w, h)
+         c.drawRoundRect(rect, r, r, track)
++        if (indeterminate) {
++            val bw = w * 0.38f
++            val x = -bw + (w + bw) * shinePos
++            rect.set(x.coerceAtLeast(0f), 0f, (x + bw).coerceAtMost(w), h)
++            if (rect.width() <= 0f) return
++            fill.shader = LinearGradient(x, 0f, x + bw, 0f,
++                intArrayOf(0x00D8BC92, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), 0x00B98F6A), null, Shader.TileMode.CLAMP)
++            c.save()
++            clip.reset(); clip.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW); c.clipPath(clip)
++            c.drawRect(rect, fill)
++            c.restore()
++            return
++        }
+         val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
+         if (fw <= 0f) return
+         fill.shader = LinearGradient(0f, 0f, fw, 0f, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), Shader.TileMode.CLAMP)
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index ea46e99..3095d01 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -53,7 +53,8 @@ class LibraryPage(private val context: Context) {
+     fun showActive(s: ProgressBus.State) {
+         activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
+         activeBar.setTarget(s.percent)
+-        activeText.text = "${s.percent.toInt()}%  ${s.line}"
++        activeBar.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
++        activeText.text = ProgressText.friendly(context, s)
+     }
+     private var showTrash = false
+     private var sort = Sort.NEWEST
+@@ -368,24 +369,15 @@ class LibraryPage(private val context: Context) {
+             contentDescription = context.getString(R.string.lib_delete)
+             setPadding(px(8), px(8), px(8), px(8))
+             setOnClickListener { v ->
+-                PopupMenu(context, v).apply {
+-                    if (showTrash) {
+-                        menu.add(0, 4, 0, R.string.lib_restore)
+-                        menu.add(0, 5, 1, R.string.lib_delete_forever)
+-                    } else {
+-                        menu.add(0, 1, 0, R.string.menu_open)
+-                        menu.add(0, 2, 1, R.string.menu_share)
+-                        menu.add(0, 3, 2, R.string.lib_delete)
+-                    }
+-                    setOnMenuItemClickListener { m ->
+-                        when (m.itemId) {
+-                            1 -> open(item); 2 -> share(item); 3 -> confirmDelete(item)
+-                            4 -> moveTo(item, LIVE_PATH, R.string.lib_restored)
+-                            else -> confirmDeleteForever(item)
+-                        }
+-                        true
+-                    }
+-                }.show()
++                val entries = if (showTrash) listOf(
++                    GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.lib_restore)) { moveTo(item, LIVE_PATH, R.string.lib_restored) },
++                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
++                ) else listOf(
++                    GlassMenu.Entry(R.drawable.ic_play, context.getString(R.string.menu_open)) { open(item) },
++                    GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
++                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
++                )
++                GlassMenu.show(context, item.name, entries)
+             }
+         }
+         row.addView(more, LinearLayout.LayoutParams(px(40), px(40)))
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 7f98ae6..2ef35e5 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -1562,16 +1562,17 @@ class MainActivity : AppCompatActivity() {
+             if (s.running || s.error != null) card.visibility = View.VISIBLE
+             else if (s.done) {
+                 card.visibility = View.VISIBLE
+-                card.postDelayed({ if (!progressRunning) card.visibility = View.GONE }, 3000)
++                card.postDelayed({ if (!progressRunning) card.visibility = View.GONE }, 9000)
+             } else card.visibility = View.GONE
+         }
+         glowBar?.setTarget(if (s.done) 100f else s.percent)
+-        statusText.text = when {
+-            s.error != null -> "Failed: ${s.error}"
+-            s.done -> s.line
+-            s.running -> "${s.percent.toInt()}%  ${s.line}"
+-            else -> s.line
++        val friendly = ProgressText.friendly(this, s)
++        if (statusText.text.toString() != friendly) {
++            statusText.alpha = 0.3f
++            statusText.text = friendly
++            statusText.animate().alpha(1f).setDuration(220).start()
+         }
++        glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
+         if (s.error != null) showErrorOnce(s.error)
+         library?.showActive(s)
+         if (s.done) library?.refresh()
+@@ -1580,16 +1581,16 @@ class MainActivity : AppCompatActivity() {
+     private fun showErrorOnce(err: String) {
+         if (err == lastErrorDialog) return
+         lastErrorDialog = err
+-        AlertDialog.Builder(this)
+-            .setTitle("Download failed")
+-            .setMessage(err)
+-            .setPositiveButton("Copy error") { _, _ ->
++        GlassDialog.build(
++            this, getString(R.string.dl_failed_title), getString(R.string.dl_failed_msg),
++            getString(R.string.dl_copy_details), {
+                 val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+-                cm.setPrimaryClip(ClipData.newPlainText("VidGrab error", err))
+-                toast("Error copied")
+-            }
+-            .setNegativeButton("Close", null)
+-            .show()
++                cm.setPrimaryClip(ClipData.newPlainText("VidGrab details", err))
++                toast(getString(R.string.dl_details_copied))
++            },
++            getString(R.string.dl_close), null,
++            badge = R.drawable.ic_close, positiveIcon = R.drawable.ic_file,
++        ).dialog.show()
+     }
+ 
+     // ----------------------------------------------------------------- send
+diff --git a/android/app/src/main/java/com/vidgrab/app/ProgressBus.kt b/android/app/src/main/java/com/vidgrab/app/ProgressBus.kt
+index 34abbd2..9c4d5ff 100644
+--- a/android/app/src/main/java/com/vidgrab/app/ProgressBus.kt
++++ b/android/app/src/main/java/com/vidgrab/app/ProgressBus.kt
+@@ -11,6 +11,8 @@ object ProgressBus {
+         val line: String,
+         val done: Boolean = false,
+         val error: String? = null,
++        /** -1 = show [line] as is (file transfers); 0 preparing, 1 downloading, 2 merging, 3 subtitles, 4 finishing. */
++        val phase: Int = -1,
+     )
+ 
+     private val _state = MutableStateFlow<State?>(null)
+diff --git a/android/app/src/main/java/com/vidgrab/app/ProgressText.kt b/android/app/src/main/java/com/vidgrab/app/ProgressText.kt
+index 10038f9..2bd8e97 100644
+--- a/android/app/src/main/java/com/vidgrab/app/ProgressText.kt
++++ b/android/app/src/main/java/com/vidgrab/app/ProgressText.kt
+@@ -4,6 +4,33 @@ import android.content.Context
+ 
+ /** Formats one transfer progress line: percent, speed and ETA, localized. */
+ object ProgressText {
++    /** What the progress card shows. Never raw yt-dlp output, paths or error text. */
++    fun friendly(ctx: Context, s: ProgressBus.State): String = when {
++        s.error != null -> ctx.getString(R.string.dl_failed_short)
++        s.done -> s.line
++        !s.running -> s.line
++        s.phase < 0 -> s.line
++        else -> when (s.phase) {
++            0 -> ctx.getString(R.string.phase_preparing)
++            1 -> ctx.getString(R.string.phase_downloading, s.percent.toInt())
++            2 -> ctx.getString(R.string.phase_merging)
++            3 -> ctx.getString(R.string.phase_subtitles)
++            else -> ctx.getString(R.string.phase_finishing)
++        }
++    }
++
++    /** Maps one raw yt-dlp output line to a phase (or null when the line says nothing new). */
++    fun phaseOf(line: String, percent: Float, current: Int): Int? {
++        val l = line.lowercase()
++        return when {
++            "[merger]" in l || "merging formats" in l -> 2
++            "[embedsubtitle]" in l || "[subtitlesconvertor]" in l || "subtitles" in l && "[info]" in l -> 3
++            "[extractaudio]" in l || "[fixup" in l || "[metadata]" in l || "[movefiles]" in l || "[thumbnailsconvertor]" in l -> 4
++            percent > 0f && current < 2 -> 1
++            else -> null
++        }
++    }
++
+     fun line(ctx: Context, name: String, received: Long, total: Long, startedNanos: Long): String {
+         val pct = if (total > 0) (received * 100 / total).toInt() else 0
+         val elapsedSec = ((System.nanoTime() - startedNanos) / 1_000_000_000.0)
+diff --git a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+index e1f5f8c..0524911 100644
+--- a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
++++ b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+@@ -30,7 +30,7 @@ object QualityPicker {
+     }
+ 
+     /** A glass row: frosted circle with an icon, then a title and a second line. */
+-    private fun glassRow(act: Activity, icon: Int, title: String, sub: String?, titleView: ((TextView) -> Unit)? = null,
++    fun glassRow(act: android.content.Context, icon: Int, title: String, sub: String?, titleView: ((TextView) -> Unit)? = null,
+                          subView: ((TextView) -> Unit)? = null): LinearLayout {
+         val dp = act.resources.displayMetrics.density
+         fun px(n: Int) = (n * dp).toInt()
+@@ -62,7 +62,7 @@ object QualityPicker {
+         }
+     }
+ 
+-    private fun setRowStyle(act: Activity, row: View, selected: Boolean) {
++    fun setRowStyle(act: android.content.Context, row: View, selected: Boolean) {
+         val dp = act.resources.displayMetrics.density
+         row.background = GradientDrawable().apply {
+             cornerRadius = 26 * dp
+diff --git a/android/app/src/main/java/com/vidgrab/app/Subs.kt b/android/app/src/main/java/com/vidgrab/app/Subs.kt
+index 2aaced2..a734882 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Subs.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Subs.kt
+@@ -79,7 +79,10 @@ object Subs {
+      *  (yt-dlp keeps files written with --write-subs even when embedding). */
+     fun options(sel: SubSel, embed: Boolean): List<Pair<String, String?>> {
+         val out = mutableListOf<Pair<String, String?>>()
+-        out += (if (sel.kind == SubKind.REAL) "--write-subs" else "--write-auto-subs") to null
++        // Both flags: real subtitles win when the language has them, else the auto captions are used.
++        // With --write-subs yt-dlp also keeps the .srt after embedding (it deletes auto-caption files otherwise).
++        out += "--write-subs" to null
++        out += "--write-auto-subs" to null
+         out += "--sub-langs" to sel.lang
+         out += "--convert-subs" to "srt"
+         if (embed) out += "--embed-subs" to null
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 044324d..d6721f5 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -267,4 +267,25 @@
+     <string name="speedtest_done">تم. التقرير الكامل اتنسخ: الصقه في رسالة.</string>
+     <string name="more_facebook">فيسبوك</string>
+     <string name="more_whatsapp">واتساب</string>
++    <string name="phase_preparing">جاري التجهيز...</string>
++    <string name="phase_downloading">جاري التحميل %1$d%%</string>
++    <string name="phase_merging">جاري دمج الفيديو والصوت...</string>
++    <string name="phase_subtitles">جاري جلب الترجمة...</string>
++    <string name="phase_finishing">لمسات أخيرة...</string>
++    <string name="dl_done_named">تم: %1$s</string>
++    <string name="dl_done_many">تم: حُفظ %1$d من %2$d</string>
++    <string name="dl_n_failed">(فشل %1$d)</string>
++    <string name="dl_failed_short">التحميل لم يكتمل. اضغط للتفاصيل.</string>
++    <string name="dl_failed_title">فشل التحميل</string>
++    <string name="dl_failed_msg">حصلت مشكلة والتحميل لم يكتمل. جرّب مرة تانية. ولو المشكلة مستمرة انسخ التفاصيل وابعتها للمطوّر.</string>
++    <string name="dl_copy_details">نسخ التفاصيل</string>
++    <string name="dl_details_copied">تم نسخ التفاصيل</string>
++    <string name="dl_close">إغلاق</string>
++    <string name="dl_complete_title">اكتمل التحميل</string>
++    <string name="subs_saved">تم حفظ الترجمة: %1$s</string>
++    <string name="subs_fail_429">لم تُحفظ الترجمة: يوتيوب يحدّ طلبات الترجمة حاليا. جرّب بعد دقائق.</string>
++    <string name="subs_fail_none">لم تُحفظ الترجمة: الفيديو ده ملوش ترجمة %1$s متاحة.</string>
++    <string name="subs_fail_blocked">لم تُحفظ الترجمة: يوتيوب لم يوفّر ترجمة %1$s لهذا الفيديو.</string>
++    <string name="subs_fail_generic">لم تُحفظ الترجمة (%1$s). الفيديو نفسه سليم.</string>
++    <string name="menu_glass_title">خيارات</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 2c7d39e..4b4bf76 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -267,4 +267,25 @@
+     <string name="speedtest_done">Done. The full report is copied: paste it in a message.</string>
+     <string name="more_facebook">Facebook</string>
+     <string name="more_whatsapp">WhatsApp</string>
++    <string name="phase_preparing">Preparing...</string>
++    <string name="phase_downloading">Downloading %1$d%%</string>
++    <string name="phase_merging">Merging video and audio...</string>
++    <string name="phase_subtitles">Getting subtitles...</string>
++    <string name="phase_finishing">Finishing up...</string>
++    <string name="dl_done_named">Done: %1$s</string>
++    <string name="dl_done_many">Done: %1$d of %2$d saved</string>
++    <string name="dl_n_failed">(%1$d failed)</string>
++    <string name="dl_failed_short">The download did not finish. Tap for details.</string>
++    <string name="dl_failed_title">Download failed</string>
++    <string name="dl_failed_msg">Something went wrong and the download did not finish. You can try again. If it keeps happening, copy the details and send them to the developer.</string>
++    <string name="dl_copy_details">Copy details</string>
++    <string name="dl_details_copied">Details copied</string>
++    <string name="dl_close">Close</string>
++    <string name="dl_complete_title">Download complete</string>
++    <string name="subs_saved">Subtitles saved: %1$s</string>
++    <string name="subs_fail_429">Subtitles not saved: YouTube is limiting subtitle requests right now. Try again in a few minutes.</string>
++    <string name="subs_fail_none">Subtitles not saved: this video has no %1$s subtitles available.</string>
++    <string name="subs_fail_blocked">Subtitles not saved: YouTube did not provide the %1$s subtitles for this video.</string>
++    <string name="subs_fail_generic">Subtitles not saved (%1$s). The video itself is fine.</string>
++    <string name="menu_glass_title">Options</string>
+ </resources>

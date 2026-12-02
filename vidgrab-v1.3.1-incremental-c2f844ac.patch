@@ -1,0 +1,350 @@
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt b/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
+new file mode 100644
+index 0000000..bcffc60
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/GlassDialog.kt
+@@ -0,0 +1,83 @@
++package com.vidgrab.app
++
++import android.app.Dialog
++import android.content.Context
++import android.graphics.Color
++import android.graphics.drawable.ColorDrawable
++import android.graphics.drawable.GradientDrawable
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.view.Window
++import android.widget.Button
++import android.widget.LinearLayout
++import android.widget.TextView
++
++/** Dark glass card dialog in the app's look: translucent card, light border, sand primary button, glass secondary button. */
++object GlassDialog {
++    class Parts(val dialog: Dialog, val body: LinearLayout)
++
++    fun button(ctx: Context, text: String, primary: Boolean, onClick: () -> Unit): Button {
++        val dp = ctx.resources.displayMetrics.density
++        return Button(ctx).apply {
++            this.text = text; isAllCaps = false; textSize = 15f; paint.isFakeBoldText = true
++            stateListAnimator = null
++            minHeight = (44 * dp).toInt(); minimumHeight = (44 * dp).toInt()
++            setPadding((22 * dp).toInt(), 0, (22 * dp).toInt(), 0)
++            setTextColor(if (primary) 0xFF2A1F14.toInt() else Color.WHITE)
++            background = GradientDrawable().apply {
++                cornerRadius = 22 * dp
++                if (primary) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++                else { setColor(0x24FFFFFF); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF) }
++            }
++            setOnClickListener { onClick() }
++        }
++    }
++
++    fun build(
++        ctx: Context, title: String, message: String?,
++        positive: String?, onPositive: (() -> Unit)?,
++        negative: String?, onNegative: (() -> Unit)?,
++        cancelable: Boolean = true,
++    ): Parts {
++        val dp = ctx.resources.displayMetrics.density
++        val dialog = Dialog(ctx)
++        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
++        val card = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding((24 * dp).toInt(), (22 * dp).toInt(), (24 * dp).toInt(), (18 * dp).toInt())
++            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
++                intArrayOf(0xF2241C17.toInt(), 0xF2191310.toInt())).apply {
++                cornerRadius = 28 * dp; setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
++            }
++        }
++        card.addView(TextView(ctx).apply {
++            text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
++        })
++        if (message != null) card.addView(TextView(ctx).apply {
++            text = message; textSize = 15f; setTextColor(0xFFD9CDBF.toInt())
++            setPadding(0, (10 * dp).toInt(), 0, 0)
++        })
++        val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
++        card.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
++        if (positive != null || negative != null) {
++            val row = LinearLayout(ctx).apply { gravity = Gravity.END }
++            if (negative != null) row.addView(button(ctx, negative, false) { dialog.dismiss(); onNegative?.invoke() },
++                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (10 * dp).toInt() })
++            if (positive != null) row.addView(button(ctx, positive, true) { dialog.dismiss(); onPositive?.invoke() })
++            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (18 * dp).toInt() })
++        }
++        dialog.setContentView(card)
++        dialog.setCancelable(cancelable)
++        dialog.window?.apply {
++            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
++            setDimAmount(0.55f)
++            setLayout((ctx.resources.displayMetrics.widthPixels * 0.9f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
++        }
++        card.alpha = 0f; card.scaleX = 0.92f; card.scaleY = 0.92f
++        dialog.setOnShowListener {
++            card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
++        }
++        return Parts(dialog, body)
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt b/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
+new file mode 100644
+index 0000000..67100e4
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/GlowProgress.kt
+@@ -0,0 +1,67 @@
++package com.vidgrab.app
++
++import android.animation.ValueAnimator
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.LinearGradient
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.RectF
++import android.graphics.Shader
++import android.view.View
++import android.view.animation.DecelerateInterpolator
++import android.view.animation.LinearInterpolator
++
++/** Rounded progress bar with a sand gradient fill that glides to each new value and carries a moving shine. */
++class GlowProgress(context: Context) : View(context) {
++    private val dp = resources.displayMetrics.density
++    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
++    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val rect = RectF()
++    private val clip = Path()
++    private var shown = 0f
++    private var shinePos = 0f
++    private var glide: ValueAnimator? = null
++    private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
++        duration = 1300; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
++        addUpdateListener { shinePos = it.animatedValue as Float; invalidate() }
++    }
++
++    /** Percent 0..100. Animates from the value shown now. */
++    fun setTarget(percent: Float) {
++        val t = percent.coerceIn(0f, 100f)
++        glide?.cancel()
++        glide = ValueAnimator.ofFloat(shown, t).apply {
++            duration = 380; interpolator = DecelerateInterpolator()
++            addUpdateListener { shown = it.animatedValue as Float; invalidate() }
++            start()
++        }
++    }
++
++    override fun onAttachedToWindow() { super.onAttachedToWindow(); sweep.start() }
++    override fun onDetachedFromWindow() { sweep.cancel(); glide?.cancel(); super.onDetachedFromWindow() }
++
++    override fun onMeasure(w: Int, h: Int) {
++        setMeasuredDimension(MeasureSpec.getSize(w), (10 * dp).toInt())
++    }
++
++    override fun onDraw(c: Canvas) {
++        val w = width.toFloat(); val h = height.toFloat(); val r = h / 2
++        rect.set(0f, 0f, w, h)
++        c.drawRoundRect(rect, r, r, track)
++        val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
++        if (fw <= 0f) return
++        fill.shader = LinearGradient(0f, 0f, fw, 0f, 0xFFD8BC92.toInt(), 0xFFB98F6A.toInt(), Shader.TileMode.CLAMP)
++        rect.set(0f, 0f, fw, h)
++        c.save()
++        clip.reset(); clip.addRoundRect(rect, r, r, Path.Direction.CW); c.clipPath(clip)
++        c.drawRect(rect, fill)
++        val bw = 60 * dp
++        val x = -bw + (fw + bw) * shinePos
++        shine.shader = LinearGradient(x, 0f, x + bw, 0f,
++            intArrayOf(0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
++        c.drawRect(rect, shine)
++        c.restore()
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index d51f9d3..a9d0585 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -46,13 +46,13 @@ class LibraryPage(private val context: Context) {
+     private var shownNow: List<LibItem> = emptyList()
+     private val activeCard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+     private val activeText = TextView(context)
+-    private val activeBar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
++    private val activeBar = GlowProgress(context)
+     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+ 
+     /** Live progress of the download that is running now (the app downloads one at a time; batches show [3/20]). */
+     fun showActive(s: ProgressBus.State) {
+         activeCard.visibility = if (s.running) View.VISIBLE else View.GONE
+-        activeBar.progress = s.percent.toInt()
++        activeBar.setTarget(s.percent)
+         activeText.text = "${s.percent.toInt()}%  ${s.line}"
+     }
+     private var showTrash = false
+@@ -206,15 +206,11 @@ class LibraryPage(private val context: Context) {
+             })
+             activeText.apply { textSize = 12.5f; maxLines = 2; setTextColor(Ui.secondaryText(context)) }
+             addView(activeText)
+-            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
+-            addView(Button(context).apply {
+-                text = context.getString(android.R.string.cancel)
+-                isAllCaps = false
+-                setOnClickListener {
+-                    context.startService(Intent(context, DownloadService::class.java)
+-                        .setAction(DownloadService.ACTION_CANCEL))
+-                }
+-            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (6 * dp).toInt() })
++            addView(activeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
++            addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false) {
++                context.startService(Intent(context, DownloadService::class.java)
++                    .setAction(DownloadService.ACTION_CANCEL))
++            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * dp).toInt() })
+         }
+         root.addView(activeCard, LinearLayout.LayoutParams(-1, -2)
+             .apply { setMargins((16 * dp).toInt(), (6 * dp).toInt(), (16 * dp).toInt(), (2 * dp).toInt()) })
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 01b8ddd..d7984fe 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -7,6 +7,8 @@ import android.content.ClipboardManager
+ import android.content.Intent
+ import android.content.pm.PackageManager
+ import android.graphics.Bitmap
++import android.graphics.drawable.GradientDrawable
++import android.widget.LinearLayout
+ import android.net.Uri
+ import android.os.Build
+ import android.os.Bundle
+@@ -67,6 +69,7 @@ class MainActivity : AppCompatActivity() {
+     private lateinit var infoText: TextView
+     private lateinit var qualityGroup: android.widget.LinearLayout
+     private lateinit var progressBar: ProgressBar
++    private var glowBar: GlowProgress? = null
+     private lateinit var statusText: TextView
+ 
+     private lateinit var filesLabel: TextView
+@@ -191,6 +194,24 @@ class MainActivity : AppCompatActivity() {
+         qualityGroup = findViewById(R.id.qualityGroup)
+         progressBar = findViewById(R.id.progressBar)
+         statusText = findViewById(R.id.statusText)
++        // Glass card with the animated progress bar replaces the plain bar + text.
++        (progressBar.parent as? LinearLayout)?.let { col ->
++            val dp = resources.displayMetrics.density
++            val at = col.indexOfChild(progressBar)
++            col.removeView(progressBar); col.removeView(statusText)
++            glowBar = GlowProgress(this)
++            val card = LinearLayout(this).apply {
++                orientation = LinearLayout.VERTICAL
++                background = GradientDrawable().apply {
++                    cornerRadius = 20 * dp; setColor(getColor(R.color.card_fill))
++                    setStroke(dp.toInt().coerceAtLeast(1), getColor(R.color.card_stroke))
++                }
++                setPadding((16 * dp).toInt(), (14 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
++                addView(glowBar, LinearLayout.LayoutParams(-1, -2))
++                addView(statusText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
++            }
++            col.addView(card, at, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * dp).toInt() })
++        }
+         filesLabel = findViewById(R.id.filesLabel)
+         devicesHint = findViewById(R.id.devicesHint)
+         deviceList = findViewById(R.id.deviceList)
+@@ -561,15 +582,20 @@ class MainActivity : AppCompatActivity() {
+             isChecked = prefs.getBoolean("loop_video", false)
+             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("loop_video", on).apply() }
+         }
+-        findViewById<RadioGroup>(R.id.themeGroup).setOnCheckedChangeListener { _, id ->
+-            val name = when (id) {
+-                R.id.themeLight -> "light"
+-                R.id.themeGlass -> "glass"
+-                else -> "dark"
+-            }
+-            if (id != -1 && name != prefs.getString("theme", "dark")) {
+-                prefs.edit().putString("theme", name).apply()
+-                recreate()
++        // Theme choice by tap, not by "checked changed": when the screen is recreated Android restores the
++        // old radio state and that used to fire the listener and silently put the theme back to Dark,
++        // which made the color wheel and photo background look like they did nothing.
++        val themeGroup = findViewById<RadioGroup>(R.id.themeGroup)
++        themeGroup.isSaveEnabled = false
++        for ((rid, name) in listOf(R.id.themeLight to "light", R.id.themeDark to "dark", R.id.themeGlass to "glass")) {
++            findViewById<RadioButton>(rid).apply {
++                isSaveEnabled = false
++                setOnClickListener {
++                    if (name != prefs.getString("theme", "dark")) {
++                        prefs.edit().putString("theme", name).apply()
++                        recreate()
++                    }
++                }
+             }
+         }
+         findViewById<RadioGroup>(R.id.langGroup).setOnCheckedChangeListener { _, id ->
+@@ -944,6 +970,7 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun render(s: ProgressBus.State) {
+         progressBar.progress = s.percent.toInt()
++        glowBar?.setTarget(if (s.done) 100f else s.percent)
+         statusText.text = when {
+             s.error != null -> "Failed: ${s.error}"
+             s.done -> s.line
+diff --git a/android/app/src/main/java/com/vidgrab/app/Updater.kt b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+index 1b20dd9..8d43a10 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Updater.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Updater.kt
+@@ -83,12 +83,12 @@ object Updater {
+             val current = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+             if (rel.tag.isEmpty() || !isNewer(rel.tag, current)) return@launch
+             if (act.isFinishing || act.isDestroyed) return@launch
+-            AlertDialog.Builder(act)
+-                .setTitle(R.string.update_title)
+-                .setMessage(act.getString(R.string.update_message, rel.tag, "v$current"))
+-                .setPositiveButton(R.string.update_btn) { _, _ -> startUpdate(act, rel) }
+-                .setNegativeButton(R.string.update_later, null)
+-                .show()
++            GlassDialog.build(
++                act, act.getString(R.string.update_title),
++                act.getString(R.string.update_message, rel.tag, "v$current"),
++                act.getString(R.string.update_btn), { startUpdate(act, rel) },
++                act.getString(R.string.update_later), null,
++            ).dialog.show()
+         }
+     }
+ 
+@@ -105,19 +105,19 @@ object Updater {
+         val file = File(dir, "VidGrab-${rel.tag}.apk")
+         if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) { install(act, file); return }
+ 
+-        val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+-        val label = TextView(act).apply { text = act.getString(R.string.update_downloading, 0) }
+-        val box = LinearLayout(act).apply {
+-            orientation = LinearLayout.VERTICAL
+-            val p = (20 * act.resources.displayMetrics.density).toInt()
+-            setPadding(p, p, p, 0)
+-            addView(label); addView(bar)
++        val bar = GlowProgress(act)
++        val label = TextView(act).apply {
++            text = act.getString(R.string.update_downloading, 0)
++            setTextColor(0xFFD9CDBF.toInt()); textSize = 14f
++            setPadding(0, 0, 0, (10 * act.resources.displayMetrics.density).toInt())
+         }
+         var job: Job? = null
+-        val dialog = AlertDialog.Builder(act)
+-            .setTitle(R.string.update_title).setView(box).setCancelable(false)
+-            .setNegativeButton(android.R.string.cancel) { _, _ -> job?.cancel() }
+-            .show()
++        val parts = GlassDialog.build(
++            act, act.getString(R.string.update_title), null,
++            null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false)
++        parts.body.addView(label); parts.body.addView(bar)
++        parts.dialog.show()
++        val dialog = parts.dialog
+         job = act.lifecycleScope.launch {
+             val ok = withContext(Dispatchers.IO) {
+                 try {
+@@ -141,7 +141,7 @@ object Updater {
+                                     val pct = (done * 100 / total).toInt()
+                                     if (pct != lastPct) {
+                                         lastPct = pct
+-                                        withContext(Dispatchers.Main) { bar.progress = pct; label.text = act.getString(R.string.update_downloading, pct) }
++                                        withContext(Dispatchers.Main) { bar.setTarget(pct.toFloat()); label.text = act.getString(R.string.update_downloading, pct) }
+                                     }
+                                 }
+                             }

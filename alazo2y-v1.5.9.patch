@@ -1,0 +1,1094 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b892226..637dc7b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,14 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.9
++- Import moved from the Downloads page to the Player tab: a large glass Import button on the Videos page (video files), the Songs page (audio files) and the Playlists page (a shared playlist file).
++- Export: a second large glass button on the Videos and Songs pages copies all your videos or songs into a folder you pick (a copy, nothing is moved or deleted).
++- Swipe left or right on a Player page to move to the next or previous page; the page chips still work and follow the swipe.
++- Player pages restyled: plain page chips with the open one filled, larger cover cards for playlists, folders, artists and albums (cover, name, count, two songs), a bigger Add new card, and a mini-player with a progress ring (long-press it to stop).
++- Shared playlist files can now hold up to 5000 songs (was 500, which a 609-song playlist exceeded), 8 GB in total and 1 GB per song. Importing your own files directly has no size or count limit.
++- Playback notification hardened: cover art is applied on the main thread and notification errors are caught, so they cannot close the app.
++
+ ## v1.5.7
+ - New name: VidGrab is now على ذوقي | Ala Zoqi. Every visible place in the app shows the new name; the package id, the Downloads/VidGrab folder and all saved data stay as they are, so updates, downloads, playlists, favorites, covers and lyrics carry over.
+ - Import your existing music and videos: a new Import button on the Downloads page opens the system picker (multi-select) and copies audio and video files from other apps (Snaptube and more) into the Downloads/VidGrab folder, so they appear in the Library and the Player with every feature. Originals stay where they are.
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index f97109f..8ba356c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -8,13 +8,17 @@ import android.net.Uri
+ import android.provider.MediaStore
+ import android.text.format.DateFormat
+ import android.view.Gravity
++import android.view.MotionEvent
+ import android.view.View
+ import android.view.ViewGroup
+ import android.widget.Button
+ import android.widget.EditText
+ import android.widget.FrameLayout
+ import android.widget.ImageView
++import android.graphics.Canvas
+ import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.RectF
+ import android.graphics.drawable.GradientDrawable
+ import android.text.Editable
+ import android.text.TextWatcher
+@@ -91,15 +95,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+     private var miniTitle: TextView? = null
+     private var miniArtist: TextView? = null
+     private var miniArt: ImageView? = null
++    private var miniRing: Ring? = null
++    /** Cover and thumbnail loading for list rows: a small shared pool, so a library of thousands never starts thousands of threads. */
++    private val artPool = java.util.concurrent.Executors.newFixedThreadPool(3)
+     private val miniRunnable = object : Runnable { override fun run() { updateMiniPlayer(); ui.postDelayed(this, 1000) } }
+     private lateinit var typeBar: View
+     private lateinit var sortBtn: Button
+     private lateinit var trashBtn: Button
+     private lateinit var emptyTrashBtn: Button
+-    private lateinit var importBtn: Button
+ 
+-    /** Set by MainActivity: launches the system picker for importing local audio files. */
+-    var onImport: (() -> Unit)? = null
++    /** Set by MainActivity: system pickers for the three imports that live in the Player tab. */
++    var onImportVideo: (() -> Unit)? = null
++    var onImportAudio: (() -> Unit)? = null
++    var onImportPlaylist: (() -> Unit)? = null
++    /** Export: the files the user chose are handed to MainActivity, which asks for a folder and copies them. */
++    var onExportItems: ((List<LibItem>) -> Unit)? = null
++    /** The Stop button on the progress card of a long import or export. */
++    var onCancelOp: (() -> Unit)? = null
++    private var exportMode = false
++    private lateinit var selShare: Button
++    private lateinit var selExport: Button
++    private var opCard: LinearLayout? = null
++    private var opTitle: TextView? = null
++    private var opDetail: TextView? = null
++    private var opBar: android.widget.ProgressBar? = null
+ 
+     enum class Sort { NEWEST, NAME, SIZE, TYPE, ARTIST, ALBUM, TOPIC }
+ 
+@@ -240,7 +259,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                 b.text = context.getString(res)
+                 hubChips += Triple(b, v, accent)
+                 bar.addView(b, LinearLayout.LayoutParams(
+-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (6 * dp).toInt() })
++                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (8 * dp).toInt() })
++                if (v == HubView.VIDEO) bar.addView(View(context).apply {
++                    setBackgroundColor(context.getColor(R.color.card_stroke))
++                }, LinearLayout.LayoutParams((1.5f * dp).toInt().coerceAtLeast(1), (26 * dp).toInt()).apply {
++                    gravity = Gravity.CENTER_VERTICAL; marginEnd = (8 * dp).toInt()
++                })
+             }
+         }
+         typeBar = HorizontalScrollView(context).apply {
+@@ -268,15 +292,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             })
+         }
+         trashBtn = toolBtn { showTrash = !showTrash; render() }
+-        importBtn = toolBtn { onImport?.invoke() }
+-        importBtn.text = context.getString(R.string.import_title)
+         emptyTrashBtn = toolBtn { confirmEmptyTrash() }
+         emptyTrashBtn.text = context.getString(R.string.lib_empty_trash)
+         if (!hub) root.addView(LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL
+             setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), (4 * dp).toInt())
+             addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+-            addView(importBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+             addView(trashBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (6 * dp).toInt() })
+             addView(emptyTrashBtn)
+         })
+@@ -293,7 +314,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selCount.apply { textSize = 17f; paint.isFakeBoldText = true; setTextColor(0xFFF1E3CC.toInt()) }
+         fun selBtn(text: Int, danger: Boolean = false, onClick: () -> Unit): Button = Button(context).apply {
+             this.text = context.getString(text); isAllCaps = false; maxLines = 1
+-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = (46 * dp).toInt()
++            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = (54 * dp).toInt()
+             textSize = 14f; paint.isFakeBoldText = true
+             setPadding((6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt())
+             stateListAnimator = null
+@@ -312,8 +333,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+         selRestoreOrTrash = selBtn(R.string.lib_delete, danger = false) { moveSelected() }
+         selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
+-        val btnShare = selBtn(R.string.menu_share) { shareSelected() }
+-        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; selected.clear(); render() }.apply {
++        selShare = selBtn(R.string.menu_share) { shareSelected() }
++        selExport = selBtn(R.string.export_do) { exportSelectedNow() }.apply { visibility = View.GONE }
++        val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
+             setTextColor(0xFFF1E3CC.toInt())
+             background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0xFFD8BC92.toInt()) }
+             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+@@ -324,7 +346,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selTop.addView(btnCancel, LinearLayout.LayoutParams(-2, -2))
+         selBar.addView(selTop, LinearLayout.LayoutParams(-1, -2))
+         val selActions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+-        for (b in listOf(btnAll, btnShare, selRestoreOrTrash, selDeleteForever))
++        for (b in listOf(btnAll, selShare, selRestoreOrTrash, selDeleteForever, selExport))
+             selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
+         root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
+@@ -357,9 +379,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             visibility = View.GONE
+         }
+         root.addView(empty)
+-        root.addView(ScrollView(context).apply {
+-            addView(list)
+-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
++        if (hub) buildProgressCard(dp)
++        // Player tab: a horizontal finger swipe on the page moves to the neighbouring page.
++        val scroller: ScrollView = if (hub) SwipeScroll(context, dp) { d -> goPage(d) } else ScrollView(context)
++        scroller.addView(list)
++        root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+         if (hub) buildMiniPlayer(dp)
+         render()
+     }
+@@ -390,6 +414,219 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         b.setTextColor(if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context))
+     }
+ 
++    /** Player tab page chips: one plain pill style, the open page filled. Videos carries a small play icon. */
++    private fun styleHubChip(b: Button, on: Boolean, dp: Float, video: Boolean) {
++        b.alpha = 1f
++        b.textSize = 15f
++        b.background = GradientDrawable().apply {
++            cornerRadius = 26 * dp
++            if (on) { colors = intArrayOf(0xFFD8BC92.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
++            else setColor(context.getColor(R.color.card_fill))
++        }
++        b.setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
++        val fg = if (on) 0xFF2A1F14.toInt() else Ui.primaryText(context)
++        b.setTextColor(fg)
++        if (video) {
++            b.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
++            b.compoundDrawablePadding = (8 * dp).toInt()
++            b.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(fg)
++        }
++    }
++
++    /** Swipe to the neighbouring Player page: [dir] 1 = swiped left (next chip), -1 = swiped right (previous). */
++    private fun goPage(dir: Int) {
++        if (!hub || selecting) return
++        val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
++        val step = if (rtl) -dir else dir
++        val i = hubChips.indexOfFirst { it.second == hubView }
++        if (i < 0) return
++        val n = (i + step).coerceIn(0, hubChips.size - 1)
++        if (n == i) return
++        hubView = hubChips[n].second
++        openKey = null; openPlaylist = null
++        render()
++        val d = context.resources.displayMetrics.density
++        list.translationX = dir * 48 * d
++        list.alpha = 0.3f
++        list.animate().translationX(0f).alpha(1f).setDuration(160).start()
++    }
++
++    /** Large glass button for the Player tab pages. [wide] = icon beside the text across the page; otherwise a
++     *  taller card meant to sit next to a second one (weight 1 each). */
++    private fun glassButton(dp: Float, icon: Int, title: Int, subtitle: Int, wide: Boolean, onClick: (() -> Unit)?): View {
++        fun px(n: Int) = (n * dp).toInt()
++        val row = LinearLayout(context).apply {
++            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
++            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
++            isClickable = true; isFocusable = true
++            setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
++            background = GradientDrawable().apply {
++                cornerRadius = 28 * dp
++                colors = intArrayOf(0x33FFFFFF, 0x14FFFFFF); orientation = GradientDrawable.Orientation.LEFT_RIGHT
++                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
++            }
++            elevation = 4 * dp
++            setOnClickListener { onClick?.invoke() }
++        }
++        val circle = FrameLayout(context).apply {
++            background = GradientDrawable().apply {
++                shape = GradientDrawable.OVAL
++                colors = intArrayOf(0xFFE3C99F.toInt(), 0xFFB98F6A.toInt()); orientation = GradientDrawable.Orientation.LEFT_RIGHT
++            }
++        }
++        circle.addView(ImageView(context).apply {
++            setImageResource(icon); setColorFilter(0xFF2A1F14.toInt())
++            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++        }, FrameLayout.LayoutParams(px(28), px(28), Gravity.CENTER))
++        row.addView(circle, LinearLayout.LayoutParams(px(56), px(56)))
++        val col = LinearLayout(context).apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = if (wide) Gravity.START else Gravity.CENTER_HORIZONTAL
++        }
++        col.addView(TextView(context).apply {
++            text = context.getString(title); textSize = 18f; paint.isFakeBoldText = true
++            setTextColor(Ui.primaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
++        })
++        col.addView(TextView(context).apply {
++            text = context.getString(subtitle); textSize = 12.5f
++            setTextColor(Ui.secondaryText(context)); gravity = if (wide) Gravity.START else Gravity.CENTER
++        })
++        if (wide) row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(16) })
++        else row.addView(col, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
++        return row
++    }
++
++    /** Import and Export side by side, at the top of the Videos and Songs pages. */
++    private fun importExportRow(dp: Float, kindVideo: Boolean): View {
++        fun px(n: Int) = (n * dp).toInt()
++        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
++        val imp = glassButton(dp, R.drawable.ic_inbox,
++            if (kindVideo) R.string.import_videos else R.string.import_songs,
++            if (kindVideo) R.string.import_videos_sub else R.string.import_songs_sub, false) {
++            if (kindVideo) onImportVideo?.invoke() else onImportAudio?.invoke()
++        }
++        val exp = glassButton(dp, R.drawable.ic_send,
++            if (kindVideo) R.string.export_videos else R.string.export_songs,
++            if (kindVideo) R.string.export_videos_sub else R.string.export_songs_sub, false) {
++            beginExport(if (kindVideo) FileKind.VIDEO else FileKind.AUDIO)
++        }
++        row.addView(imp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = px(5) })
++        row.addView(exp, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = px(5) })
++        row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(10), px(16), px(6)) }
++        return row
++    }
++
++    /** Export button: switch the page into selection mode. Tap files or Select all, then Export. */
++    private fun beginExport(kind: FileKind) {
++        if (items.none { it.kind == kind }) { Toast.makeText(context, R.string.export_none, Toast.LENGTH_SHORT).show(); return }
++        selecting = true; exportMode = true; selected.clear()
++        render()
++        Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_LONG).show()
++    }
++
++    private fun exportSelectedNow() {
++        val byUri = items.associateBy { it.uri.toString() }
++        val chosen = selected.mapNotNull { byUri[it] }
++        if (chosen.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
++        selecting = false; exportMode = false; selected.clear()
++        render()
++        onExportItems?.invoke(chosen)
++    }
++
++    /** Progress card of a long import or export, with a large Stop button. */
++    private fun buildProgressCard(dp: Float) {
++        fun px(n: Int) = (n * dp).toInt()
++        val card = LinearLayout(context).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(px(18), px(14), px(18), px(14))
++            background = GradientDrawable().apply {
++                cornerRadius = 26 * dp; setColor(context.getColor(R.color.card_fill))
++                setStroke((1.5f * dp).toInt().coerceAtLeast(1), 0x88E3C99F.toInt())
++            }
++            visibility = View.GONE
++        }
++        val t = TextView(context).apply { textSize = 16f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context)) }
++        val d = TextView(context).apply {
++            textSize = 12.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
++            setTextColor(Ui.secondaryText(context))
++        }
++        val bar = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
++            max = 1000
++            progressTintList = android.content.res.ColorStateList.valueOf(0xFFD8BC92.toInt())
++        }
++        card.addView(t); card.addView(d, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2) })
++        card.addView(bar, LinearLayout.LayoutParams(-1, px(10)).apply { topMargin = px(10) })
++        card.addView(GlassDialog.button(context, context.getString(R.string.op_stop), false, R.drawable.ic_close) { onCancelOp?.invoke() },
++            LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(12); gravity = Gravity.CENTER_HORIZONTAL })
++        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(6), px(16), px(2)) })
++        opCard = card; opTitle = t; opDetail = d; opBar = bar
++    }
++
++    /** Shown while an import or export runs: [fraction] 0..1. Call on the main thread. */
++    fun showProgress(title: String, detail: String, fraction: Float) {
++        opCard?.visibility = View.VISIBLE
++        opTitle?.text = title; opDetail?.text = detail
++        opBar?.progress = (fraction.coerceIn(0f, 1f) * 1000).toInt()
++    }
++
++    fun hideProgress() { opCard?.visibility = View.GONE }
++
++    /** One card of the Player tab (playlist, folder, artist or album): artwork, name, count and two previews. */
++    private fun mediaCard(dp: Float, sub: Int, title: String, count: Int, files: List<LibItem>, fallbackTile: Int,
++                          onLong: (() -> Unit)?, onClick: () -> Unit): View {
++        fun px(n: Int) = (n * dp).toInt()
++        val card = MaterialCardView(context).apply {
++            isClickable = true; isFocusable = true
++            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(6), px(16), px(6)) }
++            setOnClickListener { onClick() }
++            if (onLong != null) setOnLongClickListener { onLong(); true }
++        }
++        val row = LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++            setPadding(px(12), px(12), px(14), px(12))
++        }
++        val tile = FrameLayout(context).apply { setBackgroundResource(fallbackTile); clipToOutline = true }
++        tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
++            FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
++        val first = files.firstOrNull()
++        if (first != null) artPool.execute {
++            val bmp = try {
++                when (first.kind) {
++                    FileKind.AUDIO -> Covers.loadCover(context, first.uri, first.name, 240)
++                    FileKind.VIDEO, FileKind.IMAGE -> context.contentResolver.loadThumbnail(first.uri, android.util.Size(240, 240), null)
++                    else -> null
++                }
++            } catch (_: Exception) { null }
++            if (bmp != null) ui.post {
++                tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
++                    FrameLayout.LayoutParams(-1, -1))
++            }
++        }
++        row.addView(tile, LinearLayout.LayoutParams(px(104), px(104)))
++        val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
++        val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++        head.addView(TextView(context).apply {
++            text = title; textSize = 18f; paint.isFakeBoldText = true; maxLines = 1
++            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
++        }, LinearLayout.LayoutParams(0, -2, 1f))
++        head.addView(TextView(context).apply { text = count.toString(); textSize = 13f; setTextColor(sub) },
++            LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
++        tx.addView(head)
++        files.take(2).forEach { s ->
++            val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++            line.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(sub); alpha = 0.8f },
++                LinearLayout.LayoutParams(px(16), px(16)))
++            line.addView(TextView(context).apply {
++                text = s.name; textSize = 13f; maxLines = 1
++                ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(sub)
++            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8) })
++            tx.addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
++        }
++        row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
++        card.addView(row)
++        return card
++    }
++
+     /** Trash, Favorites, Playlists and Topics: a squarer, colour-tinted glass shape so they read apart from the round filter chips. */
+     private fun styleSpecial(b: Button, on: Boolean, dp: Float, accent: Int) {
+         b.alpha = 1f
+@@ -610,19 +847,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val audio = base.filter { it.kind == FileKind.AUDIO }
+         val video = base.filter { it.kind == FileKind.VIDEO }
+         // Chips: round for plain lists (Videos, Songs), tinted squares for collections.
+-        for ((b, v, accent) in hubChips) {
+-            val on = v == hubView
+-            if (accent == 0) styleChip(b, on, dp) else styleSpecial(b, on, dp, accent)
+-            val label = context.getString(when (v) {
+-                HubView.VIDEO -> R.string.hub_page_videos; HubView.AUDIO -> R.string.hub_songs
+-                HubView.PLAYLISTS -> R.string.lib_playlists; HubView.TOPICS -> R.string.hub_folders
+-                HubView.ARTISTS -> R.string.hub_artists; HubView.ALBUMS -> R.string.hub_albums
+-                else -> R.string.lib_all })
+-            b.text = when (v) {
+-                HubView.VIDEO -> "$label ${items.count { it.kind == FileKind.VIDEO }}"
+-                HubView.AUDIO -> "$label ${items.count { it.kind == FileKind.AUDIO }}"
+-                HubView.PLAYLISTS -> "$label ${Playlists.load(context).size}"
+-                else -> label
++        for ((b, v, _) in hubChips) styleHubChip(b, v == hubView, dp, v == HubView.VIDEO)
++        hubChips.firstOrNull { it.second == hubView }?.first?.let { cur ->
++            (typeBar as? HorizontalScrollView)?.post {
++                (typeBar as HorizontalScrollView).smoothScrollTo((cur.left - 24 * dp).toInt().coerceAtLeast(0), 0)
+             }
+         }
+         val existing = (items + trashItems).map { it.uri.toString() }.toSet()
+@@ -631,6 +859,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         selCount.text = context.getString(R.string.sel_count, selected.size)
+         selRestoreOrTrash.text = context.getString(R.string.lib_delete)
+         selDeleteForever.visibility = View.GONE
++        val ex = exportMode && selecting
++        selShare.visibility = if (ex) View.GONE else View.VISIBLE
++        selRestoreOrTrash.visibility = if (ex) View.GONE else View.VISIBLE
++        selExport.visibility = if (ex) View.VISIBLE else View.GONE
+         typeBar.visibility = View.VISIBLE
+         emptyTrashBtn.visibility = View.GONE
+         showTrash = false
+@@ -660,35 +892,18 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             shownNow = emptyList()
+             if (groups.isEmpty()) { empty.text = context.getString(R.string.lib_empty); empty.visibility = View.VISIBLE }
+             groups.forEach { g ->
+-                val card = MaterialCardView(context).apply {
+-                    isClickable = true; isFocusable = true
+-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(5), px(16), px(5)) }
+-                    setOnClickListener { openKey = g.key; render() }
+-                }
+-                val row = LinearLayout(context).apply {
+-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+-                    setPadding(px(14), px(14), px(14), px(14))
+-                }
+-                val t = FrameLayout(context).apply { setBackgroundResource(tile) }
+-                t.addView(ImageView(context).apply { setImageResource(icon); setColorFilter(0xFF2A1F14.toInt()) },
+-                    FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
+-                row.addView(t, LinearLayout.LayoutParams(px(48), px(48)))
+-                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+-                tx.addView(TextView(context).apply {
+-                    text = g.title; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+-                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
+-                })
+-                tx.addView(TextView(context).apply { text = context.getString(R.string.pl_count, g.files.size); textSize = 12.5f; setTextColor(sub) })
+-                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(12) })
+-                card.addView(row)
+-                list.addView(card)
++                list.addView(mediaCard(dp, sub, g.title, g.files.size, g.files, tile, null) { openKey = g.key; render() })
+             }
+         }
+         fun ordered(g: List<Group>) = g.sortedWith(compareBy<Group> { it.key.isEmpty() }.thenByDescending { it.files.size }.thenBy { it.title.lowercase() })
+ 
+         when (hubView) {
+-            HubView.AUDIO -> rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
++            HubView.AUDIO -> {
++                list.addView(importExportRow(dp, false))
++                rows(sorted(audio, Sort.NEWEST), R.string.lib_empty)
++            }
+             HubView.VIDEO -> {
++                list.addView(importExportRow(dp, true))
+                 if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
+                 rows(videoShuffle ?: video, R.string.lib_empty)
+             }
+@@ -752,14 +967,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             // Big "new playlist" card first, like the reference players, in our glass look.
+             val addCard = MaterialCardView(context).apply {
+                 isClickable = true; isFocusable = true
+-                layoutParams = LinearLayout.LayoutParams(-1, (110 * dp).toInt()).apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
++                layoutParams = LinearLayout.LayoutParams(-1, (128 * dp).toInt()).apply { setMargins((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
+                 setOnClickListener { newPlaylistDialog() }
+             }
+             val addCol = LinearLayout(context).apply {
+                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+             }
+             addCol.addView(TextView(context).apply {
+-                text = "+"; textSize = 34f; gravity = Gravity.CENTER
++                text = "+"; textSize = 44f; gravity = Gravity.CENTER
+                 setTextColor(Ui.secondaryText(context))
+             })
+             addCol.addView(TextView(context).apply {
+@@ -768,65 +983,20 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             })
+             addCard.addView(addCol, FrameLayout.LayoutParams(-1, -1))
+             list.addView(addCard)
++            list.addView(glassButton(dp, R.drawable.ic_inbox, R.string.import_playlist, R.string.import_playlist_sub, true) { onImportPlaylist?.invoke() }.apply {
++                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (6 * dp).toInt()) }
++            })
+             if (all.isEmpty()) {
+                 list.addView(TextView(context).apply {
+                     text = context.getString(R.string.pl_empty); gravity = Gravity.CENTER; setTextColor(sub)
+                     setPadding((24 * dp).toInt(), (30 * dp).toInt(), (24 * dp).toInt(), 0)
+                 })
+             }
+-            val existing = items.map { it.uri.toString() }.toSet()
+             val byUriAll = items.associateBy { it.uri.toString() }
+             all.forEach { pl ->
+-                val n = pl.items.count { it in existing }
+-                val card = MaterialCardView(context).apply {
+-                    isClickable = true; isFocusable = true
+-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins((16 * dp).toInt(), (5 * dp).toInt(), (16 * dp).toInt(), (5 * dp).toInt()) }
+-                    setOnClickListener { openPlaylist = pl.name; render() }
+-                    setOnLongClickListener { confirmDeletePlaylist(pl.name); true }
+-                }
+-                val row = LinearLayout(context).apply {
+-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+-                    setPadding((14 * dp).toInt(), (14 * dp).toInt(), (14 * dp).toInt(), (14 * dp).toInt())
+-                }
+-                // Artwork: the first song's cover (or video frame), over the playlist tile.
+-                val tile = FrameLayout(context).apply { setBackgroundResource(R.drawable.tile_pink) }
+-                tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xFF2A1F14.toInt()) },
+-                    FrameLayout.LayoutParams((26 * dp).toInt(), (26 * dp).toInt(), Gravity.CENTER))
+-                val first = pl.items.firstOrNull { it in byUriAll }?.let { byUriAll[it] }
+-                if (first != null) {
+-                    tile.clipToOutline = true
+-                    Thread {
+-                        val bmp = when (first.kind) {
+-                            FileKind.AUDIO -> Covers.loadCover(context, first.uri, first.name, 160)
+-                            FileKind.VIDEO, FileKind.IMAGE -> try { context.contentResolver.loadThumbnail(first.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
+-                            else -> null
+-                        }
+-                        if (bmp != null) ui.post {
+-                            tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+-                                FrameLayout.LayoutParams(-1, -1))
+-                        }
+-                    }.start()
+-                }
+-                row.addView(tile, LinearLayout.LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))
+-                val tx = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+-                tx.addView(TextView(context).apply {
+-                    text = pl.name; textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+-                    ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
+-                })
+-                // Up to two song previews under the name, like the reference cards.
+-                pl.items.mapNotNull { byUriAll[it] }.take(2).forEach { s ->
+-                    tx.addView(TextView(context).apply {
+-                        text = "\u266A " + s.name; textSize = 12.5f; maxLines = 1
+-                        ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(sub)
+-                    })
+-                }
+-                row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (12 * dp).toInt() })
+-                row.addView(TextView(context).apply {
+-                    text = context.getString(R.string.pl_count, n); textSize = 12.5f; setTextColor(sub)
+-                    setPadding((8 * dp).toInt(), 0, 0, 0)
+-                })
+-                card.addView(row)
+-                list.addView(card)
++                val songsOf = pl.items.mapNotNull { byUriAll[it] }
++                list.addView(mediaCard(dp, sub, pl.name, songsOf.size, songsOf, R.drawable.tile_pink,
++                    { confirmDeletePlaylist(pl.name) }) { openPlaylist = pl.name; render() })
+             }
+             return
+         }
+@@ -860,9 +1030,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         fun px(n: Int) = (n * dp).toInt()
+         val bar = LinearLayout(context).apply {
+             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+-            setPadding(px(10), px(8), px(10), px(8))
++            setPadding(px(12), px(10), px(12), px(10))
+             background = GradientDrawable().apply {
+-                cornerRadius = 22 * dp; setColor(context.getColor(R.color.card_fill))
++                cornerRadius = 30 * dp; setColor(context.getColor(R.color.card_fill))
+                 setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+             }
+             visibility = View.GONE
+@@ -872,10 +1042,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+         val art = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+         artBox.addView(art, FrameLayout.LayoutParams(-1, -1))
+-        bar.addView(artBox, LinearLayout.LayoutParams(px(44), px(44)))
++        bar.addView(artBox, LinearLayout.LayoutParams(px(56), px(56)))
+         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+         val t = TextView(context).apply {
+-            textSize = 14f; paint.isFakeBoldText = true; maxLines = 1
++            textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
+             ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(context))
+         }
+         val a = TextView(context).apply {
+@@ -894,9 +1064,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+             PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() }
+             updateMiniPlayer()
+         }
+-        val close = ctrl(R.drawable.ic_close) { stopMiniPlayer() }
+-        bar.addView(shuffle); bar.addView(play); bar.addView(close)
++        // Circular progress ring around play/pause. A long press on the bar stops playback (the notification also has Stop).
++        val ring = Ring(context, dp).apply { color = Ui.primaryText(context) }
++        val playBox = FrameLayout(context)
++        playBox.addView(ring, FrameLayout.LayoutParams(-1, -1))
++        playBox.addView(play, FrameLayout.LayoutParams(-1, -1))
++        bar.addView(shuffle)
++        bar.addView(playBox, LinearLayout.LayoutParams(px(48), px(48)).apply { marginStart = px(4) })
+         bar.setOnClickListener { openFromMiniPlayer() }
++        bar.setOnLongClickListener { stopMiniPlayer(); true }
++        miniRing = ring
+         root.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(2), px(16), px(8)) })
+         miniBar = bar; miniPlay = play; miniShuffle = shuffle; miniTitle = t; miniArtist = a; miniArt = art
+         ui.postDelayed(miniRunnable, 1000)
+@@ -921,6 +1098,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+                 }
+             }.start()
+         }
++        val dur = try { p.duration } catch (_: Exception) { 0L }
++        miniRing?.fraction = if (dur > 0) (p.currentPosition.toFloat() / dur).coerceIn(0f, 1f) else 0f
+         miniPlay?.setImageResource(if (p.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+         val shOn = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("play_shuffle", false)
+         miniShuffle?.alpha = if (shOn) 1f else 0.45f
+@@ -1146,24 +1325,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         if (item.kind == FileKind.AUDIO) {
+             // Cover art (saved thumbnail or embedded picture), loaded off the main thread.
+             tile.clipToOutline = true
+-            Thread {
++            artPool.execute {
+                 val bmp = Covers.loadCover(context, item.uri, item.name, 160)
+                 if (bmp != null) ui.post {
+                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+                         FrameLayout.LayoutParams(-1, -1))
+                 }
+-            }.start()
++            }
+         }
+         if (item.kind == FileKind.VIDEO || item.kind == FileKind.IMAGE) {
+             // Real preview picture from the system (video frame or image), loaded off the main thread.
+             tile.clipToOutline = true
+-            Thread {
++            artPool.execute {
+                 val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(180, 180), null) } catch (_: Exception) { null }
+                 if (bmp != null) ui.post {
+                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
+                         FrameLayout.LayoutParams(-1, -1))
+                 }
+-            }.start()
++            }
+         }
+         row.addView(tile, LinearLayout.LayoutParams(px(52), px(52)))
+         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+@@ -1446,3 +1625,51 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         }
+     }
+ }
++
++
++/** The Player tab's list: reports a clearly horizontal finger swipe (1 = left, next page; -1 = right, previous page).
++ *  It only watches the touches, so taps, long presses and vertical scrolling work as before. */
++private class SwipeScroll(context: Context, private val dp: Float, private val onSwipe: (Int) -> Unit) : ScrollView(context) {
++    private var x0 = 0f
++    private var y0 = 0f
++    private var t0 = 0L
++    private var tracking = false
++
++    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
++        var dir = 0
++        when (ev.actionMasked) {
++            MotionEvent.ACTION_DOWN -> { x0 = ev.x; y0 = ev.y; t0 = ev.eventTime; tracking = true }
++            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
++            MotionEvent.ACTION_UP -> if (tracking) {
++                tracking = false
++                val dx = ev.x - x0
++                val dy = ev.y - y0
++                if (Math.abs(dx) > 72 * dp && Math.abs(dx) > 2 * Math.abs(dy) && ev.eventTime - t0 < 800) dir = if (dx < 0) 1 else -1
++            }
++        }
++        val handled = super.dispatchTouchEvent(ev)
++        if (dir != 0) post { onSwipe(dir) }
++        return handled
++    }
++}
++
++/** Thin circular progress ring drawn around the mini-player's play button. */
++private class Ring(context: Context, private val dp: Float) : View(context) {
++    var fraction: Float = 0f
++        set(v) { field = v; invalidate() }
++    var color: Int = 0xFFFFFFFF.toInt()
++    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
++    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
++    private val box = RectF()
++
++    override fun onDraw(c: Canvas) {
++        val w = 2.5f * dp
++        track.strokeWidth = w; arc.strokeWidth = w
++        track.color = (color and 0x00FFFFFF) or 0x44000000
++        arc.color = color
++        val half = w / 2f + 1f
++        box.set(half, half, width - half, height - half)
++        c.drawOval(box, track)
++        if (fraction > 0f) c.drawArc(box, -90f, 360f * fraction, false, arc)
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index a20b70b..f63503a 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -204,10 +204,120 @@ class MainActivity : AppCompatActivity() {
+             }
+         }
+ 
++    // Three imports, all in the Player tab: videos (Videos page), songs (Songs page), shared playlist files (Playlists page).
++    private val importVideo =
++        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
++            if (!uris.isNullOrEmpty()) importAudioFiles(uris)
++        }
+     private val importAudio =
+         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+             if (!uris.isNullOrEmpty()) importAudioFiles(uris)
+         }
++    private val importPlaylist =
++        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
++            if (!uris.isNullOrEmpty()) importAudioFiles(uris)
++        }
++
++    // ---- long imports and exports: one at a time, streamed file by file, with a progress card and a Stop button.
++    private val opCancel = java.util.concurrent.atomic.AtomicBoolean(false)
++    @Volatile private var opRunning = false
++    private var exportPending: List<LibItem> = emptyList()
++    private val exportTree =
++        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
++            val chosen = exportPending
++            exportPending = emptyList()
++            if (tree != null && chosen.isNotEmpty()) exportFiles(tree, chosen)
++        }
++
++    private fun startExport(chosen: List<LibItem>) {
++        if (opRunning) { Toast.makeText(this, R.string.op_busy, Toast.LENGTH_SHORT).show(); return }
++        exportPending = chosen
++        exportTree.launch(null)
++    }
++
++    /** Copy [input] to [out] in 256 KB steps, reporting bytes as they go. False when the user pressed Stop. */
++    private fun copyWithProgress(input: java.io.InputStream, out: java.io.OutputStream, onBytes: (Long) -> Unit): Boolean {
++        val buf = ByteArray(256 * 1024)
++        var total = 0L
++        while (true) {
++            if (opCancel.get()) return false
++            val n = input.read(buf)
++            if (n < 0) break
++            out.write(buf, 0, n)
++            total += n
++            onBytes(total)
++        }
++        return true
++    }
++
++    /** Progress to the card, at most about four times a second so a long copy never floods the main thread. */
++    private fun progressPoster(): (String, String, Float) -> Unit {
++        var last = 0L
++        return { title, detail, fraction ->
++            val now = android.os.SystemClock.uptimeMillis()
++            if (now - last >= 250 || fraction >= 1f) {
++                last = now
++                runOnUiThread { playerHub?.showProgress(title, detail, fraction) }
++            }
++        }
++    }
++
++    private fun beginOp(): Boolean {
++        if (opRunning) { Toast.makeText(this, R.string.op_busy, Toast.LENGTH_SHORT).show(); return false }
++        opRunning = true; opCancel.set(false)
++        return true
++    }
++
++    private fun endOp(msg: String) {
++        opRunning = false
++        runOnUiThread {
++            playerHub?.hideProgress()
++            refreshLibraries()
++            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
++        }
++    }
++
++    private fun exportFiles(tree: Uri, files: List<LibItem>) {
++        if (!beginOp()) return
++        val post = progressPoster()
++        Thread {
++            var ok = 0; var failed = 0
++            val sizes = files.map { querySize(it.uri) }
++            val known = sizes.all { it > 0 }
++            val totalBytes = sizes.sumOf { it.coerceAtLeast(0) }
++            var doneBytes = 0L
++            val root = android.provider.DocumentsContract.buildDocumentUriUsingTree(
++                tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
++            for ((i, f) in files.withIndex()) {
++                if (opCancel.get()) break
++                val title = getString(R.string.op_exporting, i + 1, files.size)
++                post(title, f.name, if (known && totalBytes > 0) doneBytes.toFloat() / totalBytes else i.toFloat() / files.size)
++                var doc: Uri? = null
++                try {
++                    val mime = contentResolver.getType(f.uri) ?: if (f.kind == FileKind.VIDEO) "video/*" else "audio/*"
++                    doc = android.provider.DocumentsContract.createDocument(contentResolver, root, mime, f.name)
++                        ?: throw java.io.IOException("create")
++                    val src = contentResolver.openInputStream(f.uri) ?: throw java.io.IOException("read")
++                    val dst = contentResolver.openOutputStream(doc) ?: throw java.io.IOException("write")
++                    val base = doneBytes
++                    val finished = src.use { input -> dst.use { out ->
++                        copyWithProgress(input, out) { b ->
++                            post(title, f.name, if (known && totalBytes > 0) (base + b).toFloat() / totalBytes else (i + 0.5f) / files.size)
++                        }
++                    } }
++                    if (finished) { ok++; doneBytes += sizes[i].coerceAtLeast(0) }
++                    else try { android.provider.DocumentsContract.deleteDocument(contentResolver, doc) } catch (_: Exception) { }
++                } catch (_: Exception) {
++                    try { doc?.let { android.provider.DocumentsContract.deleteDocument(contentResolver, it) } } catch (_: Exception) { }
++                    if (!opCancel.get()) failed++
++                }
++            }
++            var msg = getString(R.string.export_result, ok)
++            if (failed > 0) msg += " \u00b7 " + getString(R.string.import_failed, failed)
++            if (opCancel.get()) msg += " \u00b7 " + getString(R.string.op_stopped)
++            endOp(msg)
++        }.start()
++    }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         applyTheme()
+@@ -568,10 +678,17 @@ class MainActivity : AppCompatActivity() {
+         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
+         youtube = yt
+         findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
+-        val lib = LibraryPage(this).also { it.onImport = { importAudio.launch(arrayOf("audio/*", "video/*", "application/zip", "application/octet-stream")) }; it.build() }
++        val lib = LibraryPage(this).also { it.build() }
+         library = lib
+         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
+-        val hubPage = LibraryPage(this, hub = true).also { it.build() }
++        val hubPage = LibraryPage(this, hub = true).also {
++            it.onImportVideo = { importVideo.launch(arrayOf("video/*")) }
++            it.onImportAudio = { importAudio.launch(arrayOf("audio/*")) }
++            it.onExportItems = { chosen -> startExport(chosen) }
++            it.onCancelOp = { opCancel.set(true) }
++            it.onImportPlaylist = { importPlaylist.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
++            it.build()
++        }
+         playerHub = hubPage
+         findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage.root)
+         // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
+@@ -2197,13 +2314,26 @@ class MainActivity : AppCompatActivity() {
+     /** Copy picked audio files into the download folder so they appear in the library. Originals stay in place.
+      *  A .vgpl/.zip file is treated as a VidGrab playlist bundle: its songs are imported and the playlist is recreated. */
+     private fun importAudioFiles(uris: List<Uri>) {
++        if (!beginOp()) return
++        val post = progressPoster()
+         Thread {
+             var ok = 0; var pls = 0; var failed = 0
+-            for (u in uris) {
++            val sizes = uris.map { querySize(it) }
++            val known = sizes.all { it > 0 }
++            val totalBytes = sizes.sumOf { it.coerceAtLeast(0) }
++            var doneBytes = 0L
++            for ((i, u) in uris.withIndex()) {
++                if (opCancel.get()) break
+                 val name = displayName(u)
++                val title = getString(R.string.op_importing, i + 1, uris.size)
++                post(title, name, if (known && totalBytes > 0) doneBytes.toFloat() / totalBytes else i.toFloat() / uris.size)
+                 if (name.isEmpty()) { failed++; continue }
+                 if (name.endsWith(".vgpl", true) || name.endsWith(".zip", true)) {
+-                    if (importPlaylistBundle(u)) pls++ else failed++
++                    val made = importPlaylistBundle(u) { n, total, song ->
++                        post(title, name + " \u00b7 " + n + "/" + total + " " + song, if (total > 0) n.toFloat() / total else 0f)
++                    }
++                    if (made) pls++ else failed++
++                    doneBytes += sizes[i].coerceAtLeast(0)
+                     continue
+                 }
+                 var out: SaveTarget.Out? = null
+@@ -2212,25 +2342,27 @@ class MainActivity : AppCompatActivity() {
+                     val target = SaveTarget.open(this, name, mime); out = target
+                     val src = contentResolver.openInputStream(u)
+                     if (src == null) { target.abort(); failed++; continue }
+-                    src.use { input -> target.stream.use { input.copyTo(it) } }
+-                    target.commit(); ok++
+-                } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { }; failed++ }
+-            }
+-            val audio = ok; val lists = pls; val bad = failed
+-            runOnUiThread {
+-                refreshLibraries()
+-                var msg = getString(R.string.import_result, audio, lists)
+-                if (bad > 0) msg += " · " + getString(R.string.import_failed, bad)
+-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
++                    val base = doneBytes
++                    val finished = src.use { input -> target.stream.use { o ->
++                        copyWithProgress(input, o) { b ->
++                            post(title, name, if (known && totalBytes > 0) (base + b).toFloat() / totalBytes else (i + 0.5f) / uris.size)
++                        }
++                    } }
++                    if (finished) { target.commit(); ok++; doneBytes += sizes[i].coerceAtLeast(0) } else target.abort()
++                } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { }; if (!opCancel.get()) failed++ }
+             }
++            var msg = getString(R.string.import_result, ok, pls)
++            if (failed > 0) msg += " \u00b7 " + getString(R.string.import_failed, failed)
++            if (opCancel.get()) msg += " \u00b7 " + getString(R.string.op_stopped)
++            endOp(msg)
+         }.start()
+     }
+ 
+     /** Limits for one imported playlist bundle: entry count, total uncompressed size and per-song size.
+      *  They stop zip bombs and runaway archives before storage or memory is touched. */
+-    private val bundleMaxFiles = 500
+-    private val bundleMaxBytes = 2L * 1024 * 1024 * 1024
+-    private val bundleMaxFileBytes = 512L * 1024 * 1024
++    private val bundleMaxFiles = 5000
++    private val bundleMaxBytes = 8L * 1024 * 1024 * 1024
++    private val bundleMaxFileBytes = 1L * 1024 * 1024 * 1024
+ 
+     /** Audio mime for a name, or null when the extension is not one we play. Non-audio bundle entries are skipped. */
+     private fun audioMimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+@@ -2258,7 +2390,7 @@ class MainActivity : AppCompatActivity() {
+      *  Two passes: the first reads only the manifest and entry metadata and enforces the caps; the second streams
+      *  each accepted song straight to disk, aborting any file that grows past the per-song limit. A failed or
+      *  oversized bundle leaves nothing behind. */
+-    private fun importPlaylistBundle(u: Uri): Boolean {
++    private fun importPlaylistBundle(u: Uri, onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Boolean {
+         return try {
+             var plName = ""
+             var files = 0
+@@ -2308,7 +2440,7 @@ class MainActivity : AppCompatActivity() {
+                 java.util.zip.ZipInputStream(raw.buffered()).use { zip ->
+                     var e = zip.nextEntry
+                     while (e != null) {
+-                        if (writtenTotal > bundleMaxBytes) break
++                        if (writtenTotal > bundleMaxBytes || opCancel.get()) break
+                         if (!e.isDirectory && e.name != "playlist.json") {
+                             val base = entryBaseName(e.name)
+                             val mime = if (base.isEmpty()) null else audioMimeForName(base)
+@@ -2327,7 +2459,7 @@ class MainActivity : AppCompatActivity() {
+                                         target.stream.write(buf, 0, rd)
+                                     }
+                                     if (tooBig) target.abort()
+-                                    else { target.commit(); writtenTotal += written; Playlists.add(this, final, target.uri); added++ }
++                                    else { target.commit(); writtenTotal += written; Playlists.add(this, final, target.uri); added++; onProgress(added, files, base) }
+                                 } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { } }
+                             }
+                         }
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+index e77f161..a2f62bd 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaybackService.kt
+@@ -5,7 +5,9 @@ import android.app.Service
+ import android.content.Intent
+ import android.graphics.Bitmap
+ import android.net.Uri
++import android.os.Handler
+ import android.os.IBinder
++import android.os.Looper
+ import android.support.v4.media.MediaMetadataCompat
+ import android.support.v4.media.session.MediaSessionCompat
+ import android.support.v4.media.session.PlaybackStateCompat
+@@ -38,6 +40,7 @@ class PlaybackService : Service() {
+     }
+ 
+     private var attached: Player? = null
++    private val main = Handler(Looper.getMainLooper())
+     private var session: MediaSessionCompat? = null
+     @Volatile private var art: Bitmap? = null
+     @Volatile private var artFor: String = ""
+@@ -100,7 +103,8 @@ class PlaybackService : Service() {
+         if (PlaybackBridge.uri.isEmpty()) return
+         Thread {
+             val bmp = try { Covers.loadCover(this, Uri.parse(PlaybackBridge.uri), PlaybackBridge.title, 512) } catch (_: Exception) { null }
+-            if (artFor == key) { art = bmp; refresh() }
++            // ExoPlayer may only be touched on the main thread, so hand the result back there.
++            main.post { if (artFor == key) { art = bmp; refresh() } }
+         }.start()
+     }
+ 
+@@ -156,17 +160,24 @@ class PlaybackService : Service() {
+ 
+     private fun refresh() {
+         if (PlaybackBridge.player == null) return
+-        loadArt()
+-        pushSession(PlaybackBridge.player)
+-        val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+-        nm.notify(NOTIF_ID, notification(PlaybackBridge.player))
++        // A failure in the notification or media session must never take the player down with it.
++        try {
++            loadArt()
++            pushSession(PlaybackBridge.player)
++            val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
++            nm.notify(NOTIF_ID, notification(PlaybackBridge.player))
++        } catch (_: Exception) { }
+     }
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         Notifs.ensureChannel(this)
+         val p = PlaybackBridge.player
+         // Android requires startForeground soon after the service starts, so call it first.
+-        startForeground(NOTIF_ID, notification(p))
++        val first = try { notification(p) } catch (_: Exception) {
++            NotificationCompat.Builder(this, Notifs.CHANNEL_ID).setSmallIcon(R.drawable.ic_note)
++                .setContentTitle(getString(R.string.app_name)).setSilent(true).setOngoing(true).build()
++        }
++        startForeground(NOTIF_ID, first)
+         if (p == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+         when (intent?.action) {
+             ACTION_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 83f72ee..1f4d43c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.9", listOf(R.string.wn_159_1, R.string.wn_159_2, R.string.wn_159_3, R.string.wn_159_4, R.string.wn_159_5)),
+         Entry("1.5.7", listOf(R.string.wn_157_1, R.string.wn_157_2, R.string.wn_157_3, R.string.wn_157_4, R.string.wn_157_5)),
+         Entry("1.5.5", listOf(R.string.wn_155_1, R.string.wn_155_2, R.string.wn_155_3, R.string.wn_155_4)),
+         Entry("1.5.4", listOf(R.string.wn_154_1, R.string.wn_154_2, R.string.wn_154_3, R.string.wn_154_4, R.string.wn_154_5, R.string.wn_154_6, R.string.wn_154_7, R.string.wn_154_8, R.string.wn_154_9)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 32ec9be..256cdeb 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت المساعدة والأسئلة الشائعة.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع على ذوقي) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، على ذوقي بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). على ذوقي بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. اضغط استيراد في صفحة التحميلات علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه على ذوقي، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى على ذوقي. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: على ذوقي بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. على ذوقي بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. تقدر تحط الملف في فولدر بنفسك من قائمته. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: على ذوقي بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: على ذوقي بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: على ذوقي بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يضغط استيراد في صفحة التحميلات ويختار الملف، والقايمة توصله بأغانيها.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة على ذوقي الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، على ذوقي بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ على ذوقي على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع على ذوقي) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، على ذوقي بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). على ذوقي بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك. افتح المشغل وادخل الفيديوهات أو الأغاني واضغط زر الاستيراد الكبير علشان تنسخ ملفات صوت أو فيديو من تطبيقات تانية جوه على ذوقي، والأصل بيفضل في مكانه.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى على ذوقي. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. قائمة كل ملف فيها: إعادة التسمية، المفضلة، قوائم التشغيل، تحديد الموضوع، المشاركة، النقل للخزنة، وتعيين الصوت كنغمة رنين. اضغط مطولا على ملف لتحديد أكتر من ملف.\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: على ذوقي بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. على ذوقي بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. تقدر تحط الملف في فولدر بنفسك من قائمته. عدّل الكلمات من الإعدادات > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة بتظهر لوحدها أول ما يشتغل. اضغط CC في المشغل علشان تغير اللغة أو توقفها. لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: على ذوقي بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: على ذوقي بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالقاموس\nالإعدادات > القاموس، أو CC > القاموس في المشغل. اكتب كلمة عربي (ومصري) أو إنجليزي والنتايج بتظهر وانت بتكتب. بيشتغل أوفلاين تماما وبيدور على كلمات مفردة وجمل قصيرة؛ مش بيترجم جمل كاملة.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nمن قائمة أي أغنية اختار إضافة أو تعديل الكلمات والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: على ذوقي بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nالخزنة المحمية\nالإعدادات > الخزنة المحمية. انقل الملفات من قائمتها: بتختفي من التحميلات والمعرض وبتتحفظ في مساحة على ذوقي الخاصة. فتح الخزنة محتاج قفل التطبيق.\n\nقفل التطبيق\nالإعدادات > قفل التطبيق: بصمة أو وش أو قفل الشاشة أو رقم سري خاص بيك. بيسأل كل مرة ترجع للتطبيق.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، على ذوقي بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ على ذوقي على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.</string>
+     <string name="more_title">من صنع أحمد</string>
+     <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وعلى ذوقي واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+@@ -519,13 +519,38 @@
+     <string name="dict_count">%1$d نتيجة</string>
+     <string name="dict_egyptian">• مصري</string>
+     <string name="dict_credit">بيانات الكلمات: ويكشنري عن طريق Kaikki.org وWikDict، رخصة CC BY-SA.</string>
+-    <string name="wn_157_1">استيراد مزيكاك وفيديوهاتك: زرار استيراد في صفحة التحميلات بينسخ ملفات الصوت والفيديو من التطبيقات التانية (زي Snaptube) جوه على ذوقي من غير ما يمس الأصل.</string>
++    <string name="wn_157_1">استيراد مزيكاك وفيديوهاتك: زرار استيراد في تبويب المشغل بينسخ ملفات الصوت والفيديو من التطبيقات التانية (زي Snaptube) جوه على ذوقي من غير ما يمس الأصل.</string>
+     <string name="wn_157_2">كلمات أغانيك بنفسك: الصق أو عدّل كلمات أي أغنية من قائمة الملف، وهتظهر في المشغل، ولو الأسطر فيها توقيت [mm:ss] هتظهر متزامنة.</string>
+-    <string name="wn_157_3">شارك قايمة كاملة: من جوه القايمة اضغط مشاركة، وصاحبك اللي عنده على ذوقي يستلمها بأغانيها من زرار استيراد.</string>
++    <string name="wn_157_3">شارك قايمة كاملة: من جوه القايمة اضغط مشاركة، وصاحبك اللي عنده على ذوقي يستلمها بأغانيها من استيراد قايمة تشغيل.</string>
+     <string name="wn_157_5">إشعار تشغيل أغنى: غلاف الأغنية وتقدّمها لحظة بلحظة، وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف، بلون التطبيق على قد ما أندرويد يسمح.</string>
+     <string name="wn_157_4">تبويب المشغل اتنظم من الأول: فيديوهات وأغاني وقوائم تشغيل وفولدرات وفنانين وألبومات، كل قسم في مكان واحد. كروت للقوائم فيها الغلاف ومعاينة الأغاني، ومشغل مصغّر بيفضل في تحت الشاشة ومعاه أغنيتك. والفيديوهات بتتعرض بترتيب عشوائي.</string>
+     <string name="wn_155_1">ترجمة لكل فيديو: على ذوقي بيفتكر لينك كل تحميل، وزرار CC في المشغل يقدر يجيب الترجمة الناقصة بعدين (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي.</string>
+     <string name="wn_155_2">التحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية تلقائيا لو الموقع عنده ترجمة (الإعدادات &gt; الترجمة، شغالة افتراضيا).</string>
+     <string name="wn_155_3">لغات الترجمة أوفلاين: اختار مرة واحدة اللغات اللي تفضل على موبايلك، وبعدها ترجمة العناوين بتشتغل من غير نت.</string>
+     <string name="wn_155_4">قاموس جديد أوفلاين (عربي ومصري وإنجليزي): اضغط CC في المشغل أو هتلاقيه في الإعدادات.</string>
++    <string name="import_videos">استيراد فيديوهات</string>
++    <string name="import_videos_sub">انسخ فيديوهات من موبايلك جوه على ذوقي</string>
++    <string name="import_songs">استيراد أغاني</string>
++    <string name="import_songs_sub">انسخ مزيكا من تطبيقات تانية زي Snaptube جوه على ذوقي</string>
++    <string name="import_playlist">استيراد قايمة تشغيل</string>
++    <string name="import_playlist_sub">افتح ملف قايمة صاحبك شاركها معاك</string>
++    <string name="wn_159_1">الاستيراد اتنقل لتبويب المشغل: أزرار استيراد زجاجية كبيرة في صفحات الفيديوهات والأغاني وقوائم التشغيل.</string>
++    <string name="wn_159_2">اسحب يمين أو شمال على صفحة المشغل علشان تروح للصفحة اللي جنبها.</string>
++    <string name="wn_159_3">شكل صفحات المشغل اتظبط: أزرار صفحات بسيطة، وكروت أكبر بالغلاف للقوايم والفولدرات والفنانين والألبومات، ومشغل صغير بدايرة تقدّم.</string>
++    <string name="wn_159_4">إشعار التشغيل مبقاش يقفل التطبيق لو حصله خطأ.</string>
++    <string name="export_videos">تصدير فيديوهات</string>
++    <string name="export_videos_sub">اختار فيديوهات وانسخها لفولدر</string>
++    <string name="export_songs">تصدير أغاني</string>
++    <string name="export_songs_sub">اختار أغاني وانسخها لفولدر</string>
++    <string name="export_none">مفيش حاجة تتصدّر لسه</string>
++    <string name="export_working">بننسخ %1$d ملف. سيب التطبيق مفتوح لحد ما يخلّص.</string>
++    <string name="export_result">اتنسخ %1$d ملف للفولدر</string>
++    <string name="wn_159_5">تصدير: اختار فيديوهات أو أغاني (أو تحديد الكل) وانسخها لفولدر. الأصل بيفضل مكانه. الاستيراد والتصدير الطويل بيبيّن التقدّم وفيه زر إيقاف.</string>
++    <string name="export_do">تصدير</string>
++    <string name="export_pick_hint">دوس على الملفات اللي عايزها، أو اضغط تحديد الكل، وبعدها اضغط تصدير.</string>
++    <string name="op_importing">استيراد %1$d من %2$d</string>
++    <string name="op_exporting">تصدير %1$d من %2$d</string>
++    <string name="op_stop">إيقاف</string>
++    <string name="op_stopped">اتوقّف</string>
++    <string name="op_busy">في استيراد أو تصدير شغال دلوقتي</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 20aedfe..4159338 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under Help and FAQ.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to Ala Zoqi) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, Ala Zoqi falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). Ala Zoqi shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. Tap Import on the Downloads page to copy audio or video files from other apps into Ala Zoqi; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to Ala Zoqi. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nFOLDERS\nOpen the Player tab and tap Folders. Ala Zoqi sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Put a file in a folder by hand from its menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: Ala Zoqi uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: Ala Zoqi translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: Ala Zoqi packs the playlist and its songs into one file you can send any way you like. The other person taps Import on the Downloads page, picks the file, and gets the playlist with its songs.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in Ala Zoqi\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, Ala Zoqi shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star Ala Zoqi on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to Ala Zoqi) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, Ala Zoqi falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). Ala Zoqi shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there. In the Player tab, open Videos or Songs and tap the big Import button to copy video or audio files from other apps into Ala Zoqi; the originals stay where they are.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to Ala Zoqi. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The menu on each file lets you rename it, add it to Favorites or a playlist, set its topic, share it, move it to the vault, or set audio as a ringtone. Hold a file to select several.\n\nFOLDERS\nOpen the Player tab and tap Folders. Ala Zoqi sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Put a file in a folder by hand from its menu. Edit the words in Settings > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video and the captions show by themselves when it plays. Tap CC in the player to switch language or turn them off. If a video has no saved captions, tap CC, then Fetch captions: Ala Zoqi uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: Ala Zoqi translates the saved captions on your phone. Settings > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nDICTIONARY\nSettings > Dictionary, or CC > Dictionary in the player. Type a word in Arabic (including Egyptian) or English and matches appear as you type. It works fully offline and looks up single words and short phrases; it does not translate sentences.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nTap a song\'s menu, then Add or edit lyrics, and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: Ala Zoqi packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nPROTECTED VAULT\nSettings > Protected vault. Move files from their menu: they disappear from Downloads and the gallery and are kept in Ala Zoqi\'s private storage. Opening the vault needs your app lock.\n\nAPP LOCK\nSettings > App lock: fingerprint, face, screen lock or your own PIN. It asks every time you come back to the app.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, Ala Zoqi shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star Ala Zoqi on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. Ala Zoqi is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+@@ -519,13 +519,38 @@
+     <string name="dict_count">%1$d matches</string>
+     <string name="dict_egyptian">• Egyptian</string>
+     <string name="dict_credit">Word data: Wiktionary via Kaikki.org and WikDict, CC BY-SA.</string>
+-    <string name="wn_157_1">Import your music and videos: the Import button on the Downloads page copies audio and video files from other apps (Snaptube and more) into Ala Zoqi, originals untouched.</string>
++    <string name="wn_157_1">Import your music and videos: the Import button on the Player tab copies audio and video files from other apps (Snaptube and more) into Ala Zoqi, originals untouched.</string>
+     <string name="wn_157_2">Your own lyrics: paste or edit the words of any song from its file menu; they show in the player, in sync when the lines carry [mm:ss] times.</string>
+-    <string name="wn_157_3">Share a whole playlist: inside a playlist tap Share, and a friend with Ala Zoqi gets the playlist with all its songs from their Import button.</string>
++    <string name="wn_157_3">Share a whole playlist: inside a playlist tap Share, and a friend with Ala Zoqi gets the playlist with all its songs from Import a playlist in the Player tab.</string>
+     <string name="wn_157_5">Richer playback notification: cover art, live song progress, and previous, play/pause, next and stop controls, tinted in the app color as much as Android allows.</string>
+     <string name="wn_157_4">Player tab, reorganised: Videos, Songs, Playlists, Folders, Artists and Albums, each in one place; playlist cards with covers and song previews; and a mini-player that keeps your song at the bottom of the screen. Videos show in random order.</string>
+     <string name="wn_155_1">Captions for every video: Ala Zoqi remembers each download\'s link, and the CC button in the player can fetch missing captions later (internet needed once per video). Arabic videos get Arabic captions at once; English videos ask English or Arabic.</string>
+     <string name="wn_155_2">New downloads save the video\'s own captions automatically when the site has them (Settings &gt; Subtitles, on by default).</string>
+     <string name="wn_155_3">Offline translation languages: choose once which languages stay on your phone, then translating captions works without the internet.</string>
+     <string name="wn_155_4">New offline dictionary (Arabic, Egyptian and English): tap CC in the player or find it in Settings.</string>
++    <string name="import_videos">Import videos</string>
++    <string name="import_videos_sub">Copy video files from your phone into Ala Zoqi</string>
++    <string name="import_songs">Import songs</string>
++    <string name="import_songs_sub">Copy music from other apps, like Snaptube, into Ala Zoqi</string>
++    <string name="import_playlist">Import a playlist</string>
++    <string name="import_playlist_sub">Open a playlist file a friend shared with you</string>
++    <string name="wn_159_1">Import moved to the Player tab: big glass Import buttons on the Videos, Songs and Playlists pages.</string>
++    <string name="wn_159_2">Swipe left or right on a Player page to move to the next or previous page.</string>
++    <string name="wn_159_3">Player pages restyled: plain page chips, bigger cover cards for playlists, folders, artists and albums, and a mini-player with a progress ring.</string>
++    <string name="wn_159_4">The playback notification can no longer close the app if it hits an error.</string>
++    <string name="export_videos">Export videos</string>
++    <string name="export_videos_sub">Choose videos and copy them to a folder</string>
++    <string name="export_songs">Export songs</string>
++    <string name="export_songs_sub">Choose songs and copy them to a folder</string>
++    <string name="export_none">Nothing to export yet</string>
++    <string name="export_working">Copying %1$d files. Keep the app open until it finishes.</string>
++    <string name="export_result">%1$d files copied to the folder</string>
++    <string name="wn_159_5">Export: choose videos or songs (or Select all) and copy them to a folder. The originals stay where they are. Long imports and exports show progress and a Stop button.</string>
++    <string name="export_do">Export</string>
++    <string name="export_pick_hint">Tap the files you want, or tap Select all, then tap Export.</string>
++    <string name="op_importing">Importing %1$d of %2$d</string>
++    <string name="op_exporting">Exporting %1$d of %2$d</string>
++    <string name="op_stop">Stop</string>
++    <string name="op_stopped">Stopped</string>
++    <string name="op_busy">An import or export is already running</string>
+ </resources>

@@ -32,7 +32,9 @@ object Updater {
 
     class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long,
                   /** Every asset of the release: name -> (download url, size). The delta files are found here. */
-                  val assets: Map<String, Pair<String, Long>> = emptyMap())
+                  val assets: Map<String, Pair<String, Long>> = emptyMap(),
+                  /** File name of the APK asset and its SHA-256 from the release API ("digest"), when GitHub gave one. */
+                  val apkName: String? = null, val apkDigest: String? = null)
 
     /** Numbers in a version string, so "v1.2.3" -> [1, 2, 3]. */
     fun parts(v: String): List<Int> = Regex("\\d+").findAll(v).map { it.value.toIntOrNull() ?: 0 }.toList()
@@ -75,16 +77,19 @@ object Updater {
         else if (code != 200) Fetch(null, ERR_OTHER) else {
             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val suffix = apkSuffix(Build.SUPPORTED_ABIS)
-            var url: String? = null; var size = 0L
+            var url: String? = null; var size = 0L; var apkName: String? = null; var apkDigest: String? = null
             val all = HashMap<String, Pair<String, Long>>()
             val assets = j.optJSONArray("assets")
             if (assets != null) for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
                 val name = a.optString("name")
                 all[name] = Pair(a.optString("browser_download_url"), a.optLong("size"))
-                if (suffix != null && name.endsWith(suffix)) { url = a.optString("browser_download_url"); size = a.optLong("size") }
+                if (suffix != null && name.endsWith(suffix)) {
+                    url = a.optString("browser_download_url"); size = a.optLong("size"); apkName = name
+                    apkDigest = a.optString("digest").lowercase().removePrefix("sha256:").takeIf { Regex("[0-9a-f]{64}").matches(it) }
+                }
             }
-            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size, all), ERR_NONE)
+            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size, all, apkName, apkDigest), ERR_NONE)
         }
     } catch (_: java.net.UnknownHostException) { Fetch(null, ERR_OFFLINE)
     } catch (_: java.net.SocketTimeoutException) { Fetch(null, ERR_OFFLINE)
@@ -156,7 +161,6 @@ object Updater {
         val dir = File(act.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { if (!it.name.endsWith(rel.tag + ".apk")) it.delete() }
         val file = File(dir, "VidGrab-${rel.tag}.apk")
-        if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) { install(act, file); return }
 
         val bar = GlowProgress(act)
         val label = TextView(act).apply {
@@ -179,9 +183,17 @@ object Updater {
                 }
             }
             var ok = false
+            var badHash = false
+            // The expected SHA-256 of the new APK: the release API digest, else a "<apk name>.sha256" file on the release.
+            val want = withContext(Dispatchers.IO) { expectedSha(rel) }
+            // A copy downloaded earlier is reused only when its size (and checksum, when known) match.
+            if (file.exists() && rel.apkSize > 0 && file.length() == rel.apkSize) {
+                ok = withContext(Dispatchers.IO) { want == null || hex(DeltaPatch.sha256(file)) == want }
+                if (!ok) file.delete()
+            }
             // 1) Small delta file for the installed version: built on the phone, checked by SHA-256.
             val d = deltaAsset(act, rel)
-            if (d != null) ok = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, onPct) }
+            if (!ok && d != null) ok = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, want, onPct) }
             // 2) No delta, or anything about it failed: the normal full APK download.
             if (!ok && isActive) {
                 onPct(0, false)
@@ -189,14 +201,34 @@ object Updater {
                     try {
                         val tmp = File(dir, "download.part")
                         if (!fetchTo(url, tmp, rel.apkSize) { onPct(it, false) }) { tmp.delete(); return@withContext false }
+                        // Check the file before the install screen can open.
+                        if (want != null && hex(DeltaPatch.sha256(tmp)) != want) { tmp.delete(); badHash = true; return@withContext false }
                         file.delete(); tmp.renameTo(file)
                     } catch (_: Exception) { false }
                 }
             }
             dialog.dismiss()
             if (ok) install(act, file)
-            else if (isActive) Toast.makeText(act, R.string.update_failed, Toast.LENGTH_LONG).show()
+            else if (isActive) Toast.makeText(act, if (badHash) R.string.update_bad_hash else R.string.update_failed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+
+    /** Expected SHA-256 (lower-case hex) of the release APK, or null when the release publishes none. */
+    private fun expectedSha(rel: Release): String? {
+        rel.apkDigest?.let { return it }
+        val name = rel.apkName ?: return null
+        val side = rel.assets["$name.sha256"] ?: return null
+        return try {
+            val c = (URL(side.first).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000; readTimeout = 10000
+                setRequestProperty("User-Agent", "VidGrab-app")
+                instanceFollowRedirects = true
+            }
+            if (c.responseCode != 200) null
+            else Regex("[0-9a-fA-F]{64}").find(c.inputStream.bufferedReader().use { it.readText().take(4096) })?.value?.lowercase()
+        } catch (_: Exception) { null }
     }
 
     /** The delta asset for the installed version, or null (then the full APK is used). Needs a plain single-APK install. */
@@ -208,13 +240,14 @@ object Updater {
         return rel.assets["delta-from-$cur-$suffix.vgd"]?.takeIf { it.first.isNotEmpty() && it.second > 0 }
     }
 
-    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, onPct: (Int, Boolean) -> Unit): Boolean {
+    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, want: String?, onPct: (Int, Boolean) -> Unit): Boolean {
         val part = File(dir, "delta.part"); val built = File(dir, "apply.part")
         return try {
             if (!fetchTo(url, part, size) { onPct(it, false) }) return false
             if (DeltaPatch.baseSizeOf(part) != base.length()) return false
             onPct(0, true)
             DeltaPatch.apply(base, part, built, { onPct(it, true) }, { isActive })   // throws if hashes differ
+            if (want != null && hex(DeltaPatch.sha256(built)) != want) return false  // not the file the release published: use the full download
             file.delete(); built.renameTo(file)
         } catch (_: Throwable) { false
         } finally { part.delete(); built.delete() }

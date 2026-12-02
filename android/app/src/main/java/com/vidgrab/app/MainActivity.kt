@@ -1142,6 +1142,7 @@ class MainActivity : AppCompatActivity() {
         })
         switchLine(inner, "sub_allow_auto", true, R.string.subs_allow_auto, R.string.subs_allow_auto_hint)
         switchLine(inner, "sub_save_always", true, R.string.subs_save_always, R.string.subs_save_always_hint)
+        switchLine(inner, SubFiles.KEY_SHOW_AUTO, false, R.string.subs_show_auto, R.string.subs_show_auto_hint)
         buildPacksRow(inner)
         choiceButton(inner, R.string.subs_save_as, {
             getString(when (prefs.getInt("sub_save", 2)) { 0 -> R.string.subs_save_embed; 1 -> R.string.subs_save_file; else -> R.string.subs_save_both })

@@ -1,0 +1,862 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 21c3dd9..aaa5c4e 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -162,10 +162,15 @@ jobs:
+       - name: Install dependencies
+         run: pip install -r windows/requirements.txt
+ 
++      - name: Stamp the version into the app (tag builds only)
++        if: startsWith(github.ref, 'refs/tags/v')
++        shell: pwsh
++        run: Set-Content -Path windows/vidgrab_version.py -Value "VERSION = '$env:GITHUB_REF_NAME'"
++
+       - name: Run tests
+         run: |
+           cd windows
+-          python -m pytest test_core.py test_share.py
++          python -m pytest test_core.py test_share.py test_update.py
+           python test_transfer.py
+ 
+       - name: Build VidGrab.exe
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 8d247be..97737d8 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -123,6 +123,34 @@
+             </intent-filter>
+         </activity-alias>
+ 
++        <activity-alias
++            android:name=".IconGlass"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="false"
++            android:icon="@mipmap/ic_launcher_glass"
++            android:roundIcon="@mipmap/ic_launcher_glass"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
++        <activity-alias
++            android:name=".IconGlassDark"
++            android:targetActivity=".MainActivity"
++            android:exported="true"
++            android:enabled="false"
++            android:icon="@mipmap/ic_launcher_glass_dark"
++            android:roundIcon="@mipmap/ic_launcher_glass_dark"
++            android:label="@string/app_name">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++
+         <activity
+             android:name=".PlayerActivity"
+             android:exported="false"
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 51658c3..80fbe1f 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -71,6 +71,8 @@ class MainActivity : AppCompatActivity() {
+     private lateinit var qualityGroup: android.widget.LinearLayout
+     private lateinit var progressBar: ProgressBar
+     private var glowBar: GlowProgress? = null
++    private var progressCard: View? = null
++    private var progressRunning = false
+     private lateinit var statusText: TextView
+ 
+     private lateinit var filesLabel: TextView
+@@ -146,7 +148,8 @@ class MainActivity : AppCompatActivity() {
+ 
+     private val iconAliases = listOf(
+         "IconSand" to R.string.icon_sand, "IconOcean" to R.string.icon_ocean, "IconRose" to R.string.icon_rose,
+-        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark)
++        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark,
++        "IconGlass" to R.string.icon_glass, "IconGlassDark" to R.string.icon_glass_dark)
+ 
+     private fun aliasEnabled(name: String): Boolean {
+         val st = packageManager.getComponentEnabledSetting(android.content.ComponentName(this, "com.vidgrab.app.$name"))
+@@ -211,6 +214,8 @@ class MainActivity : AppCompatActivity() {
+                 addView(glowBar, LinearLayout.LayoutParams(-1, -2))
+                 addView(statusText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+             }
++            card.visibility = View.GONE
++            progressCard = card
+             col.addView(card, at, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * dp).toInt() })
+         }
+         filesLabel = findViewById(R.id.filesLabel)
+@@ -342,7 +347,13 @@ class MainActivity : AppCompatActivity() {
+     @Suppress("OVERRIDE_DEPRECATION")
+     override fun onBackPressed() {
+         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
+-        if (onBrowse && browser?.onBack() == true) return
++        if (onBrowse) {
++            if (browser?.onBack() == true) return
++            navBar.select(0); return      // leave Browse, back to the Download page
++        }
++        val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
++            findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
++        if (onSendOrReceive) { navBar.select(3); return }   // back to the Share hub
+         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+         if (onYoutube && youtube?.onBack() == true) return
+         if (settingsSub != null) { closeSettingsSub(); return }
+@@ -462,36 +473,72 @@ class MainActivity : AppCompatActivity() {
+     private lateinit var navBar: NavBar
+     private var library: LibraryPage? = null
+ 
++    private lateinit var allPages: List<View>
++
++    private fun showOnly(page: View) {
++        allPages.forEach { it.visibility = if (it === page) View.VISIBLE else View.GONE }
++        page.alpha = 0f
++        page.animate().alpha(1f).setDuration(180).start()
++    }
++
++    /** Share hub: two big buttons, Send and Receive. */
++    private fun buildSharePage(): View {
++        val dp = resources.displayMetrics.density
++        fun px(n: Int) = (n * dp).toInt()
++        val col = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = android.view.Gravity.CENTER
++            setPadding(px(24), px(24), px(24), px(24))
++            visibility = View.GONE
++        }
++        fun big(icon: Int, label: Int, onClick: () -> Unit) = com.google.android.material.button.MaterialButton(this).apply {
++            text = getString(label); textSize = 18f
++            setIconResource(icon); iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START
++            iconSize = px(28); iconPadding = px(12)
++            cornerRadius = px(30)
++            minimumHeight = px(84)
++            setOnClickListener { onClick() }
++        }
++        col.addView(big(R.drawable.ic_send, R.string.tab_send) {
++            showOnly(findViewById(R.id.pageSend)); ensureDiscovery()
++        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
++        col.addView(big(R.drawable.ic_inbox, R.string.tab_receive) {
++            showOnly(findViewById(R.id.pageReceive))
++        }, LinearLayout.LayoutParams(-1, -2))
++        (findViewById<View>(R.id.pageBrowse).parent as android.view.ViewGroup).addView(
++            col, android.view.ViewGroup.LayoutParams(-1, -1))
++        return col
++    }
++
+     private fun setupBottomNav() {
+-        val pages = listOf(
+-            findViewById<View>(R.id.pageDownload),
+-            findViewById<View>(R.id.pageYoutube),
+-            findViewById<View>(R.id.pageLibrary),
+-            findViewById<View>(R.id.pageBrowse),
+-            findViewById<View>(R.id.pageSend),
+-            findViewById<View>(R.id.pageReceive),
+-            findViewById<View>(R.id.pageSettings),
+-        )
++        val pageShare = buildSharePage()
++        val pageDownload = findViewById<View>(R.id.pageDownload)
++        val pageLibrary = findViewById<View>(R.id.pageLibrary)
++        val pageYoutube = findViewById<View>(R.id.pageYoutube)
++        val pageSettings = findViewById<View>(R.id.pageSettings)
++        allPages = listOf(pageDownload, pageYoutube, pageLibrary, findViewById(R.id.pageBrowse),
++            findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
+         val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
+         youtube = yt
+         findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
+         val lib = LibraryPage(this).also { it.build() }
+         library = lib
+         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
++        // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
+         navBar = NavBar(this, listOf(
+             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
+-            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
+             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
+-            NavBar.Item(R.id.nav_browse, R.drawable.ic_compass, R.string.tab_browse),
+-            NavBar.Item(R.id.nav_send, R.drawable.ic_send, R.string.tab_send),
+-            NavBar.Item(R.id.nav_receive, R.drawable.ic_inbox, R.string.tab_receive),
++            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
++            NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
+             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
+         )) { idx ->
+-            pages.forEachIndexed { i, v -> v.visibility = if (i == idx) View.VISIBLE else View.GONE }
+-            pages.getOrNull(idx)?.let { it.alpha = 0f; it.animate().alpha(1f).setDuration(180).start() }
+-            if (idx == 1) openYoutubeTab()
+-            if (idx == 2) library?.refresh()
+-            if (idx == 4) ensureDiscovery()
++            when (idx) {
++                0 -> showOnly(pageDownload)
++                1 -> { showOnly(pageLibrary); library?.refresh() }
++                2 -> { showOnly(pageYoutube); openYoutubeTab() }
++                3 -> showOnly(pageShare)
++                else -> showOnly(pageSettings)
++            }
+         }
+         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
+         navBar.select(0)
+@@ -669,7 +716,7 @@ class MainActivity : AppCompatActivity() {
+         col.addView(menu, 3)
+     }
+ 
+-    /** Empty-home look: big round download button, tagline, Fast/Organized/Free strip and info cards.
++    /** Empty-home look: big round download button and tagline.
+      *  Hidden as soon as something is typed or pasted, so it never pushes the quality list down. */
+     private fun buildHomeHero() {
+         val til = findViewById<View>(R.id.urlLayout) ?: return
+@@ -717,45 +764,20 @@ class MainActivity : AppCompatActivity() {
+             gravity = android.view.Gravity.CENTER; setTextColor(Ui.secondaryText(this@MainActivity))
+         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18); bottomMargin = px(16) })
+ 
+-        fun glassCard() = com.google.android.material.card.MaterialCardView(this).apply {
+-            radius = 26 * dp
+-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, px(6), 0, px(6)) }
+-        }
+-        // Fast / Organized / Free strip
+-        val strip = glassCard()
+-        val srow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(8), px(16), px(8), px(16)) }
+-        for ((ic, label) in listOf(R.drawable.ic_bolt to R.string.home_fast, R.drawable.ic_folder to R.string.home_organized, R.drawable.ic_shield to R.string.home_free)) {
+-            srow.addView(LinearLayout(this).apply {
+-                orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER
+-                addView(ImageView(context).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
+-                    LinearLayout.LayoutParams(px(28), px(28)))
+-                addView(TextView(context).apply {
+-                    text = getString(label); textSize = 14f; paint.isFakeBoldText = true
+-                    setTextColor(Ui.primaryText(this@MainActivity)); setPadding(0, px(6), 0, 0)
+-                })
+-            }, LinearLayout.LayoutParams(0, -2, 1f))
+-        }
+-        strip.addView(srow); block.addView(strip)
+-        // Info cards
+-        for ((ic, t, b) in listOf(
+-            Triple(R.drawable.ic_link, R.string.home_c1_title, R.string.home_c1_body),
+-            Triple(R.drawable.ic_play, R.string.home_c2_title, R.string.home_c2_body),
+-            Triple(R.drawable.ic_note, R.string.home_c3_title, R.string.home_c3_body))) {
+-            val c = glassCard()
+-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(16), px(18), px(16)) }
+-            r.addView(ImageView(this).apply { setImageResource(ic); setColorFilter(0xFFD9BC90.toInt()) },
+-                LinearLayout.LayoutParams(px(26), px(26)).apply { topMargin = px(2) })
+-            val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+-            tx.addView(TextView(this).apply {
+-                text = getString(t); textSize = 17f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(this@MainActivity))
+-            })
+-            tx.addView(TextView(this).apply {
+-                text = getString(b); textSize = 14f; setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, px(4), 0, 0)
+-            })
+-            r.addView(tx, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })
+-            c.addView(r); block.addView(c)
+-        }
+         col.addView(block, minOf(1, col.childCount))
++        // Browse lives on the Download page now (it is no longer a bottom tab).
++        val browseBtn = com.google.android.material.button.MaterialButton(
++            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
++            text = getString(R.string.tab_browse)
++            setIconResource(R.drawable.ic_compass)
++            iconTint = android.content.res.ColorStateList.valueOf(Ui.primaryText(this@MainActivity))
++            setTextColor(Ui.primaryText(this@MainActivity))
++            cornerRadius = (26 * dp).toInt()
++            setOnClickListener { showOnly(findViewById(R.id.pageBrowse)) }
++        }
++        col.addView(browseBtn, minOf(2, col.childCount), LinearLayout.LayoutParams(-1, -2).apply {
++            topMargin = px(12); bottomMargin = px(4)
++        })
+         urlInput.addTextChangedListener(object : android.text.TextWatcher {
+             override fun afterTextChanged(e: android.text.Editable?) {
+                 block.visibility = if (e.isNullOrBlank()) View.VISIBLE else View.GONE
+@@ -989,7 +1011,7 @@ class MainActivity : AppCompatActivity() {
+             .setTitle(R.string.welcome_title)
+             .setMessage(R.string.welcome_body)
+             .setPositiveButton(R.string.welcome_open_help) { _, _ ->
+-                navBar.select(6)   // Settings tab, where the Help card lives
++                navBar.select(4)   // Settings tab, where the Help card lives
+                 showHelp()
+             }
+             .setNegativeButton(R.string.welcome_close, null)
+@@ -1195,6 +1217,14 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun render(s: ProgressBus.State) {
+         progressBar.progress = s.percent.toInt()
++        progressRunning = s.running
++        progressCard?.let { card ->
++            if (s.running || s.error != null) card.visibility = View.VISIBLE
++            else if (s.done) {
++                card.visibility = View.VISIBLE
++                card.postDelayed({ if (!progressRunning) card.visibility = View.GONE }, 3000)
++            } else card.visibility = View.GONE
++        }
+         glowBar?.setTarget(if (s.done) 100f else s.percent)
+         statusText.text = when {
+             s.error != null -> "Failed: ${s.error}"
+diff --git a/android/app/src/main/java/com/vidgrab/app/NavBar.kt b/android/app/src/main/java/com/vidgrab/app/NavBar.kt
+index d5aaf82..8090062 100644
+--- a/android/app/src/main/java/com/vidgrab/app/NavBar.kt
++++ b/android/app/src/main/java/com/vidgrab/app/NavBar.kt
+@@ -82,7 +82,7 @@ class NavBar(
+     }
+ 
+     fun select(index: Int) {
+-        if (index == selected) return
++        if (index == selected) { onSelect(index); return }   // re-tap or programmatic return shows the page again
+         selected = index
+         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
+         val inactive = 0xFF8E8A86.toInt()
+diff --git a/android/app/src/main/res/drawable/ic_glass_bg.xml b/android/app/src/main/res/drawable/ic_glass_bg.xml
+new file mode 100644
+index 0000000..3ae34b9
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_glass_bg.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item>
++        <shape android:shape="rectangle">
++            <gradient android:angle="315" android:startColor="#FF9CC3E6" android:endColor="#FF3F5E86" />
++        </shape>
++    </item>
++    <item>
++        <shape android:shape="rectangle">
++            <gradient android:angle="270" android:startColor="#66FFFFFF" android:centerColor="#14FFFFFF" android:endColor="#00FFFFFF" />
++        </shape>
++    </item>
++</layer-list>
+diff --git a/android/app/src/main/res/drawable/ic_glass_dark_bg.xml b/android/app/src/main/res/drawable/ic_glass_dark_bg.xml
+new file mode 100644
+index 0000000..5a2a218
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_glass_dark_bg.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item>
++        <shape android:shape="rectangle">
++            <gradient android:angle="315" android:startColor="#FF4A3F47" android:endColor="#FF0F0D10" />
++        </shape>
++    </item>
++    <item>
++        <shape android:shape="rectangle">
++            <gradient android:angle="270" android:startColor="#44FFFFFF" android:centerColor="#0DFFFFFF" android:endColor="#00FFFFFF" />
++        </shape>
++    </item>
++</layer-list>
+diff --git a/android/app/src/main/res/drawable/ic_glass_fg.xml b/android/app/src/main/res/drawable/ic_glass_fg.xml
+new file mode 100644
+index 0000000..7744eba
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_glass_fg.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp"
++    android:height="108dp"
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++    <!-- frosted download arrow: translucent fill, bright glass edge -->
++    <path
++        android:fillColor="#59FFFFFF"
++        android:strokeColor="#E6FFFFFF"
++        android:strokeWidth="1.4"
++        android:strokeLineJoin="round"
++        android:pathData="M50,32 h8 v20 h11 L54,68 L39,52 h11 z" />
++    <!-- frosted tray bar -->
++    <path
++        android:fillColor="#40FFFFFF"
++        android:strokeColor="#CCFFFFFF"
++        android:strokeWidth="1.4"
++        android:strokeLineJoin="round"
++        android:pathData="M36,74 h36 v6 h-36 z" />
++    <!-- top-left shine on the arrow shaft -->
++    <path
++        android:fillColor="#80FFFFFF"
++        android:pathData="M51.5,33.5 h2 v17 h-2 z" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_share.xml b/android/app/src/main/res/drawable/ic_share.xml
+new file mode 100644
+index 0000000..2bbb54f
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_share.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M18,16.08c-0.76,0 -1.44,0.3 -1.96,0.77L8.91,12.7c0.05,-0.23 0.09,-0.46 0.09,-0.7s-0.04,-0.47 -0.09,-0.7l7.05,-4.11c0.54,0.5 1.25,0.81 2.04,0.81 1.66,0 3,-1.34 3,-3s-1.34,-3 -3,-3 -3,1.34 -3,3c0,0.24 0.04,0.47 0.09,0.7L8.04,9.81C7.5,9.31 6.79,9 6,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3c0.79,0 1.5,-0.31 2.04,-0.81l7.12,4.16c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.61 1.31,2.92 2.92,2.92 1.61,0 2.92,-1.31 2.92,-2.92s-1.31,-2.92 -2.92,-2.92z"/></vector>
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_glass.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_glass.xml
+new file mode 100644
+index 0000000..56d9390
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_glass.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@drawable/ic_glass_bg" />
++    <foreground android:drawable="@drawable/ic_glass_fg" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_glass_dark.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_glass_dark.xml
+new file mode 100644
+index 0000000..0006d8d
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_glass_dark.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@drawable/ic_glass_dark_bg" />
++    <foreground android:drawable="@drawable/ic_glass_fg" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 25b4467..9af5263 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -225,13 +225,7 @@
+     <string name="lyrics_cover">الغلاف</string>
+     <string name="lyrics_none">لا توجد كلمات لهذه الأغنية</string>
+     <string name="home_tagline">الصق الرابط، واحصل على ملفك.</string>
+-    <string name="home_fast">سريع</string>
+-    <string name="home_organized">منظم</string>
+-    <string name="home_free">مجاني</string>
+-    <string name="home_c1_title">روابط مباشرة</string>
+-    <string name="home_c1_body">الصق رابطا مباشرا لملف (فيديو، صوت، صورة، PDF، zip...) وسيحمله VidGrab. تجد الملفات في التنزيلات.</string>
+-    <string name="home_c2_title">مواقع الفيديو</string>
+-    <string name="home_c2_body">الصق رابط يوتيوب أو رابطا من مواقع فيديو أخرى كثيرة، ثم اختر الجودة التي تريدها.</string>
+-    <string name="home_c3_title">الصوت وقوائم التشغيل</string>
+-    <string name="home_c3_body">احفظ الصوت بصيغة MP3 أو M4A، واختر الفيديوهات التي تريد تحميلها من قائمة التشغيل.</string>
++    <string name="tab_share">مشاركة</string>
++    <string name="icon_glass">زجاجي</string>
++    <string name="icon_glass_dark">زجاج دخاني</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f92bcbf..55f577b 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -225,13 +225,7 @@
+     <string name="lyrics_cover">Cover</string>
+     <string name="lyrics_none">No lyrics found for this song</string>
+     <string name="home_tagline">Paste a link, get your file.</string>
+-    <string name="home_fast">Fast</string>
+-    <string name="home_organized">Organized</string>
+-    <string name="home_free">Free</string>
+-    <string name="home_c1_title">Direct links</string>
+-    <string name="home_c1_body">Paste a direct link to a file (video, audio, image, PDF, zip...) and VidGrab downloads it. Files go to Downloads.</string>
+-    <string name="home_c2_title">Video sites</string>
+-    <string name="home_c2_body">Paste a YouTube link, or a link from many other video sites, then pick the quality you want.</string>
+-    <string name="home_c3_title">Audio and playlists</string>
+-    <string name="home_c3_body">Save audio as MP3 or M4A, and pick which videos to download from a playlist.</string>
++    <string name="tab_share">Share</string>
++    <string name="icon_glass">Glass</string>
++    <string name="icon_glass_dark">Smoke glass</string>
+ </resources>
+diff --git a/windows/test_update.py b/windows/test_update.py
+new file mode 100644
+index 0000000..06c9214
+--- /dev/null
++++ b/windows/test_update.py
+@@ -0,0 +1,53 @@
++import io
++import zipfile
++
++import pytest
++
++import vidgrab_update as up
++
++
++def test_parse_and_compare():
++    assert up.parse_version("dev") is None
++    assert up.is_newer("v1.4.2", "v1.4.1")
++    assert up.is_newer("v1.10.0", "v1.9.9")
++    assert up.is_newer("v1.4.0b", "v1.4.0")
++    assert not up.is_newer("v1.4.1", "v1.4.1")
++    assert not up.is_newer("v1.3.1", "v1.4.1")
++    assert not up.is_newer("garbage", "v1.0.0")
++    assert not up.is_newer("v1.0.0", "dev")
++
++
++def test_pick_asset_only_github_windows_zip():
++    rel = {"assets": [
++        {"name": "VidGrab-v1.4.2-phone-64bit.apk", "browser_download_url": "https://github.com/x/a.apk"},
++        {"name": "VidGrab-v1.4.2-windows.zip", "size": 5,
++         "browser_download_url": "https://github.com/AhmedDevX/vidgrab/releases/download/v1.4.2/VidGrab-v1.4.2-windows.zip",
++         "digest": "sha256:ABCD"},
++    ]}
++    a = up.pick_asset(rel)
++    assert a["name"].endswith("-windows.zip") and a["sha256"] == "abcd" and a["size"] == 5
++    evil = {"assets": [{"name": "VidGrab-v9-windows.zip", "browser_download_url": "https://evil.example/VidGrab-v9-windows.zip"}]}
++    assert up.pick_asset(evil) is None
++    plain = {"assets": [{"name": "VidGrab-v9-windows.zip", "browser_download_url": "http://github.com/x.zip"}]}
++    assert up.pick_asset(plain) is None
++
++
++def _zip(tmp_path, names):
++    p = tmp_path / "t.zip"
++    with zipfile.ZipFile(p, "w") as z:
++        for n in names:
++            z.writestr(n, "x")
++    return str(p)
++
++
++def test_verify_zip(tmp_path):
++    up.verify_zip(_zip(tmp_path, ["VidGrab.exe", "lib/a.dll"]))
++    with pytest.raises(RuntimeError):
++        up.verify_zip(_zip(tmp_path, ["other.exe"]))
++    with pytest.raises(RuntimeError):
++        up.verify_zip(_zip(tmp_path, ["VidGrab.exe", "../evil.txt"]))
++
++
++def test_script_mentions_paths():
++    s = up.build_script(r"C:\n", r"C:\app", r"C:\app\VidGrab.exe", 123)
++    assert 'PID eq 123' in s and 'robocopy "C:\\n" "C:\\app"' in s and 'start "" "C:\\app\\VidGrab.exe"' in s
+diff --git a/windows/vidgrab_i18n.py b/windows/vidgrab_i18n.py
+index 9fa14a8..0efba79 100644
+--- a/windows/vidgrab_i18n.py
++++ b/windows/vidgrab_i18n.py
+@@ -148,6 +148,14 @@ STRINGS = {
+     "theme_glass": {"en": "Glass", "ar": "زجاجي"},
+     "language": {"en": "Language", "ar": "اللغة"},
+     "downloads_to": {"en": "Downloads go to: {path}", "ar": "التحميلات إلى: {path}"},
++    "upd_title": {"en": "Update available", "ar": "يوجد تحديث"},
++    "upd_body": {"en": "VidGrab {new} is ready. You have {cur}.", "ar": "الإصدار {new} من فيدجراب جاهز. عندك {cur}."},
++    "upd_now": {"en": "Update", "ar": "تحديث"},
++    "upd_later": {"en": "Later", "ar": "لاحقاً"},
++    "upd_downloading": {"en": "Downloading... {pct}%", "ar": "جاري التحميل... {pct}%"},
++    "upd_restart": {"en": "Update downloaded. VidGrab will close and reopen.", "ar": "تم تحميل التحديث. سيُغلق فيدجراب ويفتح من جديد."},
++    "upd_manual": {"en": "Update downloaded. Unzip it over your VidGrab folder, then start VidGrab again.", "ar": "تم تحميل التحديث. فك الضغط فوق مجلد فيدجراب ثم شغل فيدجراب من جديد."},
++    "upd_failed": {"en": "Update failed: {error}", "ar": "فشل التحديث: {error}"},
+ }
+ 
+ 
+diff --git a/windows/vidgrab_qt.py b/windows/vidgrab_qt.py
+index 7e7fd27..3a5ebe0 100644
+--- a/windows/vidgrab_qt.py
++++ b/windows/vidgrab_qt.py
+@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
+ import vidgrab_core as core
+ import vidgrab_share as share
+ import vidgrab_transfer as transfer
++import vidgrab_update as updater
++from vidgrab_version import VERSION
+ from vidgrab_i18n import I18N
+ 
+ DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VidGrab")
+@@ -224,6 +226,10 @@ class Bridge(QObject):
+     searchDone = Signal(object)
+     sizes = Signal(object)
+     searchError = Signal(str)
++    updateFound = Signal(object)
++    updateProgress = Signal(int)
++    updateReady = Signal(str)
++    updateFailed = Signal(str)
+ 
+ 
+ class TransferUICallbacks(transfer.TransferUI):
+@@ -335,6 +341,73 @@ class OfferDialog(QDialog):
+         self.accept()
+ 
+ 
++class UpdateDialog(QDialog):
++    """Glass-style "update available" prompt. Update downloads the new Windows
++    zip, checks it, then replaces the app files and restarts (or, if this copy
++    cannot replace itself, shows the zip in Explorer)."""
++
++    def __init__(self, parent, info: dict):
++        super().__init__(parent)
++        p = PALETTES[parent.theme]
++        self.info = info
++        self.setStyleSheet(parent.styleSheet() + (
++            f"QDialog {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
++            f"stop:0 {p['glass_grad'][0]}, stop:1 {p['glass_grad'][1]});"
++            f" border: 1px solid {p['border']}; border-radius: 22px; }}"))
++        self.setWindowTitle(I18N.t("upd_title"))
++        self.setMinimumWidth(400)
++        lay = QVBoxLayout(self)
++        lay.setContentsMargins(26, 24, 26, 22)
++        lay.setSpacing(12)
++        title = QLabel(I18N.t("upd_title"))
++        title.setAlignment(Qt.AlignCenter)
++        title.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {p['accent']};")
++        lay.addWidget(title)
++        self.msg = QLabel(I18N.t("upd_body", new=info["tag"], cur=VERSION))
++        self.msg.setWordWrap(True)
++        self.msg.setAlignment(Qt.AlignCenter)
++        lay.addWidget(self.msg)
++        self.bar = QProgressBar()
++        self.bar.setRange(0, 100)
++        self.bar.setVisible(False)
++        lay.addWidget(self.bar)
++        row = QHBoxLayout()
++        self.later = QPushButton(I18N.t("upd_later"))
++        self.go = QPushButton(I18N.t("upd_now"))
++        self.go.setStyleSheet(f"background: {p['accent']}; color: {p['on_accent']}; border-radius: 16px;")
++        self.later.clicked.connect(self.reject)
++        self.go.clicked.connect(self._start)
++        row.addWidget(self.later)
++        row.addWidget(self.go)
++        lay.addLayout(row)
++
++    def _start(self):
++        self.go.setEnabled(False)
++        self.later.setEnabled(False)
++        self.bar.setVisible(True)
++        self.msg.setText(I18N.t("upd_downloading", pct=0))
++        bridge = self.parent().bridge
++        asset = self.info["asset"]
++
++        def work():
++            try:
++                path = updater.download(
++                    asset, lambda got, total: bridge.updateProgress.emit(int(got * 100 / total) if total else 0))
++                bridge.updateReady.emit(path)
++            except Exception as e:
++                bridge.updateFailed.emit(str(e))
++        threading.Thread(target=work, daemon=True).start()
++
++    def on_progress(self, pct: int):
++        self.bar.setValue(pct)
++        self.msg.setText(I18N.t("upd_downloading", pct=pct))
++
++    def on_failed(self, err: str):
++        self.msg.setText(I18N.t("upd_failed", error=err))
++        self.bar.setVisible(False)
++        self.later.setEnabled(True)
++
++
+ class MainWindow(QMainWindow):
+     def __init__(self):
+         super().__init__()
+@@ -357,6 +430,45 @@ class MainWindow(QMainWindow):
+         self._apply_theme()
+         self._apply_language(first=True)
+         self._wire_bridge()
++        self._update_dialog = None
++        self._wire_update()
++
++    # ------------------------------------------------------------- update
++
++    def _wire_update(self):
++        self.bridge.updateFound.connect(self._show_update)
++        self.bridge.updateProgress.connect(lambda v: self._update_dialog and self._update_dialog.on_progress(v))
++        self.bridge.updateFailed.connect(lambda e: self._update_dialog and self._update_dialog.on_failed(e))
++        self.bridge.updateReady.connect(self._update_ready)
++        if os.environ.get("VIDGRAB_SHOT") or updater.parse_version(VERSION) is None:
++            return          # screenshots and local "dev" runs never check
++        def check():
++            info = updater.check_latest(VERSION)
++            if info:
++                self.bridge.updateFound.emit(info)
++        QTimer.singleShot(2500, lambda: threading.Thread(target=check, daemon=True).start())
++
++    def _show_update(self, info):
++        self._update_dialog = UpdateDialog(self, info)
++        self._update_dialog.exec()
++        self._update_dialog = None
++
++    def _update_ready(self, path: str):
++        dlg = self._update_dialog
++        if dlg is None:
++            return
++        try:
++            if updater.can_self_replace():
++                updater.apply_update(path)
++                dlg.msg.setText(I18N.t("upd_restart"))
++                QTimer.singleShot(800, QApplication.instance().quit)
++            else:
++                updater.show_in_folder(path)
++                dlg.msg.setText(I18N.t("upd_manual"))
++                dlg.bar.setVisible(False)
++                dlg.later.setEnabled(True)
++        except Exception as e:
++            dlg.on_failed(str(e))
+ 
+     # ------------------------------------------------------------- build
+ 
+diff --git a/windows/vidgrab_update.py b/windows/vidgrab_update.py
+new file mode 100644
+index 0000000..5962fc0
+--- /dev/null
++++ b/windows/vidgrab_update.py
+@@ -0,0 +1,182 @@
++"""VidGrab Windows updater: check the latest GitHub release, download the
++Windows zip, and replace the app files.
++
++No GUI imports here, so it can be tested without Qt.
++
++Safety rules:
++- Only HTTPS downloads from github.com / githubusercontent.com hosts.
++- The zip is checked (size, SHA-256 when GitHub lists one, zip integrity,
++  and that it contains VidGrab.exe at its top level) before anything is
++  replaced.
++- Self-replace only runs for the frozen build in a folder we can write to.
++  Otherwise the caller just shows the downloaded zip in Explorer.
++- User data lives in ~/.vidgrab and ~/Downloads/VidGrab, never in the app
++  folder, so replacing the app folder does not touch it.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import re
++import subprocess
++import sys
++import tempfile
++import urllib.parse
++import urllib.request
++import zipfile
++from typing import Callable, Optional
++
++REPO = "AhmedDevX/vidgrab"
++API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
++ALLOWED_HOSTS = ("github.com", "githubusercontent.com")
++USER_AGENT = "VidGrab-updater"
++
++
++def parse_version(text: str):
++    """'v1.4.2' -> ((1, 4, 2, 0), ''); 'v1.4.0b' -> ((1, 4, 0, 0), 'b').
++    Returns None for anything that is not a version (such as 'dev')."""
++    m = re.match(r"^[vV]?(\d+(?:\.\d+)*)([A-Za-z]?)$", (text or "").strip())
++    if not m:
++        return None
++    nums = [int(x) for x in m.group(1).split(".")]
++    nums += [0] * (4 - len(nums))
++    return (tuple(nums[:4]), m.group(2).lower())
++
++
++def is_newer(latest: str, current: str) -> bool:
++    a, b = parse_version(latest), parse_version(current)
++    if a is None or b is None:
++        return False
++    return a > b
++
++
++def _host_ok(url: str) -> bool:
++    p = urllib.parse.urlparse(url)
++    host = (p.hostname or "").lower()
++    return p.scheme == "https" and any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
++
++
++def pick_asset(release: dict) -> Optional[dict]:
++    """The release's Windows zip: {'name', 'url', 'size', 'sha256'}."""
++    for a in release.get("assets") or []:
++        name = a.get("name") or ""
++        url = a.get("browser_download_url") or ""
++        if name.lower().startswith("vidgrab") and name.lower().endswith("-windows.zip") and _host_ok(url):
++            digest = a.get("digest") or ""
++            sha = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
++            return {"name": name, "url": url, "size": int(a.get("size") or 0), "sha256": sha}
++    return None
++
++
++def check_latest(current: str, timeout: float = 8.0) -> Optional[dict]:
++    """Returns {'tag', 'notes', 'asset'} when a newer release with a Windows
++    zip exists; None otherwise (including any network or parse failure)."""
++    if parse_version(current) is None:
++        return None
++    try:
++        req = urllib.request.Request(API_LATEST, headers={
++            "User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
++        with urllib.request.urlopen(req, timeout=timeout) as r:
++            rel = json.loads(r.read().decode("utf-8"))
++    except Exception:
++        return None
++    tag = rel.get("tag_name") or ""
++    if rel.get("draft") or rel.get("prerelease") or not is_newer(tag, current):
++        return None
++    asset = pick_asset(rel)
++    if asset is None:
++        return None
++    return {"tag": tag, "notes": (rel.get("body") or "").strip(), "asset": asset}
++
++
++def download(asset: dict, progress: Callable[[int, int], None] | None = None,
++             dest_dir: str | None = None) -> str:
++    """Downloads and verifies the zip; returns its path. Raises on any problem."""
++    if not _host_ok(asset["url"]):
++        raise RuntimeError("download host not allowed")
++    dest_dir = dest_dir or tempfile.mkdtemp(prefix="vidgrab-update-")
++    path = os.path.join(dest_dir, os.path.basename(asset["name"]))
++    req = urllib.request.Request(asset["url"], headers={"User-Agent": USER_AGENT})
++    sha = hashlib.sha256()
++    got = 0
++    with urllib.request.urlopen(req, timeout=30) as r, open(path, "wb") as out:
++        total = int(r.headers.get("Content-Length") or asset.get("size") or 0)
++        while True:
++            chunk = r.read(256 * 1024)
++            if not chunk:
++                break
++            out.write(chunk)
++            sha.update(chunk)
++            got += len(chunk)
++            if progress:
++                progress(got, total)
++    if asset.get("size") and got != asset["size"]:
++        raise RuntimeError("download is incomplete")
++    if asset.get("sha256") and sha.hexdigest() != asset["sha256"]:
++        raise RuntimeError("download checksum does not match")
++    verify_zip(path)
++    return path
++
++
++def verify_zip(path: str) -> None:
++    with zipfile.ZipFile(path) as z:
++        if z.testzip() is not None:
++            raise RuntimeError("zip is damaged")
++        names = [n.replace("\\", "/") for n in z.namelist()]
++        for n in names:
++            if n.startswith("/") or ".." in n.split("/"):
++                raise RuntimeError("zip has unsafe paths")
++        if "VidGrab.exe" not in names:
++            raise RuntimeError("zip does not contain VidGrab.exe")
++
++
++def can_self_replace() -> bool:
++    """True only for the packaged Windows build in a folder we can write to."""
++    if os.name != "nt" or not getattr(sys, "frozen", False):
++        return False
++    return os.access(os.path.dirname(sys.executable), os.W_OK)
++
++
++def build_script(staging: str, app_dir: str, exe: str, pid: int) -> str:
++    """The .bat that waits for this process to exit, copies the new files over
++    the app folder, and starts the app again."""
++    return "\r\n".join([
++        "@echo off",
++        ":wait",
++        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul',
++        "if not errorlevel 1 (",
++        "  ping 127.0.0.1 -n 2 >nul",
++        "  goto wait",
++        ")",
++        f'robocopy "{staging}" "{app_dir}" /E /R:5 /W:1 /NFL /NDL /NJH /NJS >nul',
++        f'rmdir /S /Q "{staging}"',
++        f'start "" "{exe}"',
++        'del "%~f0"',
++        "",
++    ])
++
++
++def apply_update(zip_path: str) -> None:
++    """Extracts the verified zip next to the app, then starts the helper script.
++    The caller must quit the app right after this returns."""
++    verify_zip(zip_path)
++    exe = sys.executable
++    app_dir = os.path.dirname(exe)
++    staging = tempfile.mkdtemp(prefix="vidgrab-new-", dir=os.path.dirname(app_dir) or None)
++    with zipfile.ZipFile(zip_path) as z:
++        z.extractall(staging)
++    bat = os.path.join(tempfile.gettempdir(), "vidgrab-apply-update.bat")
++    with open(bat, "w", encoding="utf-8", newline="") as fh:
++        fh.write(build_script(staging, app_dir, exe, os.getpid()))
++    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
++    subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True)
++
++
++def show_in_folder(path: str) -> None:
++    try:
++        if os.name == "nt":
++            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
++    except Exception:
++        pass
+diff --git a/windows/vidgrab_version.py b/windows/vidgrab_version.py
+new file mode 100644
+index 0000000..6a22341
+--- /dev/null
++++ b/windows/vidgrab_version.py
+@@ -0,0 +1,3 @@
++# Overwritten by the release build with the git tag (for example "v1.4.2").
++# "dev" means a local run: the update check is skipped.
++VERSION = "dev"
