@@ -862,6 +862,11 @@ class PlayerActivity : AppCompatActivity() {
         titleTv = title
         title.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLyrics() }
+        // Lyrics open and no motion running: the big player (top bar, cover, title, controls) must never show over the lyrics header.
+        root.viewTreeObserver.addOnPreDrawListener {
+            if (lyricsOn && !morphBusy && (topRef?.visibility == View.VISIBLE || panelRef?.visibility == View.VISIBLE ||
+                    coverBox?.visibility == View.VISIBLE || titleTv?.visibility == View.VISIBLE)) { morphViews(View.GONE); false } else true
+        }
         // Lyrics view, laid out like the reference: a compact header (small cover, title, subtitle, thin progress,
         // play button) above a rounded-top sheet with a grabber, the words in the middle and two round actions below.
         // Every size below is measured from the reference photo (575 px wide) and scaled by the screen width: pu(n) = n photo px.
@@ -1080,6 +1085,7 @@ class PlayerActivity : AppCompatActivity() {
     private var lyricMorphP = 0f          // 0 = lyrics open, 1 = cover screen
     private var morphAnim: android.animation.ValueAnimator? = null
     private var morphDragActive = false
+    private var morphBusy = false         // true from the first moment of a morph until its end
     private fun morphDist() = ((rootView?.height ?: resources.displayMetrics.heightPixels) * 0.45f).coerceAtLeast(1f)
     private fun morphViews(vis: Int) { coverBox?.visibility = vis; titleTv?.visibility = vis; topRef?.visibility = vis; panelRef?.visibility = vis }
 
@@ -1127,6 +1133,7 @@ class PlayerActivity : AppCompatActivity() {
         if (showLyrics) morphViews(View.GONE)
         else { lyricHead?.visibility = View.GONE; lyricSheetBox?.visibility = View.GONE }
         lyricMorphP = if (showLyrics) 0f else 1f
+        morphBusy = false
     }
     private var lyricsToggle: () -> Unit = {}
     private var lyricHeadTitle: TextView? = null
@@ -1294,7 +1301,7 @@ class PlayerActivity : AppCompatActivity() {
                     dragDy = dy.coerceAtLeast(0f)
                     // Lyrics open: the sheet follows the finger and the small header cover turns into the big cover.
                     if (lyricsOn && lyricsSheet == null && lyricSheetBox != null) {
-                        if (!morphDragActive) { morphDragActive = true; morphAnim?.cancel(); morphViews(View.VISIBLE); applyMorph(0f) }
+                        if (!morphDragActive) { morphDragActive = true; morphBusy = true; morphAnim?.cancel(); morphViews(View.VISIBLE); applyMorph(0f) }
                         applyMorph((dragDy / morphDist()).coerceIn(0f, 1f))
                         return true
                     }
@@ -2282,6 +2289,7 @@ class PlayerActivity : AppCompatActivity() {
                     morphAnim?.cancel(); headView?.animate()?.cancel(); sh.animate().cancel()
                     val startP = if (morphDragActive) lyricMorphP else if (show) 1f else 0f
                     morphDragActive = false
+                    morphBusy = true
                     lyricsOn = show
                     headView?.visibility = View.VISIBLE
                     sh.visibility = View.VISIBLE
@@ -2660,7 +2668,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) { panelRef?.visibility = View.GONE; topRef?.visibility = View.GONE }
-        else if (!videoLocked) { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
+        else if (!videoLocked && !lyricsOn) { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
     }
 
     override fun onStart() {

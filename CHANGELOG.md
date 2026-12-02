@@ -2,6 +2,10 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.37
+
+- Lyrics open: the big player's top bar (back chevron and title pill), cover, title and controls can no longer stay visible over the compact lyrics header. A pre-draw guard hides them whenever lyrics are open and no motion is running, and the picture-in-picture exit no longer shows them while lyrics are open. This is the screenshot where the cover square sat over a second title bar. Cause not proven; the guard covers every path. Compile only, not checked on a device
+
 ## v1.5.36
 
 - Sort menu is now a bottom sheet (`BottomSheetDialog`, falls back to the glass dialog if it cannot be created) with a direction arrow on the active row. New "Most played" / "Least played" from `PlayCounts` (prefs file `vidgrab_plays`, counted when a song or video starts, from this version on)
