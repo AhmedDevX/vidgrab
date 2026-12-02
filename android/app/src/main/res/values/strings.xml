@@ -754,4 +754,7 @@
     <string name="wn_1533_3">The Help center is now called FAQ &amp; Updates, with the guide, Check for updates and What\'s new inside.</string>
     <string name="wn_1533_4">The bottom bar is now a rounded glass bar that follows your theme instead of a solid black strip.</string>
     <string name="wn_1534_1">Updates can now be small: if the new release has a delta file for your version, WAGHA downloads only that, builds the new APK on your phone, verifies it, and falls back to the full APK if anything does not match.</string>
+    <string name="wn_1535_1">Smaller APK (release builds are now shrunk) and a startup check that the app carries the official signing certificate.</string>
+    <string name="cert_bad_title">Not the official WAGHA</string>
+    <string name="cert_bad_body">This copy of WAGHA is not the official build: its signing certificate does not match. Please install WAGHA only from the official releases page (github.com/AhmedDevX/vidgrab/releases). The app will close now.</string>
 </resources>

@@ -18,6 +18,7 @@ object WhatsNew {
         Entry("1.5.32", listOf(R.string.wn_1532_1)),
         Entry("1.5.33", listOf(R.string.wn_1533_1, R.string.wn_1533_2, R.string.wn_1533_3, R.string.wn_1533_4)),
         Entry("1.5.34", listOf(R.string.wn_1534_1)),
+        Entry("1.5.35", listOf(R.string.wn_1535_1)),
         Entry("1.5.31", listOf(R.string.wn_1531_1)),
         Entry("1.5.30", listOf(R.string.wn_1530_1, R.string.wn_1530_2, R.string.wn_1530_3)),
         Entry("1.5.29", listOf(R.string.wn_1529_1, R.string.wn_1529_2, R.string.wn_1529_3)),

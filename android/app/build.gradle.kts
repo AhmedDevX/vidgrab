@@ -29,6 +29,12 @@ android {
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
             ?.removePrefix("v") ?: "0.1.0"
+        // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
+        // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
+        // certificate check is off, so nothing can lock a normal build out.
+        val certSha = ((project.findProperty("vidgrabCertSha256") as String?) ?: "")
+            .replace(":", "").replace(" ", "").lowercase()
+        resValue("string", "release_cert_sha256", certSha)
     }
 
     // Per-architecture APKs so phones download a small APK instead of the
@@ -100,7 +106,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrink + rename (release only; debug builds stay unshrunk). Rules: proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

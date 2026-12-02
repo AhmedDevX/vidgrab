@@ -94,11 +94,16 @@ jobs:
           sdkmanager --list_installed | head -40 || true
 
       - name: Build APKs
+        env:
+          # Repository variable (Settings > Secrets and variables > Actions > Variables): SHA-256 of the release
+          # certificate. Empty = the app's startup certificate check stays off.
+          CERT_SHA: ${{ vars.VIDGRAB_CERT_SHA256 }}
         run: |
           set -o pipefail
           chmod +x android/gradlew
           cd android
           ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a"
+          if [ -n "$CERT_SHA" ]; then ARGS="$ARGS -PvidgrabCertSha256=$CERT_SHA"; fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             CODE="${GITHUB_REF_NAME#v}"
             case "$CODE" in ''|*[!0-9]*) CODE=2 ;; esac

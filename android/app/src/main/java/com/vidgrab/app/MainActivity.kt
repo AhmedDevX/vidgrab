@@ -333,6 +333,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)
+        if (CertCheck.repackaged(this)) { blockedCopy = true; CertCheck.showAndClose(this); return }   // unofficial repackaged copy
         setContentView(R.layout.activity_main)
         restyleXmlButtons(findViewById(android.R.id.content))
 
@@ -479,8 +480,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var blockedCopy = false   // set when CertCheck closed an unofficial copy: the rest of the screen was never built
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (blockedCopy) return
         handleIntent(intent)
     }
 
@@ -514,6 +518,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (blockedCopy) { finishAndRemoveTask(); return }
         if (AppLock.locked()) { moveTaskToBack(true); return }
         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
         if (onBrowse) {
@@ -2121,7 +2126,7 @@ class MainActivity : AppCompatActivity() {
      *  so this runs when the window gains focus. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus || !autoPasteEnabled()) return
+        if (blockedCopy || !hasFocus || !autoPasteEnabled()) return
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val text = try {
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()

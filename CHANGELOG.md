@@ -2,6 +2,11 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.35
+
+- Release builds use R8 shrink + rename and resource shrinking (rules in `android/app/proguard-rules.pro`); debug builds are unchanged
+- Startup certificate check (`CertCheck.kt`): when CI passes `-PvidgrabCertSha256=<SHA-256 of the release certificate>`, a copy signed with a different certificate shows a notice and closes. Off when the fingerprint is empty, in debug builds, and whenever the certificate cannot be read; steps in `docs/RELEASE_BUILD.md`
+
 ## v1.5.34
 
 - Delta (small) updates: the updater looks for `delta-from-<installed version>-phone-64bit.vgd` (or 32bit) on the release, downloads only it, rebuilds the new APK from the installed one on the phone, checks SHA-256 of the base and of the result, and falls back to the full APK download on any mismatch, missing file, split install or error
