@@ -14,7 +14,7 @@ import androidx.core.graphics.ColorUtils
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 
-/** Floating, detached bottom bar: a rounded card with a thin translucent
+/** Floating bottom bar: a rounded-rectangle glass card with a thin translucent
  *  border. Only the selected item shows its label. This is layering and
  *  transparency only; there is no real blur. */
 class NavBar(
@@ -35,15 +35,21 @@ class NavBar(
         val dp = context.resources.displayMetrics.density
         val surface = color(com.google.android.material.R.attr.colorSurface, Color.DKGRAY)
         val outline = color(com.google.android.material.R.attr.colorOutline, Color.GRAY)
-        // Flat full-width dark bar, deliberately darker than the page behind it so it stands out.
+        // Floating rounded-rectangle glass bar. The tint and the border follow the theme; no real blur,
+        // just a translucent fill so the page colour shows through.
+        val theme = Ui.themeName(context)
+        val light = theme == "light"
+        val fill = when (theme) { "light" -> 0xB8FFFFFF.toInt(); "glass" -> 0x33FFFFFF; else -> 0x26FFFFFF }
+        val edge = if (light) 0x26000000 else 0x38FFFFFF
         view = MaterialCardView(context).apply {
-            radius = 0f
-            cardElevation = 10 * dp
-            setCardBackgroundColor(0xFF0B0A0C.toInt())
-            strokeWidth = 0
+            radius = 28 * dp
+            cardElevation = 0f
+            setCardBackgroundColor(fill)
+            strokeColor = edge
+            strokeWidth = dp.toInt().coerceAtLeast(1)
             layoutParams = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, 0, 0) }
+            ).apply { setMargins((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt()) }
         }
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL

@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -29,7 +30,9 @@ object Updater {
     private const val API = "https://api.github.com/repos/AhmedDevX/vidgrab/releases/latest"
     private var checked = false
 
-    class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long)
+    class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long,
+                  /** Every asset of the release: name -> (download url, size). The delta files are found here. */
+                  val assets: Map<String, Pair<String, Long>> = emptyMap())
 
     /** Numbers in a version string, so "v1.2.3" -> [1, 2, 3]. */
     fun parts(v: String): List<Int> = Regex("\\d+").findAll(v).map { it.value.toIntOrNull() ?: 0 }.toList()
@@ -73,12 +76,15 @@ object Updater {
             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val suffix = apkSuffix(Build.SUPPORTED_ABIS)
             var url: String? = null; var size = 0L
+            val all = HashMap<String, Pair<String, Long>>()
             val assets = j.optJSONArray("assets")
-            if (assets != null && suffix != null) for (i in 0 until assets.length()) {
+            if (assets != null) for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
-                if (a.optString("name").endsWith(suffix)) { url = a.optString("browser_download_url"); size = a.optLong("size") }
+                val name = a.optString("name")
+                all[name] = Pair(a.optString("browser_download_url"), a.optLong("size"))
+                if (suffix != null && name.endsWith(suffix)) { url = a.optString("browser_download_url"); size = a.optLong("size") }
             }
-            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size), ERR_NONE)
+            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size, all), ERR_NONE)
         }
     } catch (_: java.net.UnknownHostException) { Fetch(null, ERR_OFFLINE)
     } catch (_: java.net.SocketTimeoutException) { Fetch(null, ERR_OFFLINE)
@@ -166,42 +172,79 @@ object Updater {
         parts.dialog.show()
         val dialog = parts.dialog
         job = act.lifecycleScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                try {
-                    val tmp = File(dir, "download.part")
-                    val c = (URL(url).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 15000; readTimeout = 20000
-                        setRequestProperty("User-Agent", "VidGrab-app")
-                        instanceFollowRedirects = true
-                    }
-                    if (c.responseCode != 200) return@withContext false
-                    val total = if (c.contentLengthLong > 0) c.contentLengthLong else rel.apkSize
-                    var done = 0L; var lastPct = -1
-                    c.inputStream.use { ins ->
-                        tmp.outputStream().use { out ->
-                            val buf = ByteArray(64 * 1024)
-                            while (isActive) {
-                                val n = ins.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n); done += n
-                                if (total > 0) {
-                                    val pct = (done * 100 / total).toInt()
-                                    if (pct != lastPct) {
-                                        lastPct = pct
-                                        withContext(Dispatchers.Main) { bar.setTarget(pct.toFloat()); label.text = act.getString(R.string.update_downloading, pct) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (!isActive || (total > 0 && done != total)) { tmp.delete(); return@withContext false }
-                    file.delete(); tmp.renameTo(file)
-                } catch (_: Exception) { false }
+            val onPct = { pct: Int, patching: Boolean ->
+                act.runOnUiThread {
+                    bar.setTarget(pct.toFloat())
+                    label.text = act.getString(if (patching) R.string.update_patching else R.string.update_downloading, pct)
+                }
+            }
+            var ok = false
+            // 1) Small delta file for the installed version: built on the phone, checked by SHA-256.
+            val d = deltaAsset(act, rel)
+            if (d != null) ok = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, onPct) }
+            // 2) No delta, or anything about it failed: the normal full APK download.
+            if (!ok && isActive) {
+                onPct(0, false)
+                ok = withContext(Dispatchers.IO) {
+                    try {
+                        val tmp = File(dir, "download.part")
+                        if (!fetchTo(url, tmp, rel.apkSize) { onPct(it, false) }) { tmp.delete(); return@withContext false }
+                        file.delete(); tmp.renameTo(file)
+                    } catch (_: Exception) { false }
+                }
             }
             dialog.dismiss()
             if (ok) install(act, file)
             else if (isActive) Toast.makeText(act, R.string.update_failed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** The delta asset for the installed version, or null (then the full APK is used). Needs a plain single-APK install. */
+    private fun deltaAsset(act: AppCompatActivity, rel: Release): Pair<String, Long>? {
+        if (!act.applicationInfo.splitSourceDirs.isNullOrEmpty()) return null   // split installs: the base file is not the whole app
+        val suffix = apkSuffix(Build.SUPPORTED_ABIS)?.removeSuffix(".apk") ?: return null
+        val cur = currentVersion(act).removePrefix("v")
+        if (cur.isEmpty()) return null
+        return rel.assets["delta-from-$cur-$suffix.vgd"]?.takeIf { it.first.isNotEmpty() && it.second > 0 }
+    }
+
+    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, onPct: (Int, Boolean) -> Unit): Boolean {
+        val part = File(dir, "delta.part"); val built = File(dir, "apply.part")
+        return try {
+            if (!fetchTo(url, part, size) { onPct(it, false) }) return false
+            if (DeltaPatch.baseSizeOf(part) != base.length()) return false
+            onPct(0, true)
+            DeltaPatch.apply(base, part, built, { onPct(it, true) }, { isActive })   // throws if hashes differ
+            file.delete(); built.renameTo(file)
+        } catch (_: Throwable) { false
+        } finally { part.delete(); built.delete() }
+    }
+
+    /** Downloads [url] into [tmp]; true only when the whole expected size arrived. */
+    private fun CoroutineScope.fetchTo(url: String, tmp: File, expected: Long, onPct: (Int) -> Unit): Boolean {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000; readTimeout = 20000
+            setRequestProperty("User-Agent", "VidGrab-app")
+            instanceFollowRedirects = true
+        }
+        if (c.responseCode != 200) return false
+        val total = if (c.contentLengthLong > 0) c.contentLengthLong else expected
+        var done = 0L; var lastPct = -1
+        c.inputStream.use { ins ->
+            tmp.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (isActive) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n); done += n
+                    if (total > 0) {
+                        val pct = (done * 100 / total).toInt()
+                        if (pct != lastPct) { lastPct = pct; onPct(pct) }
+                    }
+                }
+            }
+        }
+        return isActive && !(total > 0 && done != total)
     }
 
     private fun install(act: AppCompatActivity, file: File) {

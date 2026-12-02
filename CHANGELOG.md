@@ -2,6 +2,19 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.34
+
+- Delta (small) updates: the updater looks for `delta-from-<installed version>-phone-64bit.vgd` (or 32bit) on the release, downloads only it, rebuilds the new APK from the installed one on the phone, checks SHA-256 of the base and of the result, and falls back to the full APK download on any mismatch, missing file, split install or error
+- New tools: `tools/make_delta.py` and `tools/release_deltas.py`, with the steps in `docs/DELTA_UPDATES.md`
+- Everything in v1.5.33
+
+## v1.5.33
+
+- Closing the lyrics (pull down, or back) only closes the lyrics and returns to the normal full player; it no longer drops to the mini-player
+- Import and Export buttons removed from the Songs and Videos pages (Import a playlist stays)
+- Help center renamed FAQ & Updates (guide, Check for updates, What's new inside); guide text updated
+- Bottom navigation bar is a rounded-rectangle glass bar following the theme instead of a solid black strip
+
 ## v1.5.32
 
 - Lyrics page re-measured from the reference photo: header (cover, title, artist, play, progress), sheet top and corners, chevron, Lyrics title and its icons, text size, line spacing and margins now follow the photo's proportions on any screen; the auto-scroll switch is a small icon in the title row; the add/search buttons show only when a song has no lyrics

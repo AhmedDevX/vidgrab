@@ -1218,7 +1218,13 @@ class PlayerActivity : AppCompatActivity() {
                     val vy = dragTracker?.yVelocity ?: 0f
                     dragTracker?.recycle(); dragTracker = null
                     val h = dv.height.toFloat().coerceAtLeast(1f)
-                    if (ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > h * 0.25f || vy > 1200f)) {
+                    val pulled = ev.actionMasked == android.view.MotionEvent.ACTION_UP && (dragDy > h * 0.25f || vy > 1200f)
+                    if (pulled && (lyricsSheet != null || lyricsOn)) {
+                        // Pulling down on the lyrics only closes the lyrics and shows the normal full player;
+                        // it never drops the player to the mini-player.
+                        dv.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start()
+                        if (lyricsSheet != null) closeLyricsSheet() else lyricsToggle()
+                    } else if (pulled) {
                         // Carries on in the direction of the finger; a faster flick takes less time.
                         swipedAway = true
                         val ms = (260f - (vy / 40f)).coerceIn(140f, 260f).toLong()
@@ -2145,8 +2151,10 @@ class PlayerActivity : AppCompatActivity() {
                         sh.animate().alpha(1f).translationY(0f).setDuration(260)
                             .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                     } else {
-                        headView?.animate()?.alpha(0f)?.setDuration(140)?.withEndAction { headView.visibility = View.GONE }?.start()
-                        sh.animate().alpha(0f).translationY(px(34).toFloat()).setDuration(180).withEndAction {
+                        headView?.animate()?.alpha(0f)?.setDuration(260)?.withEndAction { headView.visibility = View.GONE }?.start()
+                        // Gentle close: the sheet eases down and fades over about a third of a second.
+                        sh.animate().alpha(0f).translationY(px(200).toFloat()).setDuration(340)
+                            .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator()).withEndAction {
                             sh.visibility = View.GONE; sh.alpha = 1f; sh.translationY = 0f
                         }.start()
                     }

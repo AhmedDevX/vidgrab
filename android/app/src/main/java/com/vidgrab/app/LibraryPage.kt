@@ -1314,13 +1314,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
         when (hubView) {
             HubView.AUDIO -> {
-                list.addView(importExportRow(dp, false))
                 val songsNow = sorted(audio, Sort.NEWEST)
                 if (songsNow.isNotEmpty()) list.addView(shuffleAllRow(dp, songsNow))
                 rows(songsNow, R.string.lib_empty, false, true)
             }
             HubView.VIDEO -> {
-                list.addView(importExportRow(dp, true))
                 if (videoShuffleSrc != video) { videoShuffle = video.shuffled(); videoShuffleSrc = video }
                 rows(videoShuffle ?: video, R.string.lib_empty, true)
             }
