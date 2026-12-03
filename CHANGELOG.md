@@ -2,6 +2,17 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.48
+
+(Includes v1.5.47, v1.5.46 and v1.5.45, which were not published separately, and everything before them.)
+
+- Search/channel results: the download icon opens the quality sheet at once; the card opens the video page.
+- Video page playback reads the saved link info (or reads and saves it), sends the stream's headers, and shows an error rather than waiting forever.
+- Settings: entries rebuilt by card name; Support, FAQ & Updates and Made by Ahmed are separate; App lock has an entry; Personal YouTube lists sit under Downloads; the Support card was never hidden before and showed everywhere.
+- Quick public search/channel requests first for the YouTube tab, Music songs, search and channel pages; yt-dlp is the fallback. Music reads albums and songs in parallel.
+- Glass dialogs: already-downloaded message, ringtone trim box, security notice.
+- Reverted the 1.5.46 download change: 4 parallel fragments (DlPrefs frag_n, default 4) and no extra buffer option.
+
 ## v1.5.47
 
 (Includes v1.5.46 and v1.5.45, which were not published separately, and everything before them.)

@@ -491,7 +491,6 @@ class DownloadService : Service() {
                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         req.addOption("--concurrent-fragments", DlPrefs.fragments(this).toString())
-                        req.addOption("--buffer-size", "256K")
                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }

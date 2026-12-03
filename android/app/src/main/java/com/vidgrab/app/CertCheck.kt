@@ -38,12 +38,10 @@ object CertCheck {
     /** Shows the notice and closes the app when it is closed. */
     fun showAndClose(act: android.app.Activity) {
         try {
-            AlertDialog.Builder(act)
-                .setTitle(R.string.cert_bad_title)
-                .setMessage(R.string.cert_bad_body)
-                .setCancelable(false)
-                .setPositiveButton(android.R.string.ok) { _, _ -> act.finishAndRemoveTask() }
-                .show()
+            val parts = GlassDialog.build(act, act.getString(R.string.cert_bad_title), act.getString(R.string.cert_bad_body),
+                act.getString(android.R.string.ok), { act.finishAndRemoveTask() }, null, null, cancelable = false, positiveIcon = R.drawable.ic_check)
+            parts.dialog.setOnDismissListener { act.finishAndRemoveTask() }
+            parts.dialog.show()
         } catch (_: Throwable) { act.finishAndRemoveTask() }
     }
 }

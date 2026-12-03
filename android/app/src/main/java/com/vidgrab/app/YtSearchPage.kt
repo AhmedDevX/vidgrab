@@ -27,7 +27,8 @@ object YtSearchPage {
         val dp = ctx.resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val feed = FeedView(ctx, 0, { item -> WatchPage.show(ctx, item, { dlg.dismiss(); onDownload(it) }) }, { dlg.dismiss(); onPlaylist(it) }, {})
+        val feed = FeedView(ctx, 0, { dlg.dismiss(); onDownload(it) }, { dlg.dismiss(); onPlaylist(it) }, {},
+            onOpen = { item -> WatchPage.show(ctx, item, { dlg.dismiss(); onDownload(it) }) })
         val input = EditText(ctx).apply {
             hint = ctx.getString(R.string.search_hint); setSingleLine(); textSize = 16f
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -48,7 +49,7 @@ object YtSearchPage {
             feed.showList(null)
             scope.launch {
                 val list = try {
-                    withContext(Dispatchers.IO) { FeedSource.parse(FeedSource.fetchRaw(ctx, FeedSource.searchUrl(t, 30), 30)) }
+                    withContext(Dispatchers.IO) { Innertube.anonSearch(t)?.first ?: FeedSource.parse(FeedSource.fetchRaw(ctx, FeedSource.searchUrl(t, 30), 30)) }
                 } catch (_: Exception) { emptyList() }
                 feed.showList(list)
             }

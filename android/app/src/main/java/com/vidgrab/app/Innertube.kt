@@ -64,6 +64,40 @@ object Innertube {
         } finally { c.disconnect() }
     }
 
+    /** A "search" or "browse" call WITHOUT sign-in (the public web client): one quick request, no yt-dlp start-up.
+     *  Returns null on any problem, so the caller falls back to yt-dlp. Hypothesis: YouTube may change or refuse it. */
+    fun anon(endpoint: String, body: JSONObject): JSONObject? {
+        return try {
+            val origin = "https://www.youtube.com"
+            val ver = versions[origin] ?: "2.20250101.00.00"
+            body.put("context", JSONObject().put("client", JSONObject().put("clientName", "WEB").put("clientVersion", ver)
+                .put("hl", Locale.getDefault().language)))
+            val c = URL("$origin/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 8000; c.readTimeout = 12000
+                c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("User-Agent", UA)
+                c.setRequestProperty("X-YouTube-Client-Name", "1"); c.setRequestProperty("X-YouTube-Client-Version", ver)
+                c.setRequestProperty("Origin", origin); c.setRequestProperty("Referer", "$origin/")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                if (c.responseCode != 200) null else JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            } finally { c.disconnect() }
+        } catch (_: Exception) { null }
+    }
+
+    /** Public search results as video cards, or an empty list. */
+    fun anonSearch(query: String): Pair<List<FeedItem>, String>? {
+        val j = anon("search", JSONObject().put("query", query)) ?: return null
+        val l = videos(j).filter { it.id.length == 11 }
+        return if (l.isEmpty()) null else l to j.toString()
+    }
+
+    /** A channel tab (params from YouTube's own tab links) as cards, or null. */
+    fun anonChannel(channelId: String, params: String): List<FeedItem>? {
+        val j = anon("browse", JSONObject().put("browseId", channelId).put("params", params)) ?: return null
+        val l = videos(j)
+        return if (l.isEmpty()) null else l
+    }
+
     // ------------------------------------------------------------ parsing helpers
 
     private fun walk(n: Any?, f: (String, JSONObject) -> Unit) {

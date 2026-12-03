@@ -1639,18 +1639,22 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         settingsTitleViews = listOf(col.getChildAt(0), col.getChildAt(1))
+        // The page's own cards, by their place in the layout: 2 theme, 3 language, 4 auto-paste, 5 personal YouTube lists, 6 player,
+        // 7 FAQ and updates, 8 made by, 9 support. The cards built in code follow (10 notifications ... 15 topic words), then support as 16.
+        val supportCard = col.getChildAt(9)
         val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col) +
             buildSubtitlesCard(col) + buildSpeedCard(col) + buildAppLockCard(col) +
-            buildDownloadsCard(col) + buildTopicsCard(col)
+            buildDownloadsCard(col) + buildTopicsCard(col) + supportCard
         cards.forEach { it.visibility = View.GONE }
         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
         class Row(val cards: List<Int>, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)
-        // Related pages share one entry; each page inside gets a small heading.
-        val cardTitles = mapOf(2 to R.string.theme, 3 to R.string.language, 4 to R.string.autopaste_title, 5 to R.string.player_title,
-            7 to R.string.more_title, 8 to R.string.support_title, 9 to R.string.notif_title, 10 to R.string.subs_title,
-            11 to R.string.speed_title, 13 to R.string.dlset_title, 14 to R.string.topic_words_title)
+        // Every setting card lives in exactly one entry; entries with several cards give each a small heading.
+        val cardTitles = mapOf(2 to R.string.theme, 3 to R.string.language, 4 to R.string.autopaste_title, 5 to R.string.personal_feeds_title,
+            6 to R.string.player_title, 7 to R.string.center_title, 8 to R.string.more_title, 9 to R.string.notif_title,
+            10 to R.string.subs_title, 11 to R.string.speed_title, 12 to R.string.lock_title, 13 to R.string.dlset_title,
+            14 to R.string.topic_words_title, 15 to R.string.support_title)
         val labels = HashMap<Int, TextView>()
-        for (grp in listOf(listOf(2, 3), listOf(13, 4, 10, 11, 14), listOf(5, 9), listOf(7, 8))) for (c in grp) {
+        for (c in cardTitles.keys) {
             val lab = TextView(this).apply {
                 text = getString(cardTitles.getValue(c)); textSize = 15f; paint.isFakeBoldText = true
                 setTextColor(Ui.gold(this@MainActivity)); setPadding(px(6), px(14), px(6), px(2)); visibility = View.GONE
@@ -1659,11 +1663,13 @@ class MainActivity : AppCompatActivity() {
         }
         val groups = listOf(
             listOf(Row(emptyList(), R.string.share_app, R.drawable.ic_share, R.drawable.tile_green) { shareApp() },
-                Row(listOf(6), R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
-                Row(listOf(7, 8), R.string.settings_about, R.drawable.ic_heart, R.drawable.tile_pink)),
+                Row(listOf(7), R.string.help_title, R.drawable.ic_compass, R.drawable.tile_orange),
+                Row(listOf(8), R.string.more_title, R.drawable.ic_gear, R.drawable.tile_blue),
+                Row(listOf(15), R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
             listOf(Row(listOf(2, 3), R.string.settings_look, R.drawable.ic_palette, R.drawable.tile_pink),
-                Row(listOf(13, 4, 10, 11, 14), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
-                Row(listOf(5, 9), R.string.settings_player_notif, R.drawable.ic_play, R.drawable.tile_orange),
+                Row(listOf(13, 4, 5, 10, 11, 14), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+                Row(listOf(6, 9), R.string.settings_player_notif, R.drawable.ic_play, R.drawable.tile_orange),
+                Row(listOf(12), R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_blue),
                 Row(emptyList(), R.string.clean_title, R.drawable.ic_trash, R.drawable.tile_orange) {
                     startActivity(Intent(this, CleanerActivity::class.java))
                 },
@@ -2352,12 +2358,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (have.isEmpty()) { go(); return@runOnUiThread }
-                AlertDialog.Builder(this)
-                    .setTitle(R.string.already_title)
-                    .setMessage(getString(R.string.already_msg, have.first().name))
-                    .setPositiveButton(R.string.already_again) { _, _ -> go() }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                GlassDialog.build(this, getString(R.string.already_title), getString(R.string.already_msg, have.first().name),
+                    getString(R.string.already_again), { go() }, getString(android.R.string.cancel), null).dialog.show()
             }
         }.start()
     }

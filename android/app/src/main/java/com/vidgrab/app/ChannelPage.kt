@@ -31,7 +31,8 @@ object ChannelPage {
         fun px(n: Int) = (n * dp).toInt()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         // Downloading from this page closes it so the quality sheet and the download page are in view.
-        val feed = FeedView(ctx, 0, { dlg.dismiss(); onDownload(it) }, { dlg.dismiss(); onPlaylist(it) }, {})
+        val feed = FeedView(ctx, 0, { dlg.dismiss(); onDownload(it) }, { dlg.dismiss(); onPlaylist(it) }, {},
+            onOpen = { item -> WatchPage.show(ctx, item, { dlg.dismiss(); onDownload(it) }) })
         val cache = HashMap<String, List<FeedItem>>()
         var sel = 0
         val tabViews = ArrayList<TextView>()
@@ -46,7 +47,10 @@ object ChannelPage {
             scope.launch {
                 val list = try {
                     withContext(Dispatchers.IO) {
-                        FeedSource.parse(FeedSource.fetchRaw(ctx, "https://www.youtube.com/channel/$channelId/$key", 30))
+                        // Videos and Shorts: the quick public channel call first; yt-dlp when it gives nothing (and for Playlists).
+                        (if (key == "videos") Innertube.anonChannel(channelId, "EgZ2aWRlb3PyBgQKAjoA")
+                         else if (key == "shorts") Innertube.anonChannel(channelId, "EgZzaG9ydHPyBgUKA5oBAA%3D%3D") else null)
+                            ?: FeedSource.parse(FeedSource.fetchRaw(ctx, "https://www.youtube.com/channel/$channelId/$key", 30))
                     }
                 } catch (_: Exception) { emptyList() }
                 if (list.isNotEmpty()) cache[key] = list

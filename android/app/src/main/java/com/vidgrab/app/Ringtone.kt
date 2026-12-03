@@ -107,13 +107,15 @@ object Ringtone {
             setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
             addView(info); addView(sStart); addView(sLen); addView(previewBtn)
         }
-        android.app.AlertDialog.Builder(ctx)
-            .setTitle(R.string.ringtone_trim_title).setView(box)
-            .setPositiveButton(R.string.ringtone_use_part) { _, _ -> go(start, len) }
-            .setNeutralButton(R.string.ringtone_use_whole) { _, _ -> go(0, 0) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setOnDismissListener { stopPreview() }
-            .show()
+        val parts = GlassDialog.build(ctx, ctx.getString(R.string.ringtone_trim_title), null,
+            ctx.getString(R.string.ringtone_use_part), { go(start, len) },
+            ctx.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
+        parts.body.addView(box, android.widget.LinearLayout.LayoutParams(-1, -2))
+        parts.body.addView(GlassDialog.button(ctx, ctx.getString(R.string.ringtone_use_whole), false, R.drawable.ic_note) {
+            parts.dialog.dismiss(); go(0, 0)
+        }, android.widget.LinearLayout.LayoutParams(-2, -2).apply { topMargin = (8 * dp).toInt() })
+        parts.dialog.setOnDismissListener { stopPreview() }
+        parts.dialog.show()
     }
 
     /** Cuts [startMs, startMs+lenMs) out of an mp3 (frames copied as they are) or an aac/m4a song (re-wrapped, not re-encoded).

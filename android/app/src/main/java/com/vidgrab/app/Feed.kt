@@ -171,6 +171,8 @@ class FeedView(
     private val onDownload: (FeedItem) -> Unit,
     private val onPlaylist: (FeedItem) -> Unit,
     private val onSignIn: () -> Unit,
+    /** When set, tapping the card itself opens the video here; the round download button still goes to [onDownload]. */
+    private val onOpen: ((FeedItem) -> Unit)? = null,
 ) {
     private sealed class Row {
         class Video(val item: FeedItem) : Row()
@@ -329,7 +331,7 @@ class FeedView(
             } catch (_: Exception) {}
             return hasVideos() || sections != null || chans.isNotEmpty()
         }
-        if (kind == 0) { FeedSource.readCache(ctx, key(0))?.let { videos = FeedSource.parse(it.first) } }
+        if (kind == 0) { FeedSource.readCache(ctx, key(0))?.let { videos = FeedSource.parse(it.first).ifEmpty { try { Innertube.videos(JSONObject(it.first.trim())) } catch (_: Exception) { emptyList() } } } }
         else {
             FeedSource.readCache(ctx, "music0")?.let { albums = FeedSource.parse(it.first).filter { x -> x.playlist } }
             FeedSource.readCache(ctx, "music1")?.let { songs = FeedSource.parse(it.first).filter { x -> !x.playlist } }
@@ -372,22 +374,28 @@ class FeedView(
     /** Runs on a background thread. The Music tab reads its two sections one after the other and shows each as it arrives. */
     private fun fetchFresh() {
         if (kind == 0) {
+            // First the quick public search (about one request); yt-dlp's search only when that gives nothing.
+            Innertube.anonSearch(seed())?.let { (l, raw) -> FeedSource.saveCache(ctx, key(0), raw); videos = l; return }
             val raw = FeedSource.fetchRaw(ctx, FeedSource.searchUrl(seed(), 20), 20)
             val list = FeedSource.parse(raw)
             if (list.isEmpty()) throw IllegalStateException("empty")
             FeedSource.saveCache(ctx, key(0), raw); videos = list
         } else {
             var err: Exception? = null
+            // Albums and songs are read at the same time (before: one after the other).
+            val albumJob = Thread {
+                try {
+                    val raw = FeedSource.fetchRaw(ctx, FeedSource.playlistSearchUrl(seed() + " album"), 12)
+                    val l = FeedSource.parse(raw).filter { it.playlist }
+                    if (l.isNotEmpty()) { FeedSource.saveCache(ctx, "music0", raw); albums = l }
+                } catch (e: Exception) { if (err == null) err = e }
+            }.apply { start() }
             try {
                 val raw = FeedSource.fetchRaw(ctx, FeedSource.searchUrl(seed() + " official music video", 20), 20)
                 val l = FeedSource.parse(raw).filter { !it.playlist }
                 if (l.isNotEmpty()) { FeedSource.saveCache(ctx, "music1", raw); songs = l; scope.launch { show() } }
             } catch (e: Exception) { err = e }
-            try {
-                val raw = FeedSource.fetchRaw(ctx, FeedSource.playlistSearchUrl(seed() + " album"), 12)
-                val l = FeedSource.parse(raw).filter { it.playlist }
-                if (l.isNotEmpty()) { FeedSource.saveCache(ctx, "music0", raw); albums = l }
-            } catch (e: Exception) { if (err == null) err = e }
+            try { albumJob.join() } catch (_: Exception) {}
             if (albums == null && songs == null) throw err ?: IllegalStateException("empty")
         }
     }
@@ -703,7 +711,8 @@ class FeedView(
                     h.avatar?.let { Img.load(it, item.avatar, 100) }
                     Img.load(h.thumb!!, item.thumb, 720)
                     val go = View.OnClickListener { if (item.playlist) onPlaylist(item) else onDownload(item) }
-                    h.itemView.setOnClickListener(go); h.dl?.setOnClickListener(go)
+                    val open = View.OnClickListener { if (item.playlist) onPlaylist(item) else (onOpen ?: onDownload).invoke(item) }
+                    h.itemView.setOnClickListener(open); h.dl?.setOnClickListener(go)
                     // Channel picture and channel name open that channel's page.
                     val toChan = if (item.channelId.isNotEmpty()) View.OnClickListener { openChannel(item) } else null
                     h.avatar?.setOnClickListener(toChan); h.avatar?.isClickable = toChan != null
