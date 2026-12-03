@@ -53,7 +53,10 @@ object GlassDialog {
                 this.text = text; textSize = 15.5f; paint.isFakeBoldText = true
                 setTextColor(if (primary) Ui.ink(ctx) else Color.WHITE)
                 setPadding((10 * dp).toInt(), 0, 0, 0)
-            })
+                // One line, shrinking a little for long words, so two buttons side by side stay the same size.
+                maxLines = 1; gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             setOnClickListener {
                 animate().scaleX(0.96f).scaleY(0.96f).setDuration(70).withEndAction {
                     animate().scaleX(1f).scaleY(1f).setDuration(90).start(); onClick()
@@ -115,11 +118,16 @@ object GlassDialog {
         val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         card.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
         if (positive != null || negative != null) {
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            if (negative != null) row.addView(button(ctx, negative, false, negativeIcon) { dialog.dismiss(); onNegative?.invoke() },
-                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (10 * dp).toInt() })
-            if (positive != null) row.addView(button(ctx, positive, true, positiveIcon) { dialog.dismiss(); onPositive?.invoke() },
-                LinearLayout.LayoutParams(0, -2, 1f))
+            // Long labels: stack the buttons full width (same size) instead of squeezing them side by side.
+            val stacked = (negative?.length ?: 0) + (positive?.length ?: 0) > 22
+            val row = LinearLayout(ctx).apply { orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
+            fun lp(last: Boolean) = if (stacked) LinearLayout.LayoutParams(-1, -2).apply { if (!last) bottomMargin = (10 * dp).toInt() }
+                else LinearLayout.LayoutParams(0, -2, 1f).apply { if (!last) marginEnd = (10 * dp).toInt() }
+            // Main action first when stacked, so it sits on top.
+            val posView = if (positive != null) button(ctx, positive, true, positiveIcon) { dialog.dismiss(); onPositive?.invoke() } else null
+            val negView = if (negative != null) button(ctx, negative, false, negativeIcon) { dialog.dismiss(); onNegative?.invoke() } else null
+            if (stacked) { posView?.let { row.addView(it, lp(negView == null)) }; negView?.let { row.addView(it, lp(true)) } }
+            else { negView?.let { row.addView(it, lp(posView == null)) }; posView?.let { row.addView(it, lp(true)) } }
             card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (20 * dp).toInt() })
         }
         dialog.setContentView(card)

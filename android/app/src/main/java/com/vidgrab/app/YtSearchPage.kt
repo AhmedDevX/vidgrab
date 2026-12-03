@@ -27,8 +27,8 @@ object YtSearchPage {
         val dp = ctx.resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val feed = FeedView(ctx, 0, { dlg.dismiss(); onDownload(it) }, { dlg.dismiss(); onPlaylist(it) }, {},
-            onOpen = { item -> WatchPage.show(ctx, item, { dlg.dismiss(); onDownload(it) }) })
+        val feed = FeedView(ctx, 0, { onDownload(it) }, { dlg.dismiss(); onPlaylist(it) }, {},
+            onOpen = { item -> WatchPage.show(ctx, item, { onDownload(it) }) })
         val input = EditText(ctx).apply {
             hint = ctx.getString(R.string.search_hint); setSingleLine(); textSize = 16f
             imeOptions = EditorInfo.IME_ACTION_SEARCH

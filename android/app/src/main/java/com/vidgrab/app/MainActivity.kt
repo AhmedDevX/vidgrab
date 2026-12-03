@@ -857,6 +857,7 @@ class MainActivity : AppCompatActivity() {
             { url -> showDownloadPicker(url) },
             { url -> downloadTabs?.select(0, false); urlInput.setText(url); fetchInfo() },
             { signInYoutube() },
+            { item -> WatchPage.show(this, item, { showDownloadPicker(it.url) }) },
         ).also { it.attach(pageDownload as android.widget.LinearLayout, findViewById(R.id.downloadScroll)) }
         val lib = LibraryPage(this).also { it.build() }
         library = lib

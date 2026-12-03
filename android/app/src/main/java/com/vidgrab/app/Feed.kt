@@ -757,14 +757,15 @@ class DownloadTabs(
     onDownload: (String) -> Unit,
     private val onPlaylist: (String) -> Unit,
     private val onSignIn: () -> Unit,
+    onOpen: ((FeedItem) -> Unit)? = null,
 ) {
     private val dp = ctx.resources.displayMetrics.density
     private fun px(n: Int) = (n * dp).toInt()
     private lateinit var inner: PagerHost
     private val feeds = listOf(
-        FeedView(ctx, 0, { onDownload(it.url) }, { onPlaylist(it.url) }, onSignIn),
+        FeedView(ctx, 0, { onDownload(it.url) }, { onPlaylist(it.url) }, onSignIn, onOpen),
         FeedView(ctx, 1, { onDownload(it.url) }, { onPlaylist(it.url) }, onSignIn),
-        FeedView(ctx, 2, { onDownload(it.url) }, { onPlaylist(it.url) }, onSignIn),
+        FeedView(ctx, 2, { onDownload(it.url) }, { onPlaylist(it.url) }, onSignIn, onOpen),
     )
     private val labels = listOf(R.string.dl_tab_search, R.string.dl_tab_youtube, R.string.dl_tab_music, R.string.dl_tab_sub)
     private val tabViews = ArrayList<TextView>()

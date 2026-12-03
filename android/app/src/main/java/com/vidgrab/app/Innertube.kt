@@ -91,11 +91,51 @@ object Innertube {
         return if (l.isEmpty()) null else l to j.toString()
     }
 
-    /** A channel tab (params from YouTube's own tab links) as cards, or null. */
-    fun anonChannel(channelId: String, params: String): List<FeedItem>? {
+    /** A channel tab (params from YouTube's own tab links, as plain base64 text) as cards, or null. */
+    fun anonChannel(channelId: String, params: String, kind: String): List<FeedItem>? {
         val j = anon("browse", JSONObject().put("browseId", channelId).put("params", params)) ?: return null
-        val l = videos(j)
+        val l = when (kind) { "shorts" -> shorts(j); "playlists" -> playlists(j); else -> videos(j) }
         return if (l.isEmpty()) null else l
+    }
+
+    /** Short videos (the Shorts tab): the newer card and the older reel card. */
+    fun shorts(root: JSONObject): List<FeedItem> {
+        val out = ArrayList<FeedItem>(); val seen = HashSet<String>()
+        walk(root) { k, o ->
+            if (k == "shortsLockupViewModel") {
+                val id = findStr(o, "videoId") ?: o.optString("entityId").removePrefix("shorts-shelf-item-")
+                val title = txt(o.optJSONObject("overlayMetadata")?.optJSONObject("primaryText")).ifEmpty { o.optString("accessibilityText").substringBefore(",") }
+                val views = txt(o.optJSONObject("overlayMetadata")?.optJSONObject("secondaryText"))
+                if (id.length == 11 && title.isNotEmpty() && seen.add(id))
+                    out += FeedItem(id, title, "", 0, 0, "https://www.youtube.com/shorts/$id",
+                        bestThumb(findArr(o.optJSONObject("thumbnail"), "sources")) ?: "https://i.ytimg.com/vi/$id/oar2.jpg", false, viewsText = views)
+            } else if (k == "reelItemRenderer") {
+                val id = o.optString("videoId"); val title = txt(o.optJSONObject("headline"))
+                if (id.length == 11 && title.isNotEmpty() && seen.add(id))
+                    out += FeedItem(id, title, "", 0, 0, "https://www.youtube.com/shorts/$id",
+                        bestThumb(o.optJSONObject("thumbnail")?.optJSONArray("thumbnails")) ?: "https://i.ytimg.com/vi/$id/oar2.jpg", false,
+                        viewsText = txt(o.optJSONObject("viewCountText")))
+            }
+        }
+        return out
+    }
+
+    /** Playlist cards (the Playlists tab). */
+    fun playlists(root: JSONObject): List<FeedItem> {
+        val out = ArrayList<FeedItem>(); val seen = HashSet<String>()
+        walk(root) { k, l ->
+            if (k == "lockupViewModel" && l.optString("contentType", "").contains("PLAYLIST")) {
+                val id = l.optString("contentId", "")
+                val lm = l.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                val title = txt(lm?.optJSONObject("title"))
+                if (id.isNotEmpty() && title.isNotEmpty() && seen.add(id)) {
+                    val parts = ArrayList<String>(); allStr(lm?.optJSONObject("metadata"), "content", parts)
+                    out += FeedItem(id, title, "", 0, 0, "https://www.youtube.com/playlist?list=$id",
+                        bestThumb(findArr(l.optJSONObject("contentImage"), "sources")), true, viewsText = parts.firstOrNull() ?: "")
+                }
+            }
+        }
+        return out
     }
 
     // ------------------------------------------------------------ parsing helpers

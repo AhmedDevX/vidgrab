@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.49
+
+(Includes v1.5.48 and v1.5.47 and everything before them.)
+
+- YouTube/Subscriptions feed: tapping a video opens the video page; the download icon opens the quality sheet.
+- Video page: several stream options tried in turn (combined, merged, plain link), then a normal-client re-read, then the exact error is shown.
+- Search, channel and video pages no longer close after a quality is chosen.
+- Channel page: sideways swipe between tabs; Shorts and Playlists use the quick public request (Shorts params fixed: plain base64, new Shorts and Playlists card parsers), a shared in-memory cache, and the other tabs are read quietly after Videos.
+- Glass dialogs: equal-size buttons, one-line labels (auto-shrink), long labels stack.
+
 ## v1.5.48
 
 (Includes v1.5.47, v1.5.46 and v1.5.45, which were not published separately, and everything before them.)

@@ -27,14 +27,15 @@ import kotlinx.coroutines.withContext
  *  played by the in-app player) and the page offers Download, or just keep watching. */
 object WatchPage {
     /** What to play: one link with picture and sound (or a video link plus a sound link) and the headers it needs. */
-    private class Stream(val video: String, val audio: String?, val headers: Map<String, String>)
+    private class Stream(val video: String, val audio: String?, val headers: Map<String, String>, val label: String = "")
 
     /** The link's info JSON: the saved one (the quality sheet and the prefetch save it) or a fresh read, which is then saved
      *  so Download from this page does not read the link again. */
-    private fun readInfo(ctx: Context, url: String): String {
+    private fun readInfo(ctx: Context, url: String, normalClient: Boolean = false): String {
         Engine.ensureInit(ctx)
         if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
-        val fast0 = Engine.fastModeEnabled(ctx)
+        val fast0 = Engine.fastModeEnabled(ctx) && !normalClient
+        if (normalClient) InfoCache.drop(ctx, url)
         InfoCache.fresh(ctx, url, fast0)?.let { f -> try { val t = f.readText(); if (t.startsWith("{")) return t } catch (_: Exception) {} }
         fun read(fast: Boolean): String {
             val req = YoutubeDLRequest(url)
@@ -59,7 +60,9 @@ object WatchPage {
         return m
     }
 
-    private fun pick(json: String): Stream {
+    /** Playable options in the order to try them: combined picture+sound streams (best near 720p first), then
+     *  video-only plus audio-only merged, then the plain link of the info. */
+    private fun pickAll(json: String): List<Stream> {
         val root = org.json.JSONObject(json)
         val arr = root.optJSONArray("formats") ?: org.json.JSONArray()
         class F(val o: org.json.JSONObject) {
@@ -69,13 +72,15 @@ object WatchPage {
         }
         val all = (0 until arr.length()).map { F(arr.getJSONObject(it)) }.filter { it.ok }
         fun score(f: F) = (if (f.h in 1..720) f.h else if (f.h > 720) 720 - (f.h - 720) / 10 else 0) + (if (f.o.optString("ext") == "mp4") 1 else 0)
-        all.filter { it.v && it.a }.maxByOrNull { score(it) }?.let { return Stream(it.url, null, headersOf(it.o)) }
-        val v = all.filter { it.v && !it.a && it.o.optString("ext") == "mp4" }.maxByOrNull { score(it) }
+        val out = ArrayList<Stream>()
+        for (f in all.filter { it.v && it.a }.sortedByDescending { score(it) }.take(2)) out += Stream(f.url, null, headersOf(f.o), "combined ${f.h}p")
+        val v = all.filter { it.v && !it.a && it.o.optString("ext") == "mp4" }.sortedByDescending { score(it) }.take(2)
         val a = all.filter { it.a && !it.v }.maxByOrNull { it.o.optDouble("abr", 0.0) + (if (it.o.optString("ext") == "m4a") 1 else 0) }
-        if (v != null && a != null) return Stream(v.url, a.url, headersOf(v.o))
+        if (a != null) for (x in v) out += Stream(x.url, a.url, headersOf(x.o), "video ${x.h}p + audio")
         val top = root.optString("url")
-        if (top.startsWith("http")) return Stream(top, null, headersOf(root))
-        throw IllegalStateException("No playable stream")
+        if (top.startsWith("http") && out.none { it.video == top }) out += Stream(top, null, headersOf(root), "plain link")
+        if (out.isEmpty()) throw IllegalStateException("No playable stream in the info")
+        return out
     }
 
     fun show(ctx: Context, item: FeedItem, onDownload: (FeedItem) -> Unit, onClosed: (() -> Unit)? = null) {
@@ -96,44 +101,64 @@ object WatchPage {
         }
         fun fail(why: String?) {
             spin.visibility = View.GONE
-            msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(120))
+            msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(300))
             msg.visibility = View.VISIBLE
+        }
+        var cands: List<Stream> = emptyList()
+        var triedNormal = false
+        var lastErr = ""
+        fun play(i: Int) {
+            val st = cands[i]
+            try { player?.release() } catch (_: Exception) {}
+            // The stream links belong to the client that read them: send the same headers (user-agent) yt-dlp would.
+            val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(st.headers)
+            st.headers["User-Agent"]?.let { http.setUserAgent(it) }
+            val pf = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http)
+            val src = if (st.audio == null) pf.createMediaSource(MediaItem.fromUri(st.video))
+            else androidx.media3.exoplayer.source.MergingMediaSource(
+                pf.createMediaSource(MediaItem.fromUri(st.video)), pf.createMediaSource(MediaItem.fromUri(st.audio)))
+            val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
+            player = p; pv.player = p
+            p.addListener(object : androidx.media3.common.Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == androidx.media3.common.Player.STATE_READY) spin.visibility = View.GONE
+                    else if (state == androidx.media3.common.Player.STATE_BUFFERING) spin.visibility = View.VISIBLE
+                }
+                override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                    val http = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    lastErr = "${st.label}: ${e.errorCodeName}" + (if (http != null) " (HTTP $http)" else "")
+                    // Try the next option; when all fail, read the link once more with the normal client, then give up with the exact error.
+                    if (i + 1 < cands.size) { play(i + 1); return }
+                    if (!triedNormal) {
+                        triedNormal = true
+                        scope.launch {
+                            val again = withContext(Dispatchers.IO) { try { pickAll(readInfo(ctx, item.url, true)) } catch (_: Exception) { null } }
+                            if (again == null) fail(lastErr) else { cands = again; play(0) }
+                        }
+                    } else fail(lastErr)
+                }
+            })
+            p.setMediaSource(src); p.prepare(); p.playWhenReady = true
         }
         fun load() {
             msg.visibility = View.GONE; spin.visibility = View.VISIBLE
             scope.launch {
                 var err: String? = null
-                val st = withContext(Dispatchers.IO) {
-                    try { pick(readInfo(ctx, item.url)) } catch (e: Exception) { err = e.message; null }
+                val list = withContext(Dispatchers.IO) {
+                    try { pickAll(readInfo(ctx, item.url)) } catch (e: Exception) { err = e.message; null }
                 }
-                if (st == null) { fail(err); return@launch }
+                if (list == null) { fail(err); return@launch }
                 // Anything playing in the mini-player is replaced by this video.
                 PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }
-                // The stream links belong to the client that read them: send the same headers (user-agent) yt-dlp would.
-                val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(st.headers)
-                st.headers["User-Agent"]?.let { http.setUserAgent(it) }
-                val pf = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http)
-                val src = if (st.audio == null) pf.createMediaSource(MediaItem.fromUri(st.video))
-                else androidx.media3.exoplayer.source.MergingMediaSource(
-                    pf.createMediaSource(MediaItem.fromUri(st.video)), pf.createMediaSource(MediaItem.fromUri(st.audio)))
-                val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
-                player = p; pv.player = p
-                p.addListener(object : androidx.media3.common.Player.Listener {
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == androidx.media3.common.Player.STATE_READY) spin.visibility = View.GONE
-                        else if (state == androidx.media3.common.Player.STATE_BUFFERING) spin.visibility = View.VISIBLE
-                    }
-                    override fun onPlayerError(e: androidx.media3.common.PlaybackException) { fail(e.errorCodeName) }
-                })
-                p.setMediaSource(src); p.prepare(); p.playWhenReady = true
+                cands = list; play(0)
             }
         }
         val title = TextView(ctx).apply { text = item.title; textSize = 17f; setTextColor(Ui.primaryText(ctx)); maxLines = 3 }
         val chan = TextView(ctx).apply {
             text = item.channel + (if (item.channelId.isNotEmpty()) "  ›" else ""); textSize = 14f; setTextColor(Ui.gold(ctx))
             if (item.channelId.isNotEmpty()) setOnClickListener {
-                ChannelPage.show(ctx, item.channelId, item.channel, item.avatar, { dlg.dismiss(); onDownload(it) }, { })
+                ChannelPage.show(ctx, item.channelId, item.channel, item.avatar, { onDownload(it) }, { })
             }
         }
         fun btn(label: String, filled: Boolean, go: () -> Unit) = TextView(ctx).apply {
@@ -147,7 +172,7 @@ object WatchPage {
         }
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(btn(ctx.getString(R.string.watch_download), true) { dlg.dismiss(); onDownload(item) }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
+            addView(btn(ctx.getString(R.string.watch_download), true) { onDownload(item) }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
             addView(btn(ctx.getString(R.string.watch_close), false) { dlg.dismiss() }, LinearLayout.LayoutParams(0, px(48), 1f))
         }
         val col = LinearLayout(ctx).apply {
