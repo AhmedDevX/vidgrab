@@ -70,40 +70,90 @@ object QualityPicker {
         }
     }
 
+    /** One option row of the sheet: icon, title, size (filled in once the link is read), radio circle. */
+    private class Opt(val view: LinearLayout, val size: TextView, val radio: FrameLayout)
+
     fun show(act: Activity, url: String, prefs: SharedPreferences, onStart: (Quality, SubSel?) -> Unit) {
         var info: SubInfo? = null
         var done = false
         var sel: SubSel? = null
-        var qi = 0
+        var refresh: () -> Unit = {}
+        var qi = prefs.getInt("last_q", 2).coerceIn(0, QUALITIES.size - 1)
         var pending: (() -> Unit)? = null
         var alive = true
-
-        val parts = GlassDialog.build(
-            act, act.getString(R.string.yt_pick_quality), null,
-            act.getString(R.string.download), {
-                alive = false
-                val q = QUALITIES[qi]
-                val start = { onStart(q, if (q.audioOnly) null else sel) }
-                // Audio waits for the link read too: starting at once made the download read the same link a second time, in parallel.
-                if (done) {
-                    start()
-                } else {
-                    // The link is still being read: start as soon as it is, so it is read only once.
-                    Toast.makeText(act, act.getString(R.string.subs_preparing), Toast.LENGTH_LONG).show()
-                    pending = start
-                }
-            },
-            act.getString(android.R.string.cancel), { alive = false },
-        )
         val dp = act.resources.displayMetrics.density
-        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false }
-        scroll.addView(col)
-        parts.body.addView(scroll, LinearLayout.LayoutParams(-1, (act.resources.displayMetrics.heightPixels * 0.48f).toInt()))
+        fun px(n: Int) = (n * dp).toInt()
+        val gold = Ui.gold(act)
 
-        val rows = mutableListOf<View>()
+        val dlg = com.google.android.material.bottomsheet.BottomSheetDialog(act)
+        val rad = 28 * dp
+        val col = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(20), px(10), px(20), px(20))
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
+            }
+        }
+        col.addView(View(act).apply { background = GradientDrawable().apply { cornerRadius = 3 * dp; setColor(0x55FFFFFF) } },
+            LinearLayout.LayoutParams(px(40), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(12) })
+        col.addView(TextView(act).apply {
+            text = act.getString(R.string.dl_video_as); textSize = 20f; paint.isFakeBoldText = true; setTextColor(0xFFFFFFFF.toInt())
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) })
+        val list = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(act).apply { isVerticalScrollBarEnabled = false; addView(list) }
+        col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val opts = HashMap<Int, Opt>()
+        val sizeTexts = arrayOfNulls<String>(QUALITIES.size)
         lateinit var subRow: LinearLayout
         var subValue: TextView? = null
+
+        fun section(text: String, into: LinearLayout) = into.addView(TextView(act).apply {
+            this.text = text; textSize = 13.5f; setTextColor(SOFT); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14); bottomMargin = px(2) })
+
+        fun opt(idx: Int, title: String, into: LinearLayout) {
+            val q = QUALITIES[idx]
+            val row = LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                isClickable = true; isFocusable = true; setPadding(0, px(2), 0, px(2))
+            }
+            row.addView(ImageView(act).apply {
+                setImageResource(if (q.audioOnly) R.drawable.ic_note else R.drawable.ic_play); setColorFilter(SOFT)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(14) })
+            row.addView(TextView(act).apply {
+                text = title; textSize = 16f; setTextColor(0xFFFFFFFF.toInt()); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            val size = TextView(act).apply { textSize = 13.5f; setTextColor(SOFT); layoutDirection = View.LAYOUT_DIRECTION_LTR }
+            row.addView(size, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(12); marginStart = px(8) })
+            val radio = FrameLayout(act)
+            radio.addView(ImageView(act).apply { setImageResource(R.drawable.ic_check); setColorFilter(Ui.ink(act)); tag = "tick" },
+                FrameLayout.LayoutParams(px(14), px(14), Gravity.CENTER))
+            row.addView(radio, LinearLayout.LayoutParams(px(24), px(24)))
+            into.addView(row, LinearLayout.LayoutParams(-1, px(52)))
+            row.setOnClickListener { qi = idx; prefs.edit().putInt("last_q", idx).apply(); refresh() }
+            opts[idx] = Opt(row, size, radio)
+        }
+
+        section(act.getString(R.string.sec_music), list)
+        opt(6, act.getString(R.string.q_fast), list)
+        opt(5, act.getString(R.string.q_classic_mp3), list)
+        section(act.getString(R.string.sec_video), list)
+        opt(4, act.getString(R.string.q_fast_360), list)
+        opt(2, act.getString(R.string.q_high_720), list)
+        val more = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = if (qi in listOf(0, 1, 3)) View.VISIBLE else View.GONE }
+        for (i in listOf(0, 1, 3)) opt(i, label(act, QUALITIES[i]), more)
+        val moreRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isClickable = true; isFocusable = true
+            setOnClickListener { more.visibility = if (more.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+        }
+        moreRow.addView(TextView(act).apply { text = act.getString(R.string.more_formats); textSize = 16f; setTextColor(0xFFFFFFFF.toInt()) },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        moreRow.addView(TextView(act).apply { text = act.getString(R.string.more_all) + "  \u203A"; textSize = 14f; setTextColor(SOFT) })
+        list.addView(moreRow, LinearLayout.LayoutParams(-1, px(52)).apply { topMargin = px(8) })
+        list.addView(more)
 
         fun describe(s: SubSel?): String {
             if (s == null) return act.getString(R.string.subs_none)
@@ -115,28 +165,53 @@ object QualityPicker {
                 else -> "$name (${act.getString(R.string.subs_translated_tag)})"
             }
         }
-        fun refresh() {
-            rows.forEachIndexed { k, v -> setRowStyle(act, v, k == qi) }
+        fun refreshImpl() {
+            opts.forEach { (i, o) ->
+                val on = i == qi
+                o.radio.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    if (on) setColor(gold) else { setColor(0); setStroke(px(2), 0x66FFFFFF) }
+                }
+                o.radio.findViewWithTag<View>("tick").visibility = if (on) View.VISIBLE else View.INVISIBLE
+            }
             val audio = QUALITIES[qi].audioOnly
             subRow.visibility = if (audio || (done && info?.any != true)) View.GONE else View.VISIBLE
             subValue?.text = if (!done) act.getString(R.string.subs_checking) else describe(sel) + "  \u00b7  " + act.getString(R.string.subs_tap_change)
         }
-
-        QUALITIES.forEachIndexed { i, q ->
-            val r = glassRow(act, if (q.audioOnly) R.drawable.ic_note else R.drawable.ic_play, label(act, q),
-                act.getString(if (q.audioOnly) R.string.q_audio_only else R.string.q_video_audio))
-            r.setOnClickListener { qi = i; refresh() }
-            rows += r; col.addView(r)
-        }
-        subRow = glassRow(act, R.drawable.ic_file, act.getString(R.string.subs_title), "") .also { setRowStyle(act, it, false) }
+        refresh = ::refreshImpl
+        subRow = glassRow(act, R.drawable.ic_file, act.getString(R.string.subs_title), "").also { setRowStyle(act, it, false) }
         subValue = ((subRow.getChildAt(1) as LinearLayout).getChildAt(1)) as TextView
         subRow.setOnClickListener {
             val i = info ?: return@setOnClickListener
             SubtitleChooser.show(act, i) { sel = it; refresh() }
         }
-        col.addView(subRow)
+        list.addView(subRow)
+
+        val btn = TextView(act).apply {
+            text = act.getString(R.string.download); textSize = 17f; paint.isFakeBoldText = true; gravity = Gravity.CENTER
+            setTextColor(Ui.ink(act)); isClickable = true; isFocusable = true
+            background = GradientDrawable().apply { cornerRadius = px(28).toFloat(); setColor(gold) }
+            setOnClickListener {
+                alive = false
+                val q = QUALITIES[qi]
+                val start = { onStart(q, if (q.audioOnly) null else sel) }
+                // Audio waits for the link read too: starting at once made the download read the same link a second time, in parallel.
+                if (done) start() else {
+                    Toast.makeText(act, act.getString(R.string.subs_preparing), Toast.LENGTH_LONG).show()
+                    pending = start
+                }
+                dlg.dismiss()
+            }
+        }
+        col.addView(btn, LinearLayout.LayoutParams(-1, px(54)).apply { topMargin = px(14) })
+        dlg.setContentView(col)
+        dlg.setOnShowListener {
+            dlg.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            dlg.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        }
+        dlg.setOnDismissListener { alive = false }
         refresh()
-        parts.dialog.show()
+        dlg.show()
 
         // Read the link now (one yt-dlp run); the download reuses the saved result.
         Thread {
@@ -155,11 +230,26 @@ object QualityPicker {
                     }
                     val fast = Engine.fastModeEnabled(act)
                     var usedFast = fast
-                    val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
-                    val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+                    // A read saved moments ago (prefetch or an earlier open) makes this instant.
+                    val cachedLine = try { InfoCache.fresh(act, url, fast)?.readText()?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("{") } } catch (_: Exception) { null }
+                    val line = cachedLine ?: run {
+                        val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
+                        raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+                    }
                     if (line != null) {
-                        InfoCache.save(act, url, line, usedFast)
+                        if (cachedLine == null) InfoCache.save(act, url, line, usedFast)
                         result = try { Subs.parse(org.json.JSONObject(line)) } catch (_: Exception) { null }
+                        // Estimated size next to each quality, from the same read.
+                        try {
+                            val json = org.json.JSONObject(line)
+                            val dur = json.optDouble("duration", 0.0).let { if (it.isNaN()) 0L else it.toLong() }
+                            val arr = json.optJSONArray("formats")
+                            val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { SizeEstimate.fromJson(it) }
+                            QUALITIES.forEachIndexed { i, q ->
+                                val maxH = Regex("height<=(\\d+)").find(q.format)?.groupValues?.get(1)?.toInt()
+                                sizeTexts[i] = SizeEstimate.estimate(fmts, maxH, q.audioOnly, dur)?.let { SizeEstimate.format(it) }
+                            }
+                        } catch (_: Exception) {}
                     }
                 }
             } catch (_: Exception) {
@@ -171,7 +261,10 @@ object QualityPicker {
                     Subs.autoChoice(it, prefs.getBoolean("sub_auto", true), prefs.getString("sub_lang", "ar") ?: "ar",
                         prefs.getBoolean("sub_allow_auto", true), prefs.getBoolean("sub_save_always", true))
                 }
-                if (alive && !act.isFinishing) refresh()
+                if (alive && !act.isFinishing) {
+                    sizeTexts.forEachIndexed { i, t -> opts[i]?.size?.text = t?.replace(' ', '\u00A0') ?: "" }
+                    refresh()
+                }
                 pending?.invoke(); pending = null
             }
         }.start()

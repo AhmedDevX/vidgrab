@@ -114,6 +114,21 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.downloadButton)?.visibility = if (qualityChosen) View.VISIBLE else View.GONE
     }
 
+    private val backupSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            val n = try { contentResolver.openOutputStream(uri)?.use { Backup.write(this, it) } ?: -1 } catch (_: Exception) { -1 }
+            runOnUiThread { toast(if (n >= 0) getString(R.string.backup_saved, n) else getString(R.string.backup_failed)) }
+        }.start()
+    }
+    private val backupOpen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            val n = try { contentResolver.openInputStream(uri)?.use { Backup.read(this, it) } ?: -1 } catch (_: Exception) { -1 }
+            runOnUiThread { toast(if (n >= 0) getString(R.string.restore_done, n) else getString(R.string.restore_bad)) }
+        }.start()
+    }
+
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -165,10 +180,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The four looks shown in the picker. IconSand is the default alias (Dark). */
     private val iconAliases = listOf(
-        "IconSand" to R.string.icon_sand, "IconOcean" to R.string.icon_ocean, "IconRose" to R.string.icon_rose,
-        "IconGreen" to R.string.icon_green, "IconDark" to R.string.icon_dark,
-        "IconGlass" to R.string.icon_glass, "IconGlassDark" to R.string.icon_glass_dark)
+        "IconSand" to R.string.icon_dark, "IconLight" to R.string.icon_light,
+        "IconGlass" to R.string.icon_glass, "IconColor" to R.string.icon_appcolor)
+    /** Older icon aliases stay in the manifest (removing one that is enabled would leave the app without a launcher icon);
+     *  they are hidden from the picker and any pick turns them off. */
+    private val legacyAliases = listOf("IconOcean", "IconRose", "IconGreen", "IconDark", "IconGlassDark")
 
     private fun aliasEnabled(name: String): Boolean {
         val st = packageManager.getComponentEnabledSetting(android.content.ComponentName(this, "com.vidgrab.app.$name"))
@@ -177,7 +195,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showIconPicker() {
-        val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }.coerceAtLeast(0)
+        val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }
         GlassMenu.show(this, getString(R.string.icon_pick), iconAliases.mapIndexed { which, (_, res) ->
             GlassMenu.Entry(R.drawable.ic_palette, getString(res), false, which == cur) {
                 // Enable the chosen alias first, then disable the others, so the app always has a launcher icon.
@@ -186,8 +204,8 @@ class MainActivity : AppCompatActivity() {
                         android.content.ComponentName(this, "com.vidgrab.app.$n"),
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
                 }
-                iconAliases.forEachIndexed { i, (n, _) ->
-                    if (i != which) packageManager.setComponentEnabledSetting(
+                (iconAliases.filterIndexed { i, _ -> i != which }.map { it.first } + legacyAliases).forEach { n ->
+                    packageManager.setComponentEnabledSetting(
                         android.content.ComponentName(this, "com.vidgrab.app.$n"),
                         PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
                 }
@@ -501,7 +519,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var browser: BrowserPage? = null
-    private var youtube: YouTubePage? = null
+    private var downloadTabs: DownloadTabs? = null
 
     private fun setupBrowser() {
         val b = BrowserPage(
@@ -539,9 +557,7 @@ class MainActivity : AppCompatActivity() {
         }
         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
-        if (onSendOrReceive) { navBar.select(4); return }   // back to the Share hub
-        val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
-        if (onYoutube && youtube?.onBack() == true) return
+        if (onSendOrReceive) { navBar.select(3); return }   // back to the Share hub
         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
         if (settingsSubs.isNotEmpty()) { closeSettingsSub(); return }
         super.onBackPressed()
@@ -594,18 +610,34 @@ class MainActivity : AppCompatActivity() {
                         box.removeAllViews()
                         val dp = resources.displayMetrics.density
                         list.forEach { sug ->
-                            box.addView(TextView(this@MainActivity).apply {
-                                text = sug; textSize = 15f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                                setTextColor(Ui.primaryText(this@MainActivity))
-                                setPadding((12 * dp).toInt(), (11 * dp).toInt(), (12 * dp).toInt(), (11 * dp).toInt())
+                            val row = android.widget.LinearLayout(this@MainActivity).apply {
+                                orientation = android.widget.LinearLayout.HORIZONTAL
+                                gravity = android.view.Gravity.CENTER_VERTICAL
+                                setPadding((12 * dp).toInt(), (3 * dp).toInt(), (12 * dp).toInt(), (3 * dp).toInt())
                                 isClickable = true; isFocusable = true
                                 setBackgroundResource(android.R.drawable.list_selector_background)
-                                setOnClickListener {
-                                    hide()
-                                    skip = true; input.setText(sug); input.setSelection(sug.length); skip = false
-                                    go()
-                                }
-                            }, android.widget.LinearLayout.LayoutParams(-1, -2))
+                            }
+                            row.addView(ImageView(this@MainActivity).apply {
+                                setImageResource(R.drawable.ic_search); setColorFilter(Ui.secondaryText(this@MainActivity))
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            }, android.widget.LinearLayout.LayoutParams((20 * dp).toInt(), (20 * dp).toInt()).apply { marginEnd = (14 * dp).toInt() })
+                            // The part already typed is in the gold colour, the rest of the suggestion is normal text.
+                            val span = android.text.SpannableString(sug)
+                            if (sug.startsWith(t, ignoreCase = true)) span.setSpan(
+                                android.text.style.ForegroundColorSpan(Ui.gold(this@MainActivity)), 0, t.length,
+                                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            row.addView(TextView(this@MainActivity).apply {
+                                text = span; textSize = 15.5f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                                setTextColor(Ui.primaryText(this@MainActivity))
+                                setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
+                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+                            row.setOnClickListener {
+                                hide()
+                                skip = true; input.setText(sug); input.setSelection(sug.length); skip = false
+                                go()
+                            }
+                            box.addView(row, android.widget.LinearLayout.LayoutParams(-1, -2))
                         }
                         box.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
                     }
@@ -619,6 +651,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun runSearch(q: String) {
         if (q.isBlank()) return
+        FeedSource.noteQuery(this, q)
         val status = findViewById<TextView>(R.id.searchStatus)
         val box = findViewById<android.widget.LinearLayout>(R.id.searchResults)
         status.text = getString(R.string.searching)
@@ -689,7 +722,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         browser?.destroy()
-        youtube?.destroy()
+        downloadTabs?.destroy()
         offerDialog?.dismiss()
         offerDialog = null
         nsd?.close()
@@ -753,9 +786,8 @@ class MainActivity : AppCompatActivity() {
             0 -> showOnly(tabPages[0], 0, !fromPager)
             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
             2 -> { showOnly(tabPages[2], 2, !fromPager); afterSlide(fromPager) { playerHub?.refresh() } }
-            3 -> { showOnly(tabPages[3], 3, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
-            4 -> showOnly(tabPages[4], 4, !fromPager)
-            else -> showOnly(tabPages[5], 5, !fromPager)
+            3 -> showOnly(tabPages[3], 3, !fromPager)
+            else -> showOnly(tabPages[4], 4, !fromPager)
         }
     }
 
@@ -798,16 +830,18 @@ class MainActivity : AppCompatActivity() {
         val pageShare = buildSharePage()
         val pageDownload = findViewById<View>(R.id.pageDownload)
         val pageLibrary = findViewById<View>(R.id.pageLibrary)
-        val pageYoutube = findViewById<View>(R.id.pageYoutube)
         val pageSettings = findViewById<View>(R.id.pageSettings)
         val pagePlayer = findViewById<View>(R.id.pagePlayer)
-        allPages = listOf(pageDownload, pageYoutube, pageLibrary, pagePlayer, findViewById(R.id.pageBrowse),
+        allPages = listOf(pageDownload, pageLibrary, pagePlayer, findViewById(R.id.pageBrowse),
             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
-        // Bottom-bar order: Download, Downloads, Player, YouTube, Share, Settings.
-        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageYoutube, pageShare, pageSettings)
-        val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
-        youtube = yt
-        findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
+        // Bottom-bar order: Download, Downloads, Player, Share, Settings.
+        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageShare, pageSettings)
+        // Download page inner tabs: Search | YouTube | Music | Subscriptions (feeds read with yt-dlp, no login).
+        downloadTabs = DownloadTabs(this,
+            { url -> showDownloadPicker(url) },
+            { url -> downloadTabs?.select(0, false); urlInput.setText(url); fetchInfo() },
+            { signInYoutube() },
+        ).also { it.attach(pageDownload as android.widget.LinearLayout, findViewById(R.id.downloadScroll)) }
         val lib = LibraryPage(this).also { it.build() }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
@@ -826,7 +860,6 @@ class MainActivity : AppCompatActivity() {
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
             NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
-            NavBar.Item(R.id.nav_youtube, R.drawable.ic_play, R.string.tab_youtube),
             NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
         )) { idx -> openTab(idx, fromPager = pagerSettling) }
@@ -836,7 +869,7 @@ class MainActivity : AppCompatActivity() {
         // normal entry through the bottom bar so highlight and page logic stay in one place.
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
-            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 3 && youtube?.webCanScroll(p) == true) }
+            host.innerHandles = { idx, p -> (idx == 0 && downloadTabs?.hasNeighbor(p) == true) || (idx == 2 && playerHub?.hubHasNeighbor(p) == true) }
             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
         }
         buildMiniBar()
@@ -1311,6 +1344,18 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.dlset_intro); textSize = 13f
             setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * dp).toInt(), 0, 0)
         })
+        for ((label, act) in listOf<Pair<Int, () -> Unit>>(
+            R.string.backup_btn to { backupSave.launch("WAGHA-backup.json") },
+            R.string.restore_btn to { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) })) {
+            inner.addView(com.google.android.material.button.MaterialButton(
+                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                isAllCaps = false; text = getString(label); setOnClickListener { act() }
+            })
+        }
+        inner.addView(TextView(this).apply {
+            text = getString(R.string.backup_hint); textSize = 12f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (2 * dp).toInt(), 0, (6 * dp).toInt())
+        })
         val folderBtn = com.google.android.material.button.MaterialButton(
             this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { isAllCaps = false }
         val resetBtn = com.google.android.material.button.MaterialButton(
@@ -1463,7 +1508,8 @@ class MainActivity : AppCompatActivity() {
     /** Settings > Speed: the opt-in fast YouTube mode. */
     private fun buildSpeedCard(col: LinearLayout): View {
         val (card, inner) = newOptionsCard(col)
-        switchLine(inner, "fast_yt", false, R.string.fast_title, R.string.fast_hint)
+        switchLine(inner, "fast_yt", true, R.string.fast_title, R.string.fast_hint)
+        switchLine(inner, "prefetch_info", true, R.string.prefetch_title, R.string.prefetch_hint)
         inner.addView(com.google.android.material.button.MaterialButton(
             this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = getString(R.string.speedtest_btn); isAllCaps = false
@@ -1777,6 +1823,7 @@ class MainActivity : AppCompatActivity() {
         when (prefs.getString("theme", "dark")) {
             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
             "glass" -> findViewById<RadioButton>(R.id.themeGlass).isChecked = true
+            "black" -> findViewById<RadioButton>(R.id.themeBlack).isChecked = true
             "custom", "photo" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
             else -> findViewById<RadioButton>(R.id.themeDark).isChecked = true
         }
@@ -1790,6 +1837,16 @@ class MainActivity : AppCompatActivity() {
             isChecked = autoPasteEnabled()
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autopaste", on).apply() }
         }
+        findViewById<android.widget.CompoundButton>(R.id.personalFeedsSwitch).apply {
+            isChecked = YtAuth.enabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> YtAuth.setEnabled(this@MainActivity, on); downloadTabs?.refreshPersonal() }
+        }
+        findViewById<Button>(R.id.ytSignInButton).setOnClickListener {
+            if (YtAuth.signedIn()) {
+                YtAuth.signOut(); FeedSource.clearPersonal(this); updateYtSettingsRow(); downloadTabs?.refreshPersonal()
+            } else signInYoutube()
+        }
+        updateYtSettingsRow()
         findViewById<android.widget.CompoundButton>(R.id.autoplaySwitch).apply {
             isChecked = prefs.getBoolean("autoplay_next", true)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autoplay_next", on).apply() }
@@ -1803,7 +1860,7 @@ class MainActivity : AppCompatActivity() {
         // which made the color wheel and photo background look like they did nothing.
         val themeGroup = findViewById<RadioGroup>(R.id.themeGroup)
         themeGroup.isSaveEnabled = false
-        for ((rid, name) in listOf(R.id.themeLight to "light", R.id.themeDark to "dark", R.id.themeGlass to "glass")) {
+        for ((rid, name) in listOf(R.id.themeLight to "light", R.id.themeDark to "dark", R.id.themeGlass to "glass", R.id.themeBlack to "black")) {
             findViewById<RadioButton>(rid).apply {
                 isSaveEnabled = false
                 setOnClickListener {
@@ -2026,7 +2083,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWelcome() {
         GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
             getString(R.string.welcome_open_help), {
-                navBar.select(5)   // Settings tab, where the Help card lives
+                navBar.select(4)   // Settings tab, where the Help card lives
                 showHelp()
             }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
     }
@@ -2266,24 +2323,43 @@ class MainActivity : AppCompatActivity() {
 
     /** From the YouTube tab: pick a quality (video sizes and both audio formats), then download. */
     private fun showDownloadPicker(url: String) {
-        QualityPicker.show(this, url, prefs) { q, sub ->
-            startDownloadFor(arrayOf(url), q, false, sub)
-            toast(getString(R.string.download_starting))
+        val open = {
+            QualityPicker.show(this, url, prefs) { q, sub ->
+                startDownloadFor(arrayOf(url), q, false, sub)
+                toast(getString(R.string.download_starting))
+            }
+        }
+        // Already downloaded? Ask first (checked off the main thread; the files must still exist).
+        Thread {
+            val have = try {
+                val names = OrganizeStore.namesForLink(this, url).toSet()
+                if (names.isEmpty()) emptyList() else LibraryPage.query(this).filter { it.name in names }
+            } catch (_: Throwable) { emptyList() }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (have.isEmpty()) { open(); return@runOnUiThread }
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.already_title)
+                    .setMessage(getString(R.string.already_msg, have.first().name))
+                    .setPositiveButton(R.string.already_again) { _, _ -> open() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }.start()
+    }
+
+    /** Google's own sign-in page in a full-screen dialog; the personal lists read again when it closes. */
+    private fun signInYoutube() {
+        YtAuth.showSignIn(this) { ok ->
+            updateYtSettingsRow()
+            downloadTabs?.refreshPersonal()
+            if (ok) toast(getString(R.string.yt_signed_in_toast))
         }
     }
 
-    /** First open: explain the sign-in, then load YouTube Home. */
-    private fun openYoutubeTab() {
-        val yt = youtube ?: return
-        if (prefs.getBoolean("yt_notice_shown", false)) {
-            yt.ensureLoaded()
-            return
-        }
-        GlassDialog.build(this, getString(R.string.yt_notice_title), getString(R.string.yt_notice_body),
-            getString(R.string.yt_notice_ok), {
-                prefs.edit().putBoolean("yt_notice_shown", true).apply()
-                yt.ensureLoaded()
-            }, getString(R.string.playlist_cancel), null, positiveIcon = R.drawable.ic_check).dialog.show()
+    private fun updateYtSettingsRow() {
+        val b = findViewById<Button>(R.id.ytSignInButton) ?: return
+        b.text = getString(if (YtAuth.signedIn()) R.string.set_yt_signout else R.string.set_yt_signin)
     }
 
     private fun refreshEngineVersion() {
@@ -2334,15 +2410,15 @@ class MainActivity : AppCompatActivity() {
             statusText.animate().alpha(1f).setDuration(220).start()
         }
         glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
-        if (s.error != null) showErrorOnce(s.error)
+        if (s.error != null) showErrorOnce(s.error, s.reason)
         if (s.done) refreshLibraries()
     }
 
-    private fun showErrorOnce(err: String) {
+    private fun showErrorOnce(err: String, reason: String? = null) {
         if (err == lastErrorDialog) return
         lastErrorDialog = err
         GlassDialog.build(
-            this, getString(R.string.dl_failed_title), getString(R.string.dl_failed_msg),
+            this, getString(R.string.dl_failed_title), (if (reason != null) reason + "\n\n" else "") + getString(R.string.dl_failed_msg),
             getString(R.string.dl_copy_details), {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("VidGrab details", err))

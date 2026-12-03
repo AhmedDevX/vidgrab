@@ -2,6 +2,50 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.44
+
+(This release also contains everything from v1.5.43, v1.5.42, v1.5.41 and v1.5.40; none of them were published separately. The 43 items are listed here.)
+
+- Fast YouTube client is on by default (Settings > Speed switch still turns it off; the normal way is the fallback). Existing users get the new default unless they had saved the switch themselves.
+- Background prefetch (Settings switch, default on, Wi-Fi only): the first 3 videos of a feed list, and a card on finger-down, have their link info read and saved; the quality sheet and the download reuse it. The saved-info cache keeps 14 reads.
+- Audio downloads: cover picture and lyrics are fetched in a second step after the song is already saved (before, yt-dlp did them before the audio bytes).
+- Downloading page: thumbnail per download, Queue state for waiting downloads, two-line title, "Pause or resume all", and "Started in N s" (time from accepted job to first progress, measured on the phone).
+- Opening a link that is already in the downloads (the app's own link memory, file still present) asks before downloading again.
+- Settings > Downloads: Back up lists and settings / Restore (one JSON file; no PIN, sign-in or files).
+- Set as ringtone: choose start and length; mp3 frames or aac/m4a samples are copied (no re-encode). Other formats use the whole song.
+- New app icon (Wave-W). Settings > App icon: Dark (default), Light, Glass, App colour, switched with launcher aliases. Old aliases (Ocean, Rose, Green, old Dark, Smoke glass) stay in the manifest but are hidden and use the new art, so nobody is left without a launcher icon. Adaptive icons carry a monochrome layer for Android 13 themed icons. The launcher may redraw or move the shortcut after a switch; some launchers refresh late.
+- New Pure black (AMOLED) theme: solid #000 background, no glow. Existing themes (Light, Dark, Glass, colour wheel, photo) are unchanged.
+- Not changed: Cleaner (biggest files, duplicates, boost) already existed. The Downloaded list already shows type, size and date and has a search box; duration was not added to avoid slowing the list.
+
+## v1.5.42
+
+(This release also contains everything from v1.5.41 and v1.5.40 below: v1.5.40 and v1.5.41 were never published separately.)
+
+- Lyrics screen: the small header cover shows the song's real cover as a centre-cropped square (before, only the scaled big cover could appear there, squeezed).
+- Playlist three-dots menu: Add songs and Manage songs rows show cover + title (+ artist or size); Add songs lists audio only (videos were listed before).
+- Player three-dots menu: Set as ringtone (shared code with the Downloads list; asks for "Modify system settings" once).
+
+## v1.5.41
+
+(This release also contains everything from v1.5.40 below.)
+
+- Download page: four inner tabs, Search | YouTube | Music | Sub, gold underline, sideways swiping between them (at the ends the main page swipe takes over).
+- YouTube tab: native feed of big video cards, with a download button. Music tab: albums/playlists shelf and music-video rows. Both read yt-dlp search (no login, no cookies), are saved on the phone and open at once, and a second tap on the tab reloads. Images load lazily from a small memory cache.
+- Personal lists (optional): after a one-time YouTube sign-in (Google's own page in a dialog; Settings has the sign-in/sign-out button and a switch), YouTube and Music show the user's own Home lists and Sub shows real subscriptions with channel pictures (tap a channel for only its videos). Reads YouTube's internal web API with the user's cookies: not official, can break any time, may go against YouTube's terms. If it fails or is off, the yt-dlp search lists (above) show with a note. Network and parsing run off the main thread.
+- The old YouTube WebView page and its bottom-bar item are removed (the bar now has five items).
+- Video player: in fullscreen the first Back returns to the normal screen; the "2x" hold label moved to the very top; double-tap in the middle = pause/play, right = +10 s, left = -10 s (physical sides, also in Arabic), in normal and fullscreen.
+- Quality sheet redesign: Music (Fast = M4A, Classic MP3), Video (Fast 360p, High quality 720p), More formats, sizes from the link read, radio rows, gold Download button, last choice remembered.
+- Search suggestions: magnifier on each row, typed part in gold.
+
+## v1.5.40
+
+- Downloads > Running: tap a download to pause it, tap again to resume. Paused downloads keep their partial file and free a download place. Each download has its own X button that cancels only that one; the old button is now "Cancel all".
+- Failed or stopped downloads keep their partial file (about two days); downloading the same link again continues instead of starting from zero. The temp folder is named after the link and format.
+- Retries inside one download (saved read, fast client, subtitles, nightly yt-dlp) no longer delete the partial file.
+- A dropped connection, a full phone or a failed merge no longer triggers a yt-dlp update and a second try.
+- The failure message now gives a plain reason (connection, storage, joining parts, sign-in, site refused, unavailable, quality) and says when the partial file was kept. The details text also has the phase the download was in.
+- Output files that are empty or still ".part" are never saved as the result.
+
 ## v1.5.39
 
 - Download folder, one-time setting. Android: it already existed (system folder picker, persisted permission, reset). New: Settings > Downloads > Folder first lists the mounted storages the phone reports (`StorageManager.storageVolumes`: internal, SD card, USB) and opens the system picker on the chosen one (`StorageVolume.createOpenDocumentTreeIntent`, API 29, same as minSdk), plus "Other location". If the saved folder is gone or its permission was lost, `SaveTarget.open` still falls back to Downloads/VidGrab and now says so with a toast, and Settings marks the folder as not available. Windows (`vidgrab_qt.py`, `vidgrab_core.py`): Settings has "Change download folder" (menu of drives with free space from `core.list_drives`, then a folder browser starting on that drive) and "Use the default folder"; saved as `download_dir` in `~/.vidgrab/settings.json`; at start `core.choose_download_dir` uses it only if it exists or can be created and is writable, otherwise the default `~/Downloads/VidGrab` and a note in Settings. Receiving files from other devices uses the chosen folder too (from the next time receiving is started)

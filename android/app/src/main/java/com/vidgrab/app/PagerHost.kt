@@ -87,6 +87,9 @@ class PagerHost(context: Context, attrs: AttributeSet?) : FrameLayout(context, a
         return true
     }
 
+    /** True when a neighbouring page exists on the side the finger drags towards (p: +1 finger left, -1 finger right). */
+    fun hasNeighbor(p: Int): Boolean = current + (if (rtl) -p else p) in pages.indices
+
     private val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
 
     /** The two moving pages are drawn from a GPU layer while they slide, so a heavy page is not re-drawn every frame. */

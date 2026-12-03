@@ -17,7 +17,7 @@ object Engine {
     /** Opt-in "Fast YouTube mode": use the android_vr player client, which needs no JS challenge solving.
      *  Off by default because it can offer fewer formats and some videos are not available with it. */
     fun fastModeEnabled(context: Context): Boolean =
-        context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("fast_yt", false)
+        context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("fast_yt", true)
 
     /** yt-dlp's player/signature cache folder, the same one for every run (link reads and downloads), so the player script
      *  fetched and solved once is reused instead of being fetched and solved again on each run. */

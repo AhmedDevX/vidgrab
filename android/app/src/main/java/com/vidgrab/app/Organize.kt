@@ -97,6 +97,19 @@ object OrganizeStore {
     /** The page link a download came from, remembered so captions can be fetched on demand later. */
     fun sourceUrl(c: Context, name: String): String? = p(c).getString("u:$name", null)
 
+    /** Same video, whatever the link shape (watch?v=, youtu.be, music.youtube.com). */
+    fun linkKey(url: String): String {
+        val m = Regex("(?:[?&]v=|youtu\\.be/|/shorts/)([A-Za-z0-9_-]{11})").find(url)
+        return if (m != null) "yt:" + m.groupValues[1] else url.trim().substringBefore('#')
+    }
+
+    /** Saved file names that came from this link (the app's own memory; the caller checks the files still exist). */
+    fun namesForLink(c: Context, url: String): List<String> {
+        val k = linkKey(url)
+        return p(c).all.entries.filter { it.key.startsWith("u:") && (it.value as? String)?.let { v -> linkKey(v) == k } == true }
+            .map { it.key.removePrefix("u:") }
+    }
+
     /** yt-dlp's extractor id (site key) for a download, remembered with the link. */
     fun sourceExtractor(c: Context, name: String): String? = p(c).getString("x:$name", null)
 

@@ -17,6 +17,7 @@ object Ui {
 
     fun background(ctx: Context): Drawable {
         val t = themeName(ctx)
+        if (t == "black") return android.graphics.drawable.ColorDrawable(Color.BLACK)   // AMOLED: true #000, no glow
         if (t == "custom") return customBackground(ctx)
         if (t == "photo") photoBackground(ctx)?.let { return it }
         val (top, bottom, glowA, glowB) = when (t) {

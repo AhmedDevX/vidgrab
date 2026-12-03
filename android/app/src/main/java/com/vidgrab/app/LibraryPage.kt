@@ -59,7 +59,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     // Downloads tab: the Running/Completed split. Running lists each active download with its own
     // percent, bar and speed line; Completed is the file list. The hub (Player tab) keeps the plain list.
-    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress) {
+    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress, val stateIcon: ImageView, val thumb: ImageView) {
+        var lastThumb: String? = null
+        var lastPaused: Boolean? = null
         var lastPct: String = ""
         var lastDetail: String = " "
         var lastTarget: Float = -1f
@@ -106,6 +108,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // total size is known, and "size unknown" with an indeterminate bar when it is not - never a fake 0%.
             val pctTxt: String; val pctSize: Float; val indet: Boolean; val target: Float
             when {
+                item.queued -> {
+                    pctSize = 11.5f; pctTxt = context.getString(R.string.dl_queued); indet = false; target = 0f
+                }
+                item.paused -> {
+                    pctSize = 12.5f; pctTxt = context.getString(R.string.dl_paused); indet = false; target = item.percent
+                }
                 item.phase != 1 -> {
                     pctSize = 11.5f
                     pctTxt = context.getString(when (item.phase) {
@@ -121,9 +129,21 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             // The percent stays visible when the speed is missing; the detail line says so instead of vanishing.
             var det = item.detail
-            if (item.phase == 1 && item.percent > 0f && det.isBlank()) det = context.getString(R.string.dl_speed_unknown)
+            if (item.queued) det = context.getString(R.string.dl_queued_hint)
+            else if (item.paused) det = context.getString(R.string.dl_tap_resume)
+            else if (item.phase == 1 && item.percent > 0f && det.isBlank()) det = context.getString(R.string.dl_speed_unknown)
+            // Timing aid (measured on the phone itself, once the first bytes arrive): how long the start took.
+            if (item.startMs >= 0 && !item.paused && !item.queued && item.phase == 1) {
+                det = (if (det.isBlank()) "" else det + "  \u00b7  ") + context.getString(R.string.dl_start_after, String.format(java.util.Locale.US, "%.1f", item.startMs / 1000.0))
+            }
+            if (item.thumb != row.lastThumb) { row.lastThumb = item.thumb; Img.load(row.thumb, item.thumb, 200) }
             // Write only what changed: the once-a-second poll must not restart animations or relayout rows.
             if (pctTxt != row.lastPct) { row.lastPct = pctTxt; row.pct.textSize = pctSize; row.pct.text = pctTxt }
+            if (item.paused != row.lastPaused) {
+                row.lastPaused = item.paused
+                row.stateIcon.setImageResource(if (item.paused) R.drawable.ic_play else R.drawable.ic_pause)
+                row.box.alpha = if (item.paused) 0.8f else 1f
+            }
             row.bar.setIndeterminate(indet)
             if (!indet && target != row.lastTarget) { row.lastTarget = target; row.bar.setTarget(target) }
             if (det != row.lastDetail) {
@@ -136,8 +156,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     private fun runRow(item: ProgressBus.Item, dp: Float): RunRow {
         val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
                 setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
@@ -145,7 +166,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         val label = TextView(context).apply {
             text = item.label; textSize = 14f; paint.isFakeBoldText = true
-            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(Ui.primaryText(context))
         }
         val pct = TextView(context).apply { textSize = 13.5f; paint.isFakeBoldText = true; setTextColor(Ui.goldDeep(context)) }
@@ -154,15 +175,46 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setTextColor(Ui.secondaryText(context))
         }
         val bar = GlowProgress(context)
+        val toggle = { context.startService(Intent(context, DownloadService::class.java)
+            .setAction(DownloadService.ACTION_TOGGLE_PAUSE).putExtra(DownloadService.EXTRA_JOB_ID, item.id)); Unit }
+        val stateIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_pause); setColorFilter(Ui.goldDeep(context))
+            setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+            contentDescription = context.getString(R.string.dl_pause_resume)
+        }
+        val cancelOne = ImageView(context).apply {
+            setImageResource(R.drawable.ic_close); setColorFilter(Ui.primaryText(context))
+            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
+            contentDescription = context.getString(R.string.dl_cancel_one)
+            setOnClickListener {
+                context.startService(Intent(context, DownloadService::class.java)
+                    .setAction(DownloadService.ACTION_CANCEL_ONE).putExtra(DownloadService.EXTRA_JOB_ID, item.id))
+            }
+        }
         val top = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(stateIcon, LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt()).apply { marginEnd = (6 * dp).toInt() })
             addView(pct)
+            addView(cancelOne, LinearLayout.LayoutParams((36 * dp).toInt(), (30 * dp).toInt()))
         }
-        box.addView(top)
-        box.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * dp).toInt() })
-        box.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
-        return RunRow(box, pct, detail, bar)
+        box.setOnClickListener { toggle() }
+        val thumb = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(context.getColor(R.color.card_stroke))
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, 12 * dp) }
+            }
+        }
+        val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(top)
+        col.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
+        col.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
+        box.addView(thumb, LinearLayout.LayoutParams((64 * dp).toInt(), (64 * dp).toInt()).apply { marginEnd = (12 * dp).toInt() })
+        box.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return RunRow(box, pct, detail, bar, stateIcon, thumb)
     }
 
     /** Refreshes the Running rows once a second and moves to Completed by itself when the queue drains. */
@@ -266,7 +318,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             override fun getItemCount() = cur.size
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
                 val t = TextView(context).apply {
-                    textSize = 14.5f; maxLines = 1; setTextColor(Color.WHITE)
+                    textSize = 14.5f; maxLines = 2; setTextColor(Color.WHITE)
                     ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_LTR
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
@@ -692,8 +744,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             root.addView(segRow)
             runningBox.apply {
                 setPadding((16 * dp).toInt(), (4 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt())
+                addView(GlassDialog.button(context, context.getString(R.string.dl_pause_all), false, R.drawable.ic_pause) {
+                    // One tap pauses everything that runs; when all are already paused it resumes them.
+                    val act = ProgressBus.items.value.filter { !it.queued }
+                    val pauseThem = act.any { !it.paused }
+                    for (it2 in act) if (it2.paused == pauseThem) continue else context.startService(Intent(context, DownloadService::class.java)
+                        .setAction(DownloadService.ACTION_TOGGLE_PAUSE).putExtra(DownloadService.EXTRA_JOB_ID, it2.id))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (4 * dp).toInt() })
                 addView(runningRows)
-                addView(GlassDialog.button(context, context.getString(android.R.string.cancel), false, R.drawable.ic_close) {
+                addView(GlassDialog.button(context, context.getString(R.string.dl_cancel_all), false, R.drawable.ic_close) {
                     context.startService(Intent(context, DownloadService::class.java).setAction(DownloadService.ACTION_CANCEL))
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * dp).toInt() })
             }
@@ -1738,21 +1797,97 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         addRowsChunked(songs, dp, sub)
     }
 
-    /** Three-dot menu > Add songs: pick any audio or video file that is not in the playlist yet. */
+    /** A small rounded cover tile for a song in a list or dialog: the real cover when the file has one, else the note on gold. */
+    private fun miniCoverView(sizeDp: Int): ImageView {
+        val dp = context.resources.displayMetrics.density
+        val r = 10 * dp
+        return ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Ui.goldTop(context), Ui.goldDeeper(context))).apply { cornerRadius = r }
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, r) }
+            }
+            layoutParams = LinearLayout.LayoutParams((sizeDp * dp).toInt(), (sizeDp * dp).toInt())
+        }
+    }
+
+    private fun bindMiniCover(img: ImageView, item: LibItem?) {
+        val dp = context.resources.displayMetrics.density
+        val key = item?.uri?.toString() ?: ""
+        img.tag = key
+        val pad = (sizeOf(img) * 0.28f).toInt()
+        img.setPadding(pad, pad, pad, pad)
+        img.setColorFilter(0xCCFFFFFF.toInt())
+        img.setImageResource(if (item?.kind == FileKind.VIDEO) R.drawable.ic_play else R.drawable.ic_note)
+        if (item == null || item.kind != FileKind.AUDIO) return
+        whenAttached(img) {
+            artPool.execute {
+                val bmp = try { Covers.loadCover(context, item.uri, item.name, 120) } catch (_: Exception) { null }
+                if (bmp != null) ui.post {
+                    if (img.tag == key) { img.setPadding(0, 0, 0, 0); img.clearColorFilter(); img.setImageBitmap(bmp) }
+                }
+            }
+        }
+    }
+    private fun sizeOf(v: View): Int = v.layoutParams?.width?.takeIf { it > 0 } ?: (48 * context.resources.displayMetrics.density).toInt()
+
+    /** Title (file name without the extension) and, under it, the artist when the name has one. */
+    private fun songTitle(item: LibItem) = item.name.substringBeforeLast('.', item.name)
+
+    /** A list row that can be ticked: cover, title, artist and a gold tick when chosen (used by ListView multiple choice). */
+    private inner class CheckRow : LinearLayout(context), android.widget.Checkable {
+        private var on = false
+        val cover = miniCoverView(48)
+        val title = TextView(context).apply {
+            textSize = 14.5f; maxLines = 2; setTextColor(Color.WHITE); ellipsize = android.text.TextUtils.TruncateAt.END
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }
+        val sub = TextView(context).apply {
+            textSize = 12f; maxLines = 1; setTextColor(0xAAFFFFFF.toInt()); ellipsize = android.text.TextUtils.TruncateAt.END
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }
+        val tick = ImageView(context).apply { setImageResource(R.drawable.ic_check); setColorFilter(Ui.gold(context)); visibility = View.INVISIBLE }
+        init {
+            val dp = context.resources.displayMetrics.density
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+            addView(cover, LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt()))
+            val col = LinearLayout(context).apply { orientation = VERTICAL }
+            col.addView(title); col.addView(sub)
+            addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (12 * dp).toInt(); marginEnd = (8 * dp).toInt() })
+            addView(tick, LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt()))
+        }
+        override fun setChecked(c: Boolean) {
+            on = c; tick.visibility = if (c) View.VISIBLE else View.INVISIBLE
+            setBackgroundColor(if (c) 0x22FFFFFF else 0)
+        }
+        override fun isChecked() = on
+        override fun toggle() { setChecked(!on) }
+    }
+
+    /** Three-dot menu > Add songs: pick audio songs (not videos) that are not in the playlist yet, each shown with its cover and title. */
     private fun addSongsDialog(name: String, have: List<String>) {
         val haveSet = have.toHashSet()
-        val cands = items.filter { (it.kind == FileKind.AUDIO || it.kind == FileKind.VIDEO) && it.uri.toString() !in haveSet }
+        val cands = items.filter { it.kind == FileKind.AUDIO && it.uri.toString() !in haveSet }
             .sortedBy { it.name.lowercase() }
         if (cands.isEmpty()) { Toast.makeText(context, R.string.pl_nothing_to_add, Toast.LENGTH_SHORT).show(); return }
         val dp = context.resources.displayMetrics.density
         val lv = android.widget.ListView(context).apply {
             choiceMode = android.widget.ListView.CHOICE_MODE_MULTIPLE; divider = null
-            adapter = object : android.widget.ArrayAdapter<String>(context, android.R.layout.simple_list_item_multiple_choice, cands.map { it.name }) {
+            adapter = object : android.widget.BaseAdapter() {
+                override fun getCount() = cands.size
+                override fun getItem(position: Int) = cands[position]
+                override fun getItemId(position: Int) = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                    val v = super.getView(position, convertView, parent) as android.widget.CheckedTextView
-                    v.setTextColor(Color.WHITE); v.maxLines = 2; v.textSize = 14f
-                    v.checkMarkTintList = android.content.res.ColorStateList.valueOf(Ui.gold(context))
-                    return v
+                    val row = (convertView as? CheckRow) ?: CheckRow()
+                    val it0 = cands[position]
+                    row.title.text = songTitle(it0)
+                    val artist = AudioMeta.artistFromName(it0.name)
+                    row.sub.text = artist ?: humanSize(it0.size)
+                    bindMiniCover(row.cover, it0)
+                    return row
                 }
             }
         }
@@ -1763,7 +1898,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 if (n > 0) Toast.makeText(context, context.getString(R.string.pl_added, name) + " (" + n + ")", Toast.LENGTH_SHORT).show()
                 render()
             }, context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check)
-        parts.body.addView(lv, LinearLayout.LayoutParams(-1, (340 * dp).toInt()))
+        parts.body.addView(lv, LinearLayout.LayoutParams(-1, (380 * dp).toInt()))
         parts.dialog.show()
     }
 
@@ -1776,7 +1911,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context); overScrollMode = View.OVER_SCROLL_NEVER
         }
         lateinit var touch: androidx.recyclerview.widget.ItemTouchHelper
-        class VH(v: View, val t: TextView, val handle: ImageView, val del: ImageView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
+        class VH(v: View, val t: TextView, val handle: ImageView, val del: ImageView, val cover: ImageView, val sub: TextView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
         val ad = object : androidx.recyclerview.widget.RecyclerView.Adapter<VH>() {
             override fun getItemCount() = cur.size
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -1795,14 +1930,26 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
+                val cover = miniCoverView(46)
+                val sub = TextView(context).apply {
+                    textSize = 12f; maxLines = 1; setTextColor(0xAAFFFFFF.toInt()); ellipsize = android.text.TextUtils.TruncateAt.END
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }
+                val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                t.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+                col.addView(t); col.addView(sub)
                 row.addView(handle, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
-                row.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (4 * dp).toInt() })
+                row.addView(cover, LinearLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt()))
+                row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (10 * dp).toInt() })
                 row.addView(del, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
-                return VH(row, t, handle, del)
+                return VH(row, t, handle, del, cover, sub)
             }
             override fun onBindViewHolder(h: VH, pos: Int) {
                 val u = cur[pos]
-                h.t.text = byUri[u]?.name ?: Uri.parse(u).lastPathSegment ?: u
+                val li = byUri[u]
+                h.t.text = if (li != null) songTitle(li) else (Uri.parse(u).lastPathSegment ?: u)
+                h.sub.text = li?.let { AudioMeta.artistFromName(it.name) ?: humanSize(it.size) } ?: ""
+                bindMiniCover(h.cover, li)
                 h.handle.setOnTouchListener { _, e ->
                     if (e.actionMasked == MotionEvent.ACTION_DOWN) touch.startDrag(h)
                     false
@@ -2568,70 +2715,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     /** Sets an audio file as the phone ringtone. Needs the "modify system settings" permission (asked once). */
-    private fun setRingtone(item: LibItem) {
-        if (!android.provider.Settings.System.canWrite(context)) {
-            glassConfirm(context.getString(R.string.ringtone_set), context.getString(R.string.ringtone_perm),
-                context.getString(R.string.ringtone_open)) {
-                try {
-                    Toast.makeText(context, R.string.ringtone_perm_back, Toast.LENGTH_LONG).show()
-                    context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                        Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (_: Exception) {}
-            }
-            return
-        }
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-        Thread {
-            var ok = false
-            try {
-                val res = context.contentResolver
-                val ext = item.name.substringAfterLast('.', "").lowercase()
-                val mime = when (ext) {
-                    "mp3" -> "audio/mpeg"; "m4a", "mp4" -> "audio/mp4"; "aac" -> "audio/aac"
-                    "ogg", "opus" -> "audio/ogg"; "wav" -> "audio/x-wav"; "flac" -> "audio/flac"
-                    "webm" -> "audio/webm"; else -> item.mime?.takeIf { it.startsWith("audio/") } ?: "audio/mpeg"
-                }
-                val dir = android.os.Environment.DIRECTORY_RINGTONES + "/VidGrab"
-                val audio = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                // Reuse the copy made earlier for this file, else copy it into Ringtones/VidGrab.
-                var dest: Uri? = null
-                res.query(audio, arrayOf(MediaStore.Audio.Media._ID),
-                    "${MediaStore.Audio.Media.DISPLAY_NAME}=? AND ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
-                    arrayOf(item.name, "$dir%"), null)?.use { c ->
-                    if (c.moveToFirst()) dest = ContentUris.withAppendedId(audio, c.getLong(0))
-                }
-                if (dest == null) {
-                    val cv = ContentValues().apply {
-                        put(MediaStore.Audio.Media.DISPLAY_NAME, item.name)
-                        put(MediaStore.Audio.Media.TITLE, item.name.substringBeforeLast('.'))
-                        put(MediaStore.Audio.Media.MIME_TYPE, mime)
-                        put(MediaStore.Audio.Media.RELATIVE_PATH, dir)
-                        put(MediaStore.Audio.Media.IS_RINGTONE, 1)
-                        put(MediaStore.Audio.Media.IS_NOTIFICATION, 0)
-                        put(MediaStore.Audio.Media.IS_ALARM, 0)
-                        put(MediaStore.Audio.Media.IS_MUSIC, 0)
-                        put(MediaStore.Audio.Media.IS_PENDING, 1)
-                    }
-                    val created = res.insert(audio, cv)
-                    if (created != null) {
-                        res.openInputStream(item.uri)?.use { input ->
-                            res.openOutputStream(created)?.use { out -> input.copyTo(out) }
-                        }
-                        res.update(created, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
-                        dest = created
-                    }
-                }
-                dest?.let {
-                    android.media.RingtoneManager.setActualDefaultRingtoneUri(context, android.media.RingtoneManager.TYPE_RINGTONE, it)
-                    ok = true
-                }
-            } catch (_: Exception) {}
-            main.post {
-                if (ok) Toast.makeText(context, context.getString(R.string.ringtone_done, item.name), Toast.LENGTH_LONG).show()
-                else Toast.makeText(context, R.string.ringtone_fail, Toast.LENGTH_LONG).show()
-            }
-        }.start()
-    }
+    private fun setRingtone(item: LibItem) = Ringtone.set(context, item.uri, item.name, item.mime)
 
     /** Glass confirm dialog: a confirm button and a cancel button in the app's look. */
     private fun glassConfirm(title: String, message: String?, confirm: String, onConfirm: () -> Unit) {

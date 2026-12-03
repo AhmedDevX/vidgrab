@@ -880,6 +880,10 @@ class PlayerActivity : AppCompatActivity() {
             addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xCCFFFFFF.toInt()) },
                 FrameLayout.LayoutParams(pu(40f), pu(40f), Gravity.CENTER))
         }
+        // The song's real cover, drawn square (centre crop) at the small size, over the gold tile. Never a squeezed copy of the big cover.
+        val miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+        miniCover.addView(miniArt, FrameLayout.LayoutParams(-1, -1))
+        lyricMiniArt = miniArt
         head.addView(miniCover, FrameLayout.LayoutParams(pu(103f), pu(102f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(25f) })
         lyricHeadTitle = TextView(this).apply {
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(25.3f).toFloat()); paint.isFakeBoldText = true; setTextColor(Color.WHITE); maxLines = 1
@@ -1085,6 +1089,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var lyricHead: View? = null
+    private var lyricMiniArt: ImageView? = null
     private var lyricMorphP = 0f          // 0 = lyrics open, 1 = cover screen
     private var morphAnim: android.animation.ValueAnimator? = null
     private var morphDragActive = false
@@ -1167,6 +1172,7 @@ class PlayerActivity : AppCompatActivity() {
         rootView?.background = Ui.background(this)
         cover.removeAllViews()
         cover.clipToOutline = false
+        lyricMiniArt?.let { it.setImageDrawable(null); it.visibility = View.GONE }
         cover.addView(ImageView(this).apply { setImageResource(R.drawable.ic_note); setColorFilter(0xE6FFFFFF.toInt()) },
             FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
         if (uri != null) artExec.execute {
@@ -1181,6 +1187,7 @@ class PlayerActivity : AppCompatActivity() {
                     val tint = Color.rgb(mix(Color.red(c), Color.red(base)), mix(Color.green(c), Color.green(base)), mix(Color.blue(c), Color.blue(base)))
                     rootView?.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(tint, base))
                 } catch (_: Exception) {}
+                lyricMiniArt?.let { it.setImageBitmap(art); it.visibility = View.VISIBLE }
                 cover.removeAllViews()
                 cover.clipToOutline = true
                 cover.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(art) }, FrameLayout.LayoutParams(-1, -1))
@@ -1817,6 +1824,7 @@ class PlayerActivity : AppCompatActivity() {
             GlassMenu.Entry(R.drawable.ic_heart, getString(if (fav) R.string.fav_remove else R.string.fav_add)) { toggleHeart() },
             GlassMenu.Entry(R.drawable.ic_note, getString(R.string.pl_add_to)) { addCurrentToPlaylist() },
             GlassMenu.Entry(R.drawable.ic_share, getString(R.string.menu_share)) { shareCurrent() },
+            GlassMenu.Entry(R.drawable.ic_bell, getString(R.string.ringtone_set)) { Ringtone.set(this, uri, curName(), null) },
         )
         GlassMenu.show(this, curName(), entries)
     }
@@ -2432,8 +2440,22 @@ class PlayerActivity : AppCompatActivity() {
                 Toast.makeText(this, R.string.player_unlocked, Toast.LENGTH_SHORT).show()
                 show()
             }
-            val leftInd = indicator(Gravity.START, "")
-            val rightInd = indicator(Gravity.END, "")
+            // Physical sides on purpose (LEFT/RIGHT, not START/END): the touch x is physical, so Arabic mirroring must not swap them.
+            val leftInd = indicator(Gravity.LEFT, "")
+            val rightInd = indicator(Gravity.RIGHT, "")
+            val midInd = ImageView(this).apply {
+                setColorFilter(Color.WHITE); setPadding(px(24), px(24), px(24), px(24)); alpha = 0f
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x55FFFFFF) }
+            }
+            root.addView(midInd, FrameLayout.LayoutParams(px(96), px(96), Gravity.CENTER))
+            fun flashMid(playing: Boolean) {
+                midInd.setImageResource(if (playing) R.drawable.ic_play else R.drawable.ic_pause)
+                midInd.animate().cancel()
+                midInd.scaleX = 0.8f; midInd.scaleY = 0.8f; midInd.alpha = 1f
+                midInd.animate().scaleX(1f).scaleY(1f).setDuration(160).withEndAction {
+                    midInd.animate().alpha(0f).setStartDelay(350).setDuration(250).start()
+                }.start()
+            }
             var accum = 0
             var lastSkip = 0L
             fun flash(v: TextView, forward: Boolean) {
@@ -2453,7 +2475,11 @@ class PlayerActivity : AppCompatActivity() {
                 setPadding(px(14), px(6), px(14), px(6)); background = glass(18)
                 visibility = View.GONE
             }
-            root.addView(holdInd, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = px(112) })
+            root.addView(holdInd, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                // At the very top of the screen (below the status bar when it is showing), so it does not cover the picture or subtitles.
+                val sb = resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) resources.getDimensionPixelSize(it) else 0 }
+                topMargin = px(8) + (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 0 else sb)
+            })
             var holding = false
             var holdPrev = 1f
             fun endHold() {
@@ -2539,6 +2565,13 @@ class PlayerActivity : AppCompatActivity() {
                     return true
                 }
                 override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                    // Middle third: pause / play. Left third: back 10 s. Right third: forward 10 s (physical sides).
+                    if (e.x > pv.width / 3f && e.x < pv.width * 2f / 3f) {
+                        val willPlay = !p.isPlaying
+                        if (willPlay) p.play() else p.pause()
+                        flashMid(willPlay)
+                        return true
+                    }
                     val forward = e.x > pv.width / 2f
                     val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
                     p.seekTo((p.currentPosition + (if (forward) 10_000L else -10_000L)).coerceIn(0L, dur))
@@ -2726,6 +2759,9 @@ class PlayerActivity : AppCompatActivity() {
         if (lyricsOn) { lyricsToggle(); return }
         if (queueSheet != null) { showQueue(); return }
         if (AppLock.locked()) { moveTaskToBack(true); return }
+        // Fullscreen video (landscape): the first Back returns to the normal screen, the next one leaves the video.
+        if (kindNow == FileKind.VIDEO && playerView != null &&
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) { toggleFullscreen(); return }
         super.onBackPressed()
     }
 

@@ -9,7 +9,7 @@ import java.security.MessageDigest
  *  Stream links inside it expire, so entries older than a few hours are ignored. */
 object InfoCache {
     private const val MAX_AGE_MS = 4L * 60 * 60 * 1000
-    private const val KEEP = 8
+    private const val KEEP = 14
 
     private fun dir(ctx: Context) = File(ctx.cacheDir, "info").apply { mkdirs() }
 

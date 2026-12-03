@@ -13,13 +13,16 @@ object ProgressBus {
         val error: String? = null,
         /** -1 = show [line] as is (file transfers); 0 preparing, 1 downloading, 2 merging, 3 subtitles, 4 finishing. */
         val phase: Int = -1,
+        /** A short plain reason shown above the generic failure text. */
+        val reason: String? = null,
     )
 
     private val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state
 
     /** One row per active download, for the Running view: label, live percent and a detail line with the speed. */
-    data class Item(val id: Int, val label: String, val percent: Float, val detail: String, val phase: Int)
+    data class Item(val id: Int, val label: String, val percent: Float, val detail: String, val phase: Int, val paused: Boolean = false,
+        val thumb: String? = null, val startMs: Long = -1L, val queued: Boolean = false)
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items

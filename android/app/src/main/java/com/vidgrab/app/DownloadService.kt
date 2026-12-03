@@ -37,6 +37,11 @@ class DownloadService : Service() {
         const val EXTRA_SUB_LANG = "subLang"
         const val EXTRA_SUB_SAVE = "subSave"   // 0 embed in the video, 1 separate .srt file, 2 both
         const val ACTION_CANCEL = "com.vidgrab.app.CANCEL_DOWNLOAD"
+        /** Cancels one download (EXTRA_JOB_ID) and deletes its partial files. */
+        const val ACTION_CANCEL_ONE = "com.vidgrab.app.CANCEL_ONE_DOWNLOAD"
+        /** Pauses a running download, or resumes a paused one (EXTRA_JOB_ID). The partial files are kept. */
+        const val ACTION_TOGGLE_PAUSE = "com.vidgrab.app.TOGGLE_PAUSE_DOWNLOAD"
+        const val EXTRA_JOB_ID = "jobId"
         private const val NOTIF_ID = 1
         /** Raised by Cancel: every job started before it counts as cancelled. */
         private val cancelGen = AtomicInteger(0)
@@ -56,9 +61,19 @@ class DownloadService : Service() {
         @Volatile var percent = 0f
         @Volatile var detail = ""
         @Volatile var perKbps = 0
+        @Volatile var paused = false
+        /** Timing aid: when the job was accepted and when the first real progress arrived (elapsedRealtime, ms). */
+        val tCreated = android.os.SystemClock.elapsedRealtime()
+        @Volatile var tFirst = 0L
+        @Volatile var thumb: String? = null
+        @Volatile var thumbTried = false
+        @Volatile var cancelOne = false
+        /** Set only when pausing really stopped a yt-dlp process, so the stop is not mistaken for a failure. */
+        @Volatile var pauseKill = false
+        @Volatile var tmpPath: File? = null
         val ytLog = StringBuilder()
         val procId get() = "vidgrab-$id"
-        fun cancelled() = gen != cancelGen.get()
+        fun cancelled() = cancelOne || gen != cancelGen.get()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -74,7 +89,25 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        File(cacheDir, "dl").deleteRecursively()
+        // Partial downloads of failed or paused jobs are kept so the same link can continue; very old ones are removed.
+        val limit = System.currentTimeMillis() - 2L * 24 * 60 * 60 * 1000
+        File(cacheDir, "dl").listFiles()?.forEach { if (it.lastModified() < limit || !it.name.startsWith("k")) it.deleteRecursively() }
+    }
+
+    /** Stops the yt-dlp processes of one job. Returns true when the main download process was running. */
+    private fun stopProcs(j: Job): Boolean {
+        var hit = false
+        try { hit = YoutubeDL.getInstance().destroyProcessById(j.procId) } catch (_: Throwable) {}
+        try { YoutubeDL.getInstance().destroyProcessById(j.procId + "-subs") } catch (_: Throwable) {}
+        return hit
+    }
+
+    /** Blocks (on the download thread) while the job is paused. Throws when it is cancelled meanwhile. */
+    private fun awaitResume(job: Job) {
+        while (job.paused) {
+            if (job.cancelled()) throw IllegalStateException("cancelled")
+            Thread.sleep(300)
+        }
     }
 
     private fun idle() = synchronized(lock) { activeJobs.isEmpty() && pending.isEmpty() }
@@ -85,6 +118,31 @@ class DownloadService : Service() {
             cancelGen.incrementAndGet()
             synchronized(lock) { pending.clear() }
             activeJobs.values.forEach { try { YoutubeDL.getInstance().destroyProcessById(it.procId) } catch (_: Throwable) {} }
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_CANCEL_ONE || intent?.action == ACTION_TOGGLE_PAUSE) {
+            val id = intent.getIntExtra(EXTRA_JOB_ID, -1)
+            val j = activeJobs[id]
+            if (j == null) {
+                if (intent.action == ACTION_CANCEL_ONE) synchronized(lock) { pending.removeAll { it.id == id } }
+                if (idle()) { stopSelf(); return START_NOT_STICKY }
+                return START_STICKY
+            }
+            if (intent.action == ACTION_CANCEL_ONE) {
+                j.cancelOne = true
+                j.paused = false
+                stopProcs(j)
+            } else if (j.direct) {
+                j.paused = !j.paused
+            } else if (!j.paused) {
+                j.paused = true
+                j.detail = ""
+                if (stopProcs(j)) j.pauseKill = true
+            } else {
+                j.paused = false
+            }
+            publish()
+            pump()
             return START_STICKY
         }
         val url = intent?.getStringExtra(EXTRA_URL)
@@ -134,7 +192,7 @@ class DownloadService : Service() {
                 return
             }
             val job: Job = synchronized(lock) {
-                if (pending.isEmpty() || activeJobs.size >= DlPrefs.maxNow(this@DownloadService)) null
+                if (pending.isEmpty() || activeJobs.values.count { !it.paused } >= DlPrefs.maxNow(this@DownloadService)) null
                 else pending.poll()?.also { activeJobs[it.id] = it }
             } ?: return
             val parallel = minOf(DlPrefs.maxNow(this), activeJobs.size + synchronized(lock) { pending.size })
@@ -152,7 +210,6 @@ class DownloadService : Service() {
     private fun jobFinished(job: Job) {
         activeJobs.remove(job.id)
         pushItems()
-        File(cacheDir, "dl/${job.id}").deleteRecursively()
         if (idle()) {
             wakeLock?.let { if (it.isHeld) it.release() }
             fgStarted = false
@@ -177,9 +234,23 @@ class DownloadService : Service() {
     /** One Running-view row per active download (percent + the detail line that carries the speed). */
     private fun pushItems() {
         val a = activeJobs.values.toList().sortedBy { it.id }
+        val q = synchronized(lock) { pending.toList() }.sortedBy { it.id }
         ProgressBus.postItems(a.map {
             val lbl = it.batchLabel.trim()
-            ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, it.percent, it.detail, it.curPhase)
+            if (!it.thumbTried && !it.direct) {
+                it.thumbTried = true
+                try {
+                    InfoCache.fresh(this, it.url, Engine.fastModeEnabled(this))?.let { f ->
+                        val t = org.json.JSONObject(f.readText()).optString("thumbnail")
+                        if (t.startsWith("http")) it.thumb = t
+                    }
+                } catch (_: Exception) {}
+            }
+            ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, it.percent, it.detail, it.curPhase, it.paused,
+                it.thumb, if (it.tFirst > 0) it.tFirst - it.tCreated else -1L)
+        } + q.map {
+            val lbl = it.batchLabel.trim()
+            ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, 0f, "", 0, false, null, -1L, true)
         })
     }
 
@@ -258,6 +329,7 @@ class DownloadService : Service() {
                         val buf = ByteArray(if (bps > 0) 32 * 1024 else 1024 * 1024)
                         while (true) {
                             if (job.cancelled()) throw IllegalStateException("cancelled")
+                            if (job.paused) { awaitResume(job); continue }
                             val n = ins.read(buf)
                             if (n < 0) break
                             o.write(buf, 0, n)
@@ -344,12 +416,16 @@ class DownloadService : Service() {
         } catch (e: Exception) {
             if (job.cancelled()) {
                 // Stopped by the user: remove the partial files and say so, no error.
-                File(cacheDir, "dl/${job.id}").deleteRecursively()
+                job.tmpPath?.deleteRecursively()
                 ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
             } else {
-                val msg = "[yt-dlp ${Engine.version(this)}] " + (e.message ?: e.toString())
-                ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg))
-                notifyDone(getString(R.string.dl_failed_title), getString(R.string.dl_failed_short))
+                val raw = e.message ?: e.toString()
+                val msg = "[yt-dlp ${Engine.version(this)}] phase=${job.curPhase} " + raw
+                val kept = job.tmpPath?.listFiles()?.isNotEmpty() == true
+                val reason = getString(failReason(job.curPhase, raw)) +
+                    if (kept) " " + getString(R.string.fail_kept) else ""
+                ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg, reason = reason))
+                notifyDone(getString(R.string.dl_failed_title), reason)
             }
         }
     }
@@ -358,7 +434,13 @@ class DownloadService : Service() {
     private fun downloadOne(job: Job, url: String, subs: SubSel? = null): String {
             val format = job.format; val audioOnly = job.audioOnly; val audioFmt = job.audioFmt
             job.subsNote = ""
-            val tmpDir = File(cacheDir, "dl/${job.id}").apply { deleteRecursively(); mkdirs() }
+            // The temp folder is named after the link and format (not the job number), so downloading the same link again
+            // after a failure continues the partial files instead of starting from zero.
+            var key = "k" + Integer.toHexString((url + "|" + format + "|" + audioOnly + "|" + audioFmt).hashCode())
+            if (activeJobs.values.any { it.id != job.id && it.tmpPath?.name == key }) key += "-" + job.id
+            val tmpDir = File(cacheDir, "dl/$key").apply { mkdirs() }
+            tmpDir.setLastModified(System.currentTimeMillis())
+            job.tmpPath = tmpDir
             val request = YoutubeDLRequest(url)
             Engine.jsRuntimeOption(this)?.let { request.addOption(it.first, it.second) }
             request.addOption("--no-playlist")
@@ -379,6 +461,7 @@ class DownloadService : Service() {
                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
                 val phaseBefore = lastUiPhase
                 job.percent = pct
+                if (pct > 0f && job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
                 detailFrom(line)?.let { job.detail = it }
                 // yt-dlp prints many progress lines per second. Rebuilding the notification for each one (and posting to the
                 // screen) slows the reader that yt-dlp's output waits on, so the display is refreshed about 4 times a second.
@@ -408,6 +491,7 @@ class DownloadService : Service() {
                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         req.addOption("--concurrent-fragments", "4")
+                        req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
@@ -416,13 +500,8 @@ class DownloadService : Service() {
                         if (audioOnly) {
                             req.addOption("-x")
                             req.addOption("--audio-format", audioFmt)
-                            // Cover art and uploaded lyrics/subtitles are saved next to the audio; failures are warnings only.
+                            // Cover art and lyrics are fetched in a second step AFTER the song is saved, so they never delay the start.
                             req.addOption("--embed-metadata")   // artist and album tags, used by the Artist and Album views
-                            req.addOption("--write-thumbnail")
-                            req.addOption("--convert-thumbnails", "jpg")
-                            req.addOption("--write-subs")
-                            req.addOption("--sub-langs", "en.*,ar.*")
-                            req.addOption("--convert-subs", "lrc")
                         } else if (subs != null && useSubs) {
                             // Video subtitles: written as .srt (kept), and embedded when the user chose that.
                             for ((flag, value) in Subs.options(subs, job.subSave != 1)) {
@@ -430,28 +509,32 @@ class DownloadService : Service() {
                             }
                         }
                         try {
+                            awaitResume(job)
                             YoutubeDL.getInstance().execute(req, job.procId, onProg)
+                            job.paused = false
                             return
                         } catch (e: Exception) {
                             if (job.cancelled()) throw e
+                            if (job.pauseKill) {
+                                // Stopped by the Pause button: wait, then run the same request again; the partial files continue.
+                                job.pauseKill = false
+                                continue
+                            }
                             // The saved info or the fast client may not work for this link (expired stream links,
                             // missing formats): fall back to the normal full read and retry the same selector.
                             if (infoFile != null) {
                                 infoFile = null; InfoCache.drop(this, url)
-                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
                                 job.curPhase = 0; job.percent = 0f; publish()
                                 continue
                             }
                             if (fast) {
                                 fast = false
-                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
                                 continue
                             }
                             if (subs != null && useSubs) {
                                 // Maybe the subtitle step broke the run (for example embedding): get the video without it,
                                 // the subtitles are fetched on their own afterwards.
                                 useSubs = false
-                                tmpDir.deleteRecursively(); tmpDir.mkdirs()
                                 continue
                             }
                             last = e
@@ -470,6 +553,9 @@ class DownloadService : Service() {
                 if (job.cancelled()) throw first
                 // One retry on the nightly yt-dlp channel (YouTube changes fast).
                 if (job.nightlyTried) throw first
+                // A dropped connection or a full phone is not fixed by a new yt-dlp: do not spend time and data on it.
+                val why = failReason(job.curPhase, first.message ?: first.toString())
+                if (why == R.string.fail_r_network || why == R.string.fail_r_space || why == R.string.fail_r_merge) throw first
                 job.nightlyTried = true
                 job.curPhase = 0; job.percent = 0f; publish()
                 try {
@@ -477,11 +563,13 @@ class DownloadService : Service() {
                 } catch (_: Exception) {
                     throw first
                 }
-                tmpDir.deleteRecursively(); tmpDir.mkdirs()
                 runWithFormatFallback()
             }
 
-            val produced0 = tmpDir.listFiles()?.filter { !Covers.isSidecar(it) }?.maxByOrNull { it.lastModified() }
+            val produced0 = tmpDir.listFiles()?.filter {
+                !Covers.isSidecar(it) && it.length() > 0 &&
+                    !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") && !it.name.contains(".part-Frag")
+            }?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("No output file produced")
             val produced = shortenName(produced0, tmpDir)
             val savedName = copyToDownloads(produced)
@@ -522,6 +610,7 @@ class DownloadService : Service() {
                     } catch (e: Exception) {
                         if (job.ytLog.length < 6000) job.ytLog.append(e.message?.take(300) ?: "").append('\n')
                     }
+                    awaitResume(job)
                     if (srts.isEmpty()) srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
                     secondPass = srts.isNotEmpty()
                 }
@@ -536,8 +625,38 @@ class DownloadService : Service() {
                     job.subsNote = " " + getString(R.string.subs_saved, langName)
                 }
             }
-            if (audioOnly) Covers.saveSidecars(this, produced, savedName, tmpDir)
+            if (audioOnly && !job.cancelled()) {
+                // Best effort, after the song is already in Downloads: cover picture and lyrics.
+                try {
+                    job.curPhase = 3; job.detail = ""; publish()
+                    val r2 = YoutubeDLRequest(url)
+                    Engine.jsRuntimeOption(this)?.let { r2.addOption(it.first, it.second) }
+                    Engine.cacheDirOption(this).let { r2.addOption(it.first, it.second) }
+                    r2.addOption("--no-playlist")
+                    r2.addOption("--skip-download")
+                    r2.addOption("--socket-timeout", "15")
+                    r2.addOption("--retries", "2")
+                    InfoCache.fresh(this, url, fastPref)?.let { r2.addOption("--load-info-json", it.absolutePath) }
+                    r2.addOption("--write-thumbnail")
+                    r2.addOption("--convert-thumbnails", "jpg")
+                    r2.addOption("--write-subs")
+                    r2.addOption("--sub-langs", "en.*,ar.*")
+                    r2.addOption("--convert-subs", "lrc")
+                    r2.addOption("-o", "${tmpDir.absolutePath}/${produced0.nameWithoutExtension.replace("%", "%%")}.%(ext)s")
+                    YoutubeDL.getInstance().execute(r2, "${job.procId}-subs") { _, _, _ -> }
+                    // Sidecars were named after the original title: give them the shortened name the song has.
+                    if (produced.nameWithoutExtension != produced0.nameWithoutExtension) {
+                        val oldStem = produced0.nameWithoutExtension
+                        tmpDir.listFiles()?.filter { it.name.startsWith(oldStem) && it != produced }?.forEach {
+                            val t = File(tmpDir, produced.nameWithoutExtension + it.name.substring(oldStem.length))
+                            if (!t.exists()) it.renameTo(t)
+                        }
+                    }
+                } catch (_: Exception) {}
+                Covers.saveSidecars(this, produced, savedName, tmpDir)
+            }
             tmpDir.deleteRecursively()
+            job.tmpPath = null
             return savedName
     }
 
@@ -595,6 +714,23 @@ class DownloadService : Service() {
             }
             return result
         } catch (_: Exception) { return file }
+    }
+
+    /** A short plain reason for a failed download, from the phase it was in and what yt-dlp said. */
+    private fun failReason(phase: Int, msg: String): Int {
+        val l = msg.lowercase()
+        return when {
+            "no space left" in l || "enospc" in l -> R.string.fail_r_space
+            phase == 2 || "ffmpeg" in l || "postprocess" in l || "merger" in l -> R.string.fail_r_merge
+            "sign in" in l || "not a bot" in l || "login required" in l || "cookies" in l -> R.string.fail_r_signin
+            "requested format" in l -> R.string.fail_r_format
+            "video unavailable" in l || "private video" in l || "been removed" in l || "your country" in l || "not available in" in l -> R.string.fail_r_unavail
+            "403" in l || "429" in l || "forbidden" in l || "too many requests" in l -> R.string.fail_r_blocked
+            "no output file" in l -> R.string.fail_r_empty
+            "timed out" in l || "timeout" in l || "connection" in l || "network" in l || "resolve" in l || "ssl" in l ||
+                "unreachable" in l || "reset" in l || "eof" in l || "incomplete" in l || "urlopen" in l || "unable to download" in l -> R.string.fail_r_network
+            else -> R.string.fail_r_unknown
+        }
     }
 
     private fun subsFailReason(log: String): Int {
