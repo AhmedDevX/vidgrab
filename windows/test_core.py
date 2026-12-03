@@ -143,3 +143,20 @@ def test_pick_clip_url():
     assert core.pick_clip_url("https://a.com/x", "https://a.com/x", None) is None
     assert core.pick_clip_url("https://a.com/x", "", "https://a.com/x") is None
     assert core.pick_clip_url("https://b.com", "https://a.com", "https://a.com") == "https://b.com"
+
+
+def test_thumb_url_and_drives(tmp_path):
+    r = core.SearchResult(video_id="abc", title="t", channel="", duration_seconds=None, url="u")
+    assert r.thumb_url == "https://i.ytimg.com/vi/abc/mqdefault.jpg"
+    drives = core.list_drives()
+    assert drives and all(isinstance(p, str) for p, _ in drives)
+
+
+def test_choose_download_dir(tmp_path):
+    default = str(tmp_path / "default")
+    assert core.choose_download_dir(None, default) == (default, False)
+    ok = str(tmp_path / "mine")
+    assert core.choose_download_dir(ok, default) == (ok, False) and os.path.isdir(ok)
+    bad = str(tmp_path / "file.txt")
+    open(bad, "w").close()
+    assert core.choose_download_dir(bad, default) == (default, True)

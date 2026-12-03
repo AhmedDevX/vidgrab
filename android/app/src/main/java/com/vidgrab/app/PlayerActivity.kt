@@ -598,6 +598,7 @@ class PlayerActivity : AppCompatActivity() {
         fun read(fast: Boolean): String {
             val req = YoutubeDLRequest(url)
             Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+            Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
             if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
             req.addOption("--no-playlist")
             req.addOption("--socket-timeout", "20")
@@ -993,7 +994,8 @@ class PlayerActivity : AppCompatActivity() {
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         lyricActions = actions
         actions.addView(addBtn, LinearLayout.LayoutParams(px(54), px(54)).apply { marginEnd = px(18) })
-        actions.addView(findBtn, LinearLayout.LayoutParams(px(54), px(54)))
+        actions.addView(findBtn, LinearLayout.LayoutParams(px(54), px(54)).apply { marginEnd = px(18) })
+        actions.addView(roundBtn(R.drawable.ic_download, true, R.string.lyrics_online_btn) { fetchLyricsOnline(false) }, LinearLayout.LayoutParams(px(54), px(54)))
         sheet.addView(actions, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(10) })
         lyricSheetBox = sheet
         showTrack(intent.data, name)
@@ -1187,6 +1189,8 @@ class PlayerActivity : AppCompatActivity() {
         val box = lyricBox ?: return
         val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
         lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
+        // No words on the phone: try the online lookup once per song, on Wi-Fi (unmetered) only.
+        if (text == null && uri != null && prefs.getBoolean("lyrics_online_auto", true) && !onlineTried.contains(name)) fetchLyricsOnline(true)
         fun lyricText(s: String, big: Boolean) = TextView(this).apply {
             this.text = s; textSize = if (big) 20f else 17f; gravity = Gravity.CENTER
             setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
@@ -1651,6 +1655,36 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun lyricsKeyName(): String = curName()
+
+    private val onlineTried = HashSet<String>()
+    /** Looks the song up on LRCLIB and saves what it finds as this song's lyrics. [auto] = quiet, Wi-Fi only; the button works on any network. */
+    private fun fetchLyricsOnline(auto: Boolean) {
+        val uri = curUri(); val name = curName()
+        if (name.isEmpty()) return
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val net = cm.activeNetwork; val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+        if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            if (!auto) Toast.makeText(this, R.string.lyrics_online_offline, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (auto && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return
+        if (auto) onlineTried.add(name)
+        if (!auto) Toast.makeText(this, R.string.lyrics_online_searching, Toast.LENGTH_SHORT).show()
+        val dur = ((player?.duration ?: 0L).takeIf { it > 0 } ?: 0L) / 1000
+        artExec.execute {
+            val found = Lrclib.find(name, dur.toInt())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (found == null) { if (!auto) Toast.makeText(this, R.string.lyrics_online_none, Toast.LENGTH_SHORT).show(); return@runOnUiThread }
+                if (curName() != name) return@runOnUiThread   // the song changed meanwhile
+                val f = Covers.lyricsFile(this, name)
+                if (f.exists() && f.readText().isNotBlank()) return@runOnUiThread   // the user added words meanwhile
+                try { f.writeText(found) } catch (_: Exception) { return@runOnUiThread }
+                showTrack(if (uri.isNotEmpty()) Uri.parse(uri) else null, name)
+                Toast.makeText(this, R.string.lyrics_online_found, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     /** Add or edit this song's lyrics by typing or pasting; [prefill] is used for text taken from the clipboard. */
     private fun confirmDeleteLyrics() {

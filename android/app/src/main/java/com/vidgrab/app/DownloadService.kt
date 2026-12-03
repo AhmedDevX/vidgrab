@@ -406,7 +406,7 @@ class DownloadService : Service() {
                         Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
                         req.addOption("--no-playlist")
                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
-                        req.addOption("--cache-dir", File(cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath)
+                        Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         req.addOption("--concurrent-fragments", "4")
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
@@ -508,6 +508,7 @@ class DownloadService : Service() {
                         req.addOption("--retries", "3")
                         req.addOption("--extractor-retries", "1")
                         Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                        Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         req.addOption("--no-playlist")
                         req.addOption("--skip-download")
                         for ((flag, value) in Subs.options(subs, false)) {

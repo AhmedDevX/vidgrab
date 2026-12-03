@@ -107,6 +107,12 @@ class MainActivity : AppCompatActivity() {
     private var directUrl: String? = null
     private val qualityRows = mutableListOf<QualityRow>()
     private var selectedQuality = 0
+    /** True only after the user tapped a quality in the picker for the current link; the Download button shows only then,
+     *  so a closed picker can never leave the default (best video) quality to be downloaded by mistake. */
+    private var qualityChosen = false
+    private fun updateDownloadButton() {
+        findViewById<View>(R.id.downloadButton)?.visibility = if (qualityChosen) View.VISIBLE else View.GONE
+    }
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -191,13 +197,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var dlFolderRefresh: (() -> Unit)? = null
-    private val pickDlFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri == null) return@registerForActivityResult
+    private val pickDlFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> saveDlFolder(uri) }
+    /** The picker opened on one storage (internal or SD card), from the storage list in Settings. */
+    private val pickDlVolume = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        saveDlFolder(if (r.resultCode == RESULT_OK) r.data?.data else null)
+    }
+    private fun saveDlFolder(uri: Uri?) {
+        if (uri == null) return
         val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         try {
             contentResolver.takePersistableUriPermission(uri, rw)
         } catch (_: Exception) {
-            toast(getString(R.string.dlset_folder_fail)); return@registerForActivityResult
+            toast(getString(R.string.dlset_folder_fail)); return
         }
         DlPrefs.treeUri(this)?.let { old ->
             if (old != uri.toString()) try { contentResolver.releasePersistableUriPermission(Uri.parse(old), rw) } catch (_: Exception) {}
@@ -373,7 +384,7 @@ class MainActivity : AppCompatActivity() {
 
         window.setBackgroundDrawable(Ui.background(this))
         QUALITIES.forEachIndexed { index, q ->
-            val row = QualityRow(this, q) { selectQuality(index); qualityDialog?.dismiss() }
+            val row = QualityRow(this, q) { selectQuality(index); qualityChosen = true; updateDownloadButton(); qualityDialog?.dismiss() }
             qualityGroup.addView(row.view)
             row.view.translationY = 36f
             row.view.animate().translationY(0f).setDuration(280).setStartDelay(index * 45L).start()
@@ -392,6 +403,7 @@ class MainActivity : AppCompatActivity() {
         setupSearch()
         setupBrowser()
         findViewById<Button>(R.id.fetchButton).setOnClickListener { fetchInfo() }
+        updateDownloadButton()
         findViewById<Button>(R.id.downloadButton).setOnClickListener { startDownload() }
         findViewById<Button>(R.id.updateEngineButton).setOnClickListener { updateEngine() }
         refreshEngineVersion()
@@ -555,8 +567,54 @@ class MainActivity : AppCompatActivity() {
     private fun setupSearch() {
         val input = findViewById<EditText>(R.id.searchInput)
         val go = { runSearch(input.text.toString()) }
-        findViewById<Button>(R.id.searchButton).setOnClickListener { go() }
-        input.setOnEditorActionListener { _, _, _ -> go(); true }
+        val box = findViewById<android.widget.LinearLayout>(R.id.searchSuggest)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var pending: Runnable? = null
+        var seq = 0
+        var skip = false
+        fun hide() { seq++; pending?.let { handler.removeCallbacks(it) }; box.removeAllViews(); box.visibility = View.GONE }
+        val search = { hide(); go() }
+        findViewById<Button>(R.id.searchButton).setOnClickListener { search() }
+        input.setOnEditorActionListener { _, _, _ -> search(); true }
+        // Suggestions while typing: after a short pause (350 ms) and at least 2 characters, ask YouTube's suggest endpoint
+        // (only the typed text goes out); tapping a suggestion fills the box and searches. Older answers are dropped.
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                if (skip) return
+                pending?.let { handler.removeCallbacks(it) }
+                val t = e?.toString()?.trim() ?: ""
+                if (t.length < 2 || !input.hasFocus()) { hide(); return }
+                val my = ++seq
+                val r = Runnable {
+                    lifecycleScope.launch {
+                        val list = withContext(Dispatchers.IO) { Suggest.fetch(t) }
+                        if (my != seq || !input.hasFocus()) return@launch
+                        box.removeAllViews()
+                        val dp = resources.displayMetrics.density
+                        list.forEach { sug ->
+                            box.addView(TextView(this@MainActivity).apply {
+                                text = sug; textSize = 15f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                                setTextColor(Ui.primaryText(this@MainActivity))
+                                setPadding((12 * dp).toInt(), (11 * dp).toInt(), (12 * dp).toInt(), (11 * dp).toInt())
+                                isClickable = true; isFocusable = true
+                                setBackgroundResource(android.R.drawable.list_selector_background)
+                                setOnClickListener {
+                                    hide()
+                                    skip = true; input.setText(sug); input.setSelection(sug.length); skip = false
+                                    go()
+                                }
+                            }, android.widget.LinearLayout.LayoutParams(-1, -2))
+                        }
+                        box.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+                    }
+                }
+                pending = r
+                handler.postDelayed(r, 350)
+            }
+        })
+        input.setOnFocusChangeListener { _, has -> if (!has) hide() }
     }
 
     private fun runSearch(q: String) {
@@ -778,7 +836,7 @@ class MainActivity : AppCompatActivity() {
         // normal entry through the bottom bar so highlight and page logic stay in one place.
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
-            host.innerHandles = { idx, p -> idx == 2 && playerHub?.hubHasNeighbor(p) == true }
+            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 3 && youtube?.webCanScroll(p) == true) }
             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
         }
         buildMiniBar()
@@ -1261,11 +1319,27 @@ class MainActivity : AppCompatActivity() {
         }
         fun refreshFolder() {
             val t = DlPrefs.treeUri(this)
-            folderBtn.text = getString(R.string.dlset_folder) + ": " + (t?.let { SaveTarget.folderLabel(Uri.parse(it)) } ?: getString(R.string.dlset_folder_default_name))
+            val kept = t == null || contentResolver.persistedUriPermissions.any { it.uri.toString() == t && it.isWritePermission }
+            folderBtn.text = getString(R.string.dlset_folder) + ": " + (t?.let { SaveTarget.folderLabel(Uri.parse(it)) } ?: getString(R.string.dlset_folder_default_name)) +
+                if (kept) "" else getString(R.string.dlset_folder_gone_label)
             resetBtn.visibility = if (t != null) View.VISIBLE else View.GONE
         }
         dlFolderRefresh = { refreshFolder() }
-        folderBtn.setOnClickListener { pickDlFolder.launch(null) }
+        // One-time choice: list the storages the phone reports (internal, SD card, USB), then the system picker opens on the chosen one.
+        folderBtn.setOnClickListener {
+            val vols = try {
+                (getSystemService(STORAGE_SERVICE) as android.os.storage.StorageManager).storageVolumes
+                    .filter { it.state == android.os.Environment.MEDIA_MOUNTED }
+            } catch (_: Exception) { emptyList() }
+            if (vols.size <= 1) { pickDlFolder.launch(null); return@setOnClickListener }
+            val entries = vols.map { v ->
+                val name = (v.getDescription(this) ?: "") + if (v.isRemovable) " (" + getString(R.string.dlset_volume_removable) + ")" else ""
+                GlassMenu.Entry(R.drawable.ic_download, name, false, false) {
+                    try { pickDlVolume.launch(v.createOpenDocumentTreeIntent()) } catch (_: Exception) { pickDlFolder.launch(null) }
+                }
+            } + GlassMenu.Entry(R.drawable.ic_download, getString(R.string.dlset_volume_other), false, false) { pickDlFolder.launch(null) }
+            GlassMenu.show(this, getString(R.string.dlset_volume_title), entries)
+        }
         resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); refreshLibraries() }
         refreshFolder()
         inner.addView(folderBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
@@ -1974,6 +2048,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fetchInfo() {
         val url = currentUrl() ?: return
+        qualityChosen = false; updateDownloadButton()
         directUrl = null
         playlistUrl = null
         playlistPicked = null
@@ -1994,6 +2069,7 @@ class MainActivity : AppCompatActivity() {
                     fun readInfo(fast: Boolean): String {
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
+                        Engine.cacheDirOption(this@MainActivity).let { req.addOption(it.first, it.second) }
                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
                         req.addOption("--no-playlist")
                         req.addOption("--dump-json")
@@ -2137,6 +2213,7 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putString("last_pasted", url).apply()
         urlInput.setText(url)
         directUrl = null
+        qualityChosen = false; updateDownloadButton()
         toast(getString(R.string.pasted_toast))
     }
 
@@ -2151,7 +2228,8 @@ class MainActivity : AppCompatActivity() {
         val urls: Array<String> =
             if (picked != null && playlistUrl == url) picked.toTypedArray() else arrayOf(url)
         val sub = subSel.takeIf { urls.size == 1 && picked == null && !quality.audioOnly && directUrl != url }
-        startDownloadFor(urls, quality, directUrl == url, sub)
+        // A plain file link is saved as it is, so it cannot honour an audio-only choice: audio goes through yt-dlp instead.
+        startDownloadFor(urls, quality, directUrl == url && !quality.audioOnly, sub)
         statusText.text = getString(R.string.download_starting)
     }
 

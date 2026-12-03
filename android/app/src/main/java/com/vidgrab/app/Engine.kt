@@ -19,6 +19,11 @@ object Engine {
     fun fastModeEnabled(context: Context): Boolean =
         context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("fast_yt", false)
 
+    /** yt-dlp's player/signature cache folder, the same one for every run (link reads and downloads), so the player script
+     *  fetched and solved once is reused instead of being fetched and solved again on each run. */
+    fun cacheDirOption(context: Context): Pair<String, String> =
+        "--cache-dir" to java.io.File(context.cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath
+
     val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=android_vr"
 
     /** Installed yt-dlp version (what the app actually runs), or "unknown". */

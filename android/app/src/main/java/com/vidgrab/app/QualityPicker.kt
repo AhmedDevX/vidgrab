@@ -84,7 +84,8 @@ object QualityPicker {
                 alive = false
                 val q = QUALITIES[qi]
                 val start = { onStart(q, if (q.audioOnly) null else sel) }
-                if (done || q.audioOnly) {
+                // Audio waits for the link read too: starting at once made the download read the same link a second time, in parallel.
+                if (done) {
                     start()
                 } else {
                     // The link is still being read: start as soon as it is, so it is read only once.
@@ -146,6 +147,7 @@ object QualityPicker {
                     fun read(fast: Boolean): String {
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(act)?.let { req.addOption(it.first, it.second) }
+                        Engine.cacheDirOption(act).let { req.addOption(it.first, it.second) }
                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
                         req.addOption("--no-playlist")
                         req.addOption("--dump-json")

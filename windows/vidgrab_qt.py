@@ -19,10 +19,10 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, Qt, Signal, QSize, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QProgressBar, QPushButton, QRadioButton, QScrollArea, QVBoxLayout,
     QWidget, QButtonGroup, QStackedWidget,
 )
@@ -34,7 +34,8 @@ import vidgrab_update as updater
 from vidgrab_version import VERSION
 from vidgrab_i18n import I18N
 
-DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VidGrab")
+DEFAULT_DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VidGrab")   # folder name kept so files stay put
+DOWNLOAD_DIR = DEFAULT_DOWNLOAD_DIR   # the chosen folder (Settings), set at start-up
 STORE_DIR = os.path.join(os.path.expanduser("~"), ".vidgrab")
 SETTINGS_FILE = os.path.join(STORE_DIR, "settings.json")
 
@@ -224,6 +225,7 @@ class Bridge(QObject):
     compareFp = Signal(str, str, object)         # device name, fingerprint, result-fn
     devices = Signal()
     searchDone = Signal(object)
+    thumbReady = Signal(int, object, int)        # result row, image bytes, search token
     sizes = Signal(object)
     searchError = Signal(str)
     updateFound = Signal(object)
@@ -413,6 +415,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         saved = load_settings()
         self.theme = saved.get("theme", "dark")
+        global DOWNLOAD_DIR
+        DOWNLOAD_DIR, self._dl_fallback = core.choose_download_dir(saved.get("download_dir"), DEFAULT_DOWNLOAD_DIR)
+        self._saved_dl_dir = saved.get("download_dir") or ""
+        self._search_token = 0
         I18N.set_language(saved.get("language") or I18N.detect_system_language())
 
         self.identity = transfer.Identity.load_or_create(STORE_DIR)
@@ -424,7 +430,7 @@ class MainWindow(QMainWindow):
         self._picked_files: list[str] = []
         self._devices: list = []
 
-        self.setWindowTitle("VidGrab")
+        self.setWindowTitle("WAGHA")
         self.resize(860, 680)
         self._build()
         self._apply_theme()
@@ -486,7 +492,7 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(14, 18, 14, 18)
         rl.setSpacing(8)
         wm = QHBoxLayout()
-        self.wordmark = QLabel("VidGrab", objectName="wordmark")
+        self.wordmark = QLabel("WAGHA", objectName="wordmark")
         dot = QLabel(".", objectName="wordmarkAccent")
         wm.addWidget(self.wordmark)
         wm.addWidget(dot)
@@ -539,7 +545,8 @@ class MainWindow(QMainWindow):
         self.search_status.setWordWrap(True)
         scard.lay.addWidget(self.search_status)
         self.search_list = QListWidget()
-        self.search_list.setMaximumHeight(220)
+        self.search_list.setMaximumHeight(330)
+        self.search_list.setIconSize(QSize(112, 63))
         self.search_list.itemActivated.connect(self._on_search_pick)
         self.search_list.itemClicked.connect(self._on_search_pick)
         self.search_list.hide()
@@ -733,6 +740,17 @@ class MainWindow(QMainWindow):
         self.dl_path.setWordWrap(True)
         self.dl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         card.lay.addWidget(self.dl_path)
+        self.dl_note = QLabel(objectName="muted")
+        self.dl_note.setWordWrap(True)
+        card.lay.addWidget(self.dl_note)
+        drow = QHBoxLayout()
+        self.dl_change = QPushButton(objectName="ghost")
+        self.dl_change.clicked.connect(self._choose_download_dir)
+        self.dl_reset = QPushButton(objectName="ghost")
+        self.dl_reset.clicked.connect(self._reset_download_dir)
+        drow.addWidget(self.dl_change)
+        drow.addWidget(self.dl_reset)
+        card.lay.addLayout(drow)
         lay.addWidget(card)
         lay.addStretch(1)
         return page
@@ -827,6 +845,11 @@ class MainWindow(QMainWindow):
         self.lang_en.setChecked(not I18N.rtl)
         self.lang_ar.setChecked(I18N.rtl)
         self.dl_path.setText(I18N.t("downloads_to", path=DOWNLOAD_DIR))
+        self.dl_change.setText(I18N.t("dl_folder_change"))
+        self.dl_reset.setText(I18N.t("dl_folder_reset"))
+        self.dl_reset.setVisible(DOWNLOAD_DIR != DEFAULT_DOWNLOAD_DIR or self._dl_fallback)
+        self.dl_note.setText(I18N.t("dl_folder_fallback", path=self._saved_dl_dir) if self._dl_fallback else "")
+        self.dl_note.setVisible(self._dl_fallback)
         if not self.receiver:
             self.recv_status.setText(I18N.t("receive_idle"))
         # Force style re-evaluation for nav objectName changes.
@@ -840,6 +863,7 @@ class MainWindow(QMainWindow):
         self.bridge.info.connect(self.info_label.setText)
         self.bridge.progress.connect(self._on_progress)
         self.bridge.searchDone.connect(self._on_search_done)
+        self.bridge.thumbReady.connect(self._on_thumb)
         self.bridge.sizes.connect(self._on_sizes)
         self.bridge.searchError.connect(
             lambda err: self.search_status.setText(I18N.t("search_failed", error=err)))
@@ -978,8 +1002,33 @@ class MainWindow(QMainWindow):
         for r in results:
             dur = core.format_duration(r.duration_seconds)
             meta = " - ".join(x for x in (r.channel, dur) if x)
-            self.search_list.addItem(f"{r.title}\n{meta}" if meta else r.title)
+            item = QListWidgetItem(f"{r.title}\n{meta}" if meta else r.title)
+            item.setSizeHint(QSize(0, 70))
+            self.search_list.addItem(item)
         self.search_list.show()
+        # Thumbnails load one by one in the background (about 8 KB each); the list is usable at once and a newer search drops old ones.
+        self._search_token += 1
+        threading.Thread(target=self._thumb_worker, args=(list(results), self._search_token), daemon=True).start()
+
+    def _thumb_worker(self, results, token):
+        import urllib.request
+        for i, r in enumerate(results):
+            if token != self._search_token:
+                return
+            try:
+                req = urllib.request.Request(r.thumb_url, headers={"User-Agent": "VidGrab-app"})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    data = resp.read(300_000)
+                self.bridge.thumbReady.emit(i, data, token)
+            except Exception:
+                continue
+
+    def _on_thumb(self, row, data, token):
+        if token != self._search_token or not (0 <= row < self.search_list.count()):
+            return
+        img = QImage()
+        if img.loadFromData(bytes(data)):
+            self.search_list.item(row).setIcon(QIcon(QPixmap.fromImage(img)))
 
     def _on_search_pick(self, item):
         row = self.search_list.row(item)
@@ -1214,6 +1263,44 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- misc
 
+    def _choose_download_dir(self):
+        """One-time choice: the drives the PC reports in a small menu, then a folder browser opens on the chosen drive."""
+        menu = QMenu(self)
+        for path, free in core.list_drives():
+            label = path if free is None else f"{path}    " + I18N.t("dl_folder_free", free=core.format_size(free).lstrip("~"))
+            menu.addAction(label).triggered.connect(lambda _=False, p=path: self._browse_download_dir(p))
+        menu.exec(self.dl_change.mapToGlobal(self.dl_change.rect().bottomLeft()))
+
+    def _browse_download_dir(self, start: str):
+        d = QFileDialog.getExistingDirectory(self, I18N.t("dl_folder_pick"), start)
+        if d:
+            self._set_download_dir(os.path.normpath(d))
+
+    def _set_download_dir(self, path: str):
+        chosen, fell_back = core.choose_download_dir(path, DEFAULT_DOWNLOAD_DIR)
+        if fell_back:
+            self.dl_note.setText(I18N.t("dl_folder_bad"))
+            self.dl_note.setVisible(True)
+            return
+        global DOWNLOAD_DIR
+        DOWNLOAD_DIR = chosen
+        self._dl_fallback = False
+        self._saved_dl_dir = chosen
+        save_settings(self.theme, I18N.language, download_dir=chosen)
+        self._retext()
+        if hasattr(self, "files_list"):
+            self._refresh_files()
+
+    def _reset_download_dir(self):
+        global DOWNLOAD_DIR
+        DOWNLOAD_DIR = DEFAULT_DOWNLOAD_DIR
+        self._dl_fallback = False
+        self._saved_dl_dir = ""
+        save_settings(self.theme, I18N.language, download_dir="")
+        self._retext()
+        if hasattr(self, "files_list"):
+            self._refresh_files()
+
     def _open_download_dir(self):
         os.makedirs(DOWNLOAD_DIR, exist_ok=True)
         if sys.platform.startswith("win"):
@@ -1283,7 +1370,7 @@ def _selftest_shot(win, spec: str) -> None:
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("VidGrab")
+    app.setApplicationName("WAGHA")
     app.setFont(pick_font())
     win = MainWindow()
     win.show()

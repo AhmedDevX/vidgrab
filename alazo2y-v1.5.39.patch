@@ -1,0 +1,1021 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 744596d..b591db2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,18 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.39
++
++- Download folder, one-time setting. Android: it already existed (system folder picker, persisted permission, reset). New: Settings > Downloads > Folder first lists the mounted storages the phone reports (`StorageManager.storageVolumes`: internal, SD card, USB) and opens the system picker on the chosen one (`StorageVolume.createOpenDocumentTreeIntent`, API 29, same as minSdk), plus "Other location". If the saved folder is gone or its permission was lost, `SaveTarget.open` still falls back to Downloads/VidGrab and now says so with a toast, and Settings marks the folder as not available. Windows (`vidgrab_qt.py`, `vidgrab_core.py`): Settings has "Change download folder" (menu of drives with free space from `core.list_drives`, then a folder browser starting on that drive) and "Use the default folder"; saved as `download_dir` in `~/.vidgrab/settings.json`; at start `core.choose_download_dir` uses it only if it exists or can be created and is writable, otherwise the default `~/Downloads/VidGrab` and a note in Settings. Receiving files from other devices uses the chosen folder too (from the next time receiving is started)
++- Windows app name: the window title, the sidebar wordmark, the Qt application name, the update dialog texts, the device texts and the share page title now say WAGHA (EN and AR). Unchanged on purpose: `VidGrab.exe` and the `VidGrab/` folder from `vidgrab.spec`, the `*-windows.zip` asset names and `VidGrab.exe` check in `vidgrab_update.py`, the repo AhmedDevX/vidgrab, `~/.vidgrab`, the `VidGrab-` Nearby device name prefix, the `_vidgrab._tcp` service type and the user agents, since the updater, release_deltas.py and pairing depend on them
++- Search results with thumbnails. Android: the home search list already showed a thumbnail per result (`resultRow`), nothing changed. Windows: the result list had none; now each row gets the YouTube thumbnail (`i.ytimg.com/vi/<id>/mqdefault.jpg`, about 8 KB) loaded one by one in a background thread after the list appears, stale loads dropped when a new search starts
++- Search suggestions on the home search box. `Suggest.kt` asks `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=...` (the suggestion list YouTube's own search box uses; unofficial and undocumented, no key, so it could change or limit without notice). Only the typed text goes out, plus the usual request data (IP address, user agent "VidGrab-app"). Debounced 350 ms, at least 2 characters, answers that arrive late are dropped, up to 6 suggestions in `searchSuggest` under the box; tapping one fills the box and searches; the Search button and keyboard action still search and close the list. The list hides when the box loses focus. Guide help text unchanged (What's new line added). Compile only, not checked on a device
++- Online lyrics fallback (LRCLIB, lrclib.net, public API, no key). `Lrclib.kt`: cleans the file name (extension, brackets, "official/lyrics" words, separators), searches by that text, keeps results whose words match at least 60% and whose length is within 8 s of the song, prefers timed (synced) lyrics, else plain. Only the song name is sent. `PlayerActivity.fetchLyricsOnline`: automatic once per song when the song has no lyrics and the network is unmetered (pref `lyrics_online_auto`, default on, no settings switch yet); new download-icon button on the empty lyrics page works on any network. Saved to the normal lyrics file, so edit and remove still work; never overwrites lyrics added meanwhile. Guide EN/AR and What's new updated. Genius not used: its API returns no lyric text and scraping its pages is against its terms. Compile only, not checked on a device
++- YouTube page swipe fix: the main-page swipe (`PagerHost`) ran as soon as a sideways drag started, since the WebView never told it a carousel was under the finger. `YouTubePage` now injects a passive touchstart script (`SWIPE_SCRIPT`) that reports through `VidGrabYT.hs(mask)` whether the touched element or an ancestor can still scroll sideways in each direction (overflow-x scrollers by scroll position, scroll-snap-x elements and carousel/swiper/slideshow/gallery-named elements as both directions); `MainActivity.innerHandles` (YouTube tab, index 3) then leaves the drag to the page. Mask resets on every touch down. Hypothesis, unverified: that YouTube's community-post image carousel matches one of those rules. Compile only, not checked on a device
++- Download page flow: the Fetch button now reads "Choose download quality" (`fetch_info`, EN/AR). The Download button (`downloadButton`) is hidden until the user taps a quality row in the picker for the current link (`qualityChosen`, reset on a new fetch or a new auto-pasted link). Cause named from code: the default quality is index 0 (best video) and the Download button was always visible, so closing the picker without choosing, then tapping Download, saved video. Second cause from code: for a plain file link (`directUrl == url`) `startDownload` passed `direct = true`, and `doDirectDownload` ignores `audioOnly`, so an audio choice saved the file as it was. Audio now goes through yt-dlp (`-x`) there; if yt-dlp cannot read the link it now shows an error instead of a wrong file. Guide EN/AR updated
++- Download speed: no download code changed since v1.5.23 (`Engine.kt`, `DownloadService.kt`, `DlPrefs.kt`, `Quality.kt` last changed there). Nothing named, nothing changed. The only build-level change since v1.5.32 is R8 shrinking of release builds from v1.5.35 (hypothesis only, not shown to slow downloads)
++- Download start delay (about 30 s before a small song starts). Named from code, effect unmeasured: (1) the three link reads that run `--dump-json` (download page `fetchInfo`, `QualityPicker`, the player's caption read) did not pass `--cache-dir`, while the download passed `cacheDir/ytdlp-cache`, so the player/signature cache that the JS challenge solving fills was not shared between the two and a read could fetch and solve the player script again. Now one helper, `Engine.cacheDirOption`, gives every read, the download and the subtitle-only run the same folder. (2) In the YouTube-tab picker an audio choice started the download at once, while the picker's own link read was still running, so the same link was read twice in parallel and the download could not reuse the saved info. Audio now waits for the read like video does (the "Reading the video" toast shows). Not changed: a new yt-dlp process per run, `--js-runtimes quickjs`, Fast YouTube mode (off by default, skips JS solving but can offer fewer formats)
++
+ ## v1.5.38
+ 
+ - Lyrics open on a song: the top bar (back chevron and title pill) stayed visible across the lyrics header. Cause: `topRef`, which the lyrics motion and the v1.5.37 guard use to hide that bar, was only assigned for videos, so for songs it was null and nothing hid the bar. It is now set for songs too. Regression from the shared-element lyrics motion in v1.5.36. Compile only, not checked on a device
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index 9b505d2..3c28ec4 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -406,7 +406,7 @@ class DownloadService : Service() {
+                         Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                         req.addOption("--no-playlist")
+                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
+-                        req.addOption("--cache-dir", File(cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath)
++                        Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
+                         req.addOption("--concurrent-fragments", "4")
+                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
+                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
+@@ -508,6 +508,7 @@ class DownloadService : Service() {
+                         req.addOption("--retries", "3")
+                         req.addOption("--extractor-retries", "1")
+                         Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
++                        Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
+                         req.addOption("--no-playlist")
+                         req.addOption("--skip-download")
+                         for ((flag, value) in Subs.options(subs, false)) {
+diff --git a/android/app/src/main/java/com/vidgrab/app/Engine.kt b/android/app/src/main/java/com/vidgrab/app/Engine.kt
+index e60a14e..0395418 100644
+--- a/android/app/src/main/java/com/vidgrab/app/Engine.kt
++++ b/android/app/src/main/java/com/vidgrab/app/Engine.kt
+@@ -19,6 +19,11 @@ object Engine {
+     fun fastModeEnabled(context: Context): Boolean =
+         context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("fast_yt", false)
+ 
++    /** yt-dlp's player/signature cache folder, the same one for every run (link reads and downloads), so the player script
++     *  fetched and solved once is reused instead of being fetched and solved again on each run. */
++    fun cacheDirOption(context: Context): Pair<String, String> =
++        "--cache-dir" to java.io.File(context.cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath
++
+     val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=android_vr"
+ 
+     /** Installed yt-dlp version (what the app actually runs), or "unknown". */
+diff --git a/android/app/src/main/java/com/vidgrab/app/Lrclib.kt b/android/app/src/main/java/com/vidgrab/app/Lrclib.kt
+new file mode 100644
+index 0000000..5e84cbc
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/Lrclib.kt
+@@ -0,0 +1,60 @@
++package com.vidgrab.app
++
++import org.json.JSONArray
++import java.net.HttpURLConnection
++import java.net.URL
++import java.net.URLEncoder
++
++/** Online lyrics lookup on LRCLIB (lrclib.net): a free, open lyrics database with a public API that needs no key.
++ *  Only the song name goes out (never the file or anything else). Never throws; null means "nothing good found". */
++object Lrclib {
++    private val noise = Regex("""[(\[{][^)\]}]*[)\]}]""")
++    private val junk = Regex("""(?i)\b(official|video|audio|lyrics?|lyric video|clip|hd|4k|remastered|ft\.?|feat\.?|featuring)\b""")
++
++    /** "Artist - Title.mp3 (Official Video)" gives "Artist Title". Pure, no Android classes. */
++    fun cleanQuery(fileName: String): String {
++        val dot = fileName.lastIndexOf('.')
++        var t = if (dot > 0 && fileName.length - dot <= 6) fileName.substring(0, dot) else fileName
++        t = noise.replace(t, " ").replace(junk, " ")
++        t = t.replace(Regex("""[\-\u2013\u2014_|]+"""), " ").replace(Regex("""\s+"""), " ").trim()
++        return t
++    }
++
++    private fun tokens(s: String): Set<String> =
++        s.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotEmpty() }.toSet()
++
++    /** Share of the wanted words found in a result's "title artist" text, 0..1. Pure. */
++    fun score(query: String, trackName: String, artistName: String): Double {
++        val want = tokens(query); if (want.isEmpty()) return 0.0
++        val have = tokens("$trackName $artistName")
++        return want.count { it in have }.toDouble() / want.size
++    }
++
++    /** The best lyrics for [fileName], preferring timed lines. [durationSec] (0 = unknown) must match within 8 s. */
++    fun find(fileName: String, durationSec: Int): String? = try {
++        val q = cleanQuery(fileName)
++        if (q.length < 2) null else {
++            val c = (URL("https://lrclib.net/api/search?q=" + URLEncoder.encode(q, "UTF-8")).openConnection() as HttpURLConnection).apply {
++                connectTimeout = 8000; readTimeout = 10000
++                setRequestProperty("User-Agent", "VidGrab-app (https://github.com/AhmedDevX/vidgrab)")
++            }
++            if (c.responseCode != 200) null else {
++                val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })
++                var best: String? = null; var bestScore = 0.0
++                for (i in 0 until arr.length()) {
++                    val o = arr.optJSONObject(i) ?: continue
++                    if (o.optBoolean("instrumental", false)) continue
++                    val synced = o.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
++                    val plain = o.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
++                    val text = synced ?: plain ?: continue
++                    val d = o.optDouble("duration", 0.0)
++                    if (durationSec > 0 && d > 0 && Math.abs(d - durationSec) > 8) continue
++                    var s = score(q, o.optString("trackName"), o.optString("artistName"))
++                    if (synced != null) s += 0.05
++                    if (s > bestScore) { bestScore = s; best = text }
++                }
++                if (bestScore >= 0.6) best else null
++            }
++        }
++    } catch (_: Exception) { null }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 52803b6..022a78f 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -107,6 +107,12 @@ class MainActivity : AppCompatActivity() {
+     private var directUrl: String? = null
+     private val qualityRows = mutableListOf<QualityRow>()
+     private var selectedQuality = 0
++    /** True only after the user tapped a quality in the picker for the current link; the Download button shows only then,
++     *  so a closed picker can never leave the default (best video) quality to be downloaded by mistake. */
++    private var qualityChosen = false
++    private fun updateDownloadButton() {
++        findViewById<View>(R.id.downloadButton)?.visibility = if (qualityChosen) View.VISIBLE else View.GONE
++    }
+ 
+     private val notificationPermission =
+         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+@@ -191,13 +197,18 @@ class MainActivity : AppCompatActivity() {
+     }
+ 
+     private var dlFolderRefresh: (() -> Unit)? = null
+-    private val pickDlFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+-        if (uri == null) return@registerForActivityResult
++    private val pickDlFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> saveDlFolder(uri) }
++    /** The picker opened on one storage (internal or SD card), from the storage list in Settings. */
++    private val pickDlVolume = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
++        saveDlFolder(if (r.resultCode == RESULT_OK) r.data?.data else null)
++    }
++    private fun saveDlFolder(uri: Uri?) {
++        if (uri == null) return
+         val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+         try {
+             contentResolver.takePersistableUriPermission(uri, rw)
+         } catch (_: Exception) {
+-            toast(getString(R.string.dlset_folder_fail)); return@registerForActivityResult
++            toast(getString(R.string.dlset_folder_fail)); return
+         }
+         DlPrefs.treeUri(this)?.let { old ->
+             if (old != uri.toString()) try { contentResolver.releasePersistableUriPermission(Uri.parse(old), rw) } catch (_: Exception) {}
+@@ -373,7 +384,7 @@ class MainActivity : AppCompatActivity() {
+ 
+         window.setBackgroundDrawable(Ui.background(this))
+         QUALITIES.forEachIndexed { index, q ->
+-            val row = QualityRow(this, q) { selectQuality(index); qualityDialog?.dismiss() }
++            val row = QualityRow(this, q) { selectQuality(index); qualityChosen = true; updateDownloadButton(); qualityDialog?.dismiss() }
+             qualityGroup.addView(row.view)
+             row.view.translationY = 36f
+             row.view.animate().translationY(0f).setDuration(280).setStartDelay(index * 45L).start()
+@@ -392,6 +403,7 @@ class MainActivity : AppCompatActivity() {
+         setupSearch()
+         setupBrowser()
+         findViewById<Button>(R.id.fetchButton).setOnClickListener { fetchInfo() }
++        updateDownloadButton()
+         findViewById<Button>(R.id.downloadButton).setOnClickListener { startDownload() }
+         findViewById<Button>(R.id.updateEngineButton).setOnClickListener { updateEngine() }
+         refreshEngineVersion()
+@@ -555,8 +567,54 @@ class MainActivity : AppCompatActivity() {
+     private fun setupSearch() {
+         val input = findViewById<EditText>(R.id.searchInput)
+         val go = { runSearch(input.text.toString()) }
+-        findViewById<Button>(R.id.searchButton).setOnClickListener { go() }
+-        input.setOnEditorActionListener { _, _, _ -> go(); true }
++        val box = findViewById<android.widget.LinearLayout>(R.id.searchSuggest)
++        val handler = android.os.Handler(android.os.Looper.getMainLooper())
++        var pending: Runnable? = null
++        var seq = 0
++        var skip = false
++        fun hide() { seq++; pending?.let { handler.removeCallbacks(it) }; box.removeAllViews(); box.visibility = View.GONE }
++        val search = { hide(); go() }
++        findViewById<Button>(R.id.searchButton).setOnClickListener { search() }
++        input.setOnEditorActionListener { _, _, _ -> search(); true }
++        // Suggestions while typing: after a short pause (350 ms) and at least 2 characters, ask YouTube's suggest endpoint
++        // (only the typed text goes out); tapping a suggestion fills the box and searches. Older answers are dropped.
++        input.addTextChangedListener(object : android.text.TextWatcher {
++            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
++            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
++            override fun afterTextChanged(e: android.text.Editable?) {
++                if (skip) return
++                pending?.let { handler.removeCallbacks(it) }
++                val t = e?.toString()?.trim() ?: ""
++                if (t.length < 2 || !input.hasFocus()) { hide(); return }
++                val my = ++seq
++                val r = Runnable {
++                    lifecycleScope.launch {
++                        val list = withContext(Dispatchers.IO) { Suggest.fetch(t) }
++                        if (my != seq || !input.hasFocus()) return@launch
++                        box.removeAllViews()
++                        val dp = resources.displayMetrics.density
++                        list.forEach { sug ->
++                            box.addView(TextView(this@MainActivity).apply {
++                                text = sug; textSize = 15f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
++                                setTextColor(Ui.primaryText(this@MainActivity))
++                                setPadding((12 * dp).toInt(), (11 * dp).toInt(), (12 * dp).toInt(), (11 * dp).toInt())
++                                isClickable = true; isFocusable = true
++                                setBackgroundResource(android.R.drawable.list_selector_background)
++                                setOnClickListener {
++                                    hide()
++                                    skip = true; input.setText(sug); input.setSelection(sug.length); skip = false
++                                    go()
++                                }
++                            }, android.widget.LinearLayout.LayoutParams(-1, -2))
++                        }
++                        box.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
++                    }
++                }
++                pending = r
++                handler.postDelayed(r, 350)
++            }
++        })
++        input.setOnFocusChangeListener { _, has -> if (!has) hide() }
+     }
+ 
+     private fun runSearch(q: String) {
+@@ -778,7 +836,7 @@ class MainActivity : AppCompatActivity() {
+         // normal entry through the bottom bar so highlight and page logic stay in one place.
+         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
+             host.pages = tabPages
+-            host.innerHandles = { idx, p -> idx == 2 && playerHub?.hubHasNeighbor(p) == true }
++            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 3 && youtube?.webCanScroll(p) == true) }
+             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
+         }
+         buildMiniBar()
+@@ -1261,11 +1319,27 @@ class MainActivity : AppCompatActivity() {
+         }
+         fun refreshFolder() {
+             val t = DlPrefs.treeUri(this)
+-            folderBtn.text = getString(R.string.dlset_folder) + ": " + (t?.let { SaveTarget.folderLabel(Uri.parse(it)) } ?: getString(R.string.dlset_folder_default_name))
++            val kept = t == null || contentResolver.persistedUriPermissions.any { it.uri.toString() == t && it.isWritePermission }
++            folderBtn.text = getString(R.string.dlset_folder) + ": " + (t?.let { SaveTarget.folderLabel(Uri.parse(it)) } ?: getString(R.string.dlset_folder_default_name)) +
++                if (kept) "" else getString(R.string.dlset_folder_gone_label)
+             resetBtn.visibility = if (t != null) View.VISIBLE else View.GONE
+         }
+         dlFolderRefresh = { refreshFolder() }
+-        folderBtn.setOnClickListener { pickDlFolder.launch(null) }
++        // One-time choice: list the storages the phone reports (internal, SD card, USB), then the system picker opens on the chosen one.
++        folderBtn.setOnClickListener {
++            val vols = try {
++                (getSystemService(STORAGE_SERVICE) as android.os.storage.StorageManager).storageVolumes
++                    .filter { it.state == android.os.Environment.MEDIA_MOUNTED }
++            } catch (_: Exception) { emptyList() }
++            if (vols.size <= 1) { pickDlFolder.launch(null); return@setOnClickListener }
++            val entries = vols.map { v ->
++                val name = (v.getDescription(this) ?: "") + if (v.isRemovable) " (" + getString(R.string.dlset_volume_removable) + ")" else ""
++                GlassMenu.Entry(R.drawable.ic_download, name, false, false) {
++                    try { pickDlVolume.launch(v.createOpenDocumentTreeIntent()) } catch (_: Exception) { pickDlFolder.launch(null) }
++                }
++            } + GlassMenu.Entry(R.drawable.ic_download, getString(R.string.dlset_volume_other), false, false) { pickDlFolder.launch(null) }
++            GlassMenu.show(this, getString(R.string.dlset_volume_title), entries)
++        }
+         resetBtn.setOnClickListener { DlPrefs.setTreeUri(this, null); refreshFolder(); refreshLibraries() }
+         refreshFolder()
+         inner.addView(folderBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+@@ -1974,6 +2048,7 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun fetchInfo() {
+         val url = currentUrl() ?: return
++        qualityChosen = false; updateDownloadButton()
+         directUrl = null
+         playlistUrl = null
+         playlistPicked = null
+@@ -1994,6 +2069,7 @@ class MainActivity : AppCompatActivity() {
+                     fun readInfo(fast: Boolean): String {
+                         val req = YoutubeDLRequest(url)
+                         Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
++                        Engine.cacheDirOption(this@MainActivity).let { req.addOption(it.first, it.second) }
+                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+                         req.addOption("--no-playlist")
+                         req.addOption("--dump-json")
+@@ -2137,6 +2213,7 @@ class MainActivity : AppCompatActivity() {
+         prefs.edit().putString("last_pasted", url).apply()
+         urlInput.setText(url)
+         directUrl = null
++        qualityChosen = false; updateDownloadButton()
+         toast(getString(R.string.pasted_toast))
+     }
+ 
+@@ -2151,7 +2228,8 @@ class MainActivity : AppCompatActivity() {
+         val urls: Array<String> =
+             if (picked != null && playlistUrl == url) picked.toTypedArray() else arrayOf(url)
+         val sub = subSel.takeIf { urls.size == 1 && picked == null && !quality.audioOnly && directUrl != url }
+-        startDownloadFor(urls, quality, directUrl == url, sub)
++        // A plain file link is saved as it is, so it cannot honour an audio-only choice: audio goes through yt-dlp instead.
++        startDownloadFor(urls, quality, directUrl == url && !quality.audioOnly, sub)
+         statusText.text = getString(R.string.download_starting)
+     }
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+index 6e788d1..94c8c26 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlayerActivity.kt
+@@ -598,6 +598,7 @@ class PlayerActivity : AppCompatActivity() {
+         fun read(fast: Boolean): String {
+             val req = YoutubeDLRequest(url)
+             Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
++            Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
+             if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+             req.addOption("--no-playlist")
+             req.addOption("--socket-timeout", "20")
+@@ -993,7 +994,8 @@ class PlayerActivity : AppCompatActivity() {
+         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+         lyricActions = actions
+         actions.addView(addBtn, LinearLayout.LayoutParams(px(54), px(54)).apply { marginEnd = px(18) })
+-        actions.addView(findBtn, LinearLayout.LayoutParams(px(54), px(54)))
++        actions.addView(findBtn, LinearLayout.LayoutParams(px(54), px(54)).apply { marginEnd = px(18) })
++        actions.addView(roundBtn(R.drawable.ic_download, true, R.string.lyrics_online_btn) { fetchLyricsOnline(false) }, LinearLayout.LayoutParams(px(54), px(54)))
+         sheet.addView(actions, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(10) })
+         lyricSheetBox = sheet
+         showTrack(intent.data, name)
+@@ -1187,6 +1189,8 @@ class PlayerActivity : AppCompatActivity() {
+         val box = lyricBox ?: return
+         val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
+         lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
++        // No words on the phone: try the online lookup once per song, on Wi-Fi (unmetered) only.
++        if (text == null && uri != null && prefs.getBoolean("lyrics_online_auto", true) && !onlineTried.contains(name)) fetchLyricsOnline(true)
+         fun lyricText(s: String, big: Boolean) = TextView(this).apply {
+             this.text = s; textSize = if (big) 20f else 17f; gravity = Gravity.CENTER
+             setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
+@@ -1652,6 +1656,36 @@ class PlayerActivity : AppCompatActivity() {
+ 
+     private fun lyricsKeyName(): String = curName()
+ 
++    private val onlineTried = HashSet<String>()
++    /** Looks the song up on LRCLIB and saves what it finds as this song's lyrics. [auto] = quiet, Wi-Fi only; the button works on any network. */
++    private fun fetchLyricsOnline(auto: Boolean) {
++        val uri = curUri(); val name = curName()
++        if (name.isEmpty()) return
++        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
++        val net = cm.activeNetwork; val caps = if (net != null) cm.getNetworkCapabilities(net) else null
++        if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
++            if (!auto) Toast.makeText(this, R.string.lyrics_online_offline, Toast.LENGTH_SHORT).show()
++            return
++        }
++        if (auto && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return
++        if (auto) onlineTried.add(name)
++        if (!auto) Toast.makeText(this, R.string.lyrics_online_searching, Toast.LENGTH_SHORT).show()
++        val dur = ((player?.duration ?: 0L).takeIf { it > 0 } ?: 0L) / 1000
++        artExec.execute {
++            val found = Lrclib.find(name, dur.toInt())
++            runOnUiThread {
++                if (isFinishing || isDestroyed) return@runOnUiThread
++                if (found == null) { if (!auto) Toast.makeText(this, R.string.lyrics_online_none, Toast.LENGTH_SHORT).show(); return@runOnUiThread }
++                if (curName() != name) return@runOnUiThread   // the song changed meanwhile
++                val f = Covers.lyricsFile(this, name)
++                if (f.exists() && f.readText().isNotBlank()) return@runOnUiThread   // the user added words meanwhile
++                try { f.writeText(found) } catch (_: Exception) { return@runOnUiThread }
++                showTrack(if (uri.isNotEmpty()) Uri.parse(uri) else null, name)
++                Toast.makeText(this, R.string.lyrics_online_found, Toast.LENGTH_SHORT).show()
++            }
++        }
++    }
++
+     /** Add or edit this song's lyrics by typing or pasting; [prefill] is used for text taken from the clipboard. */
+     private fun confirmDeleteLyrics() {
+         val uri = curUri(); val name = lyricsKeyName()
+diff --git a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+index 6ca7b57..31ae4a7 100644
+--- a/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
++++ b/android/app/src/main/java/com/vidgrab/app/QualityPicker.kt
+@@ -84,7 +84,8 @@ object QualityPicker {
+                 alive = false
+                 val q = QUALITIES[qi]
+                 val start = { onStart(q, if (q.audioOnly) null else sel) }
+-                if (done || q.audioOnly) {
++                // Audio waits for the link read too: starting at once made the download read the same link a second time, in parallel.
++                if (done) {
+                     start()
+                 } else {
+                     // The link is still being read: start as soon as it is, so it is read only once.
+@@ -146,6 +147,7 @@ object QualityPicker {
+                     fun read(fast: Boolean): String {
+                         val req = YoutubeDLRequest(url)
+                         Engine.jsRuntimeOption(act)?.let { req.addOption(it.first, it.second) }
++                        Engine.cacheDirOption(act).let { req.addOption(it.first, it.second) }
+                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+                         req.addOption("--no-playlist")
+                         req.addOption("--dump-json")
+diff --git a/android/app/src/main/java/com/vidgrab/app/SaveTarget.kt b/android/app/src/main/java/com/vidgrab/app/SaveTarget.kt
+index c031e77..1bade8d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/SaveTarget.kt
++++ b/android/app/src/main/java/com/vidgrab/app/SaveTarget.kt
+@@ -40,7 +40,10 @@ object SaveTarget {
+                 val doc = DocumentsContract.createDocument(ctx.contentResolver, treeRoot(tree), mime, name)
+                 val os = if (doc != null) ctx.contentResolver.openOutputStream(doc) else null
+                 if (doc != null && os != null) return Out(doc, os, true, ctx, null)
+-            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/VidGrab */ }
++            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/VidGrab, and say so */ }
++            android.os.Handler(android.os.Looper.getMainLooper()).post {
++                try { android.widget.Toast.makeText(ctx.applicationContext, R.string.dlset_folder_gone, android.widget.Toast.LENGTH_LONG).show() } catch (_: Exception) {}
++            }
+         }
+         val values = ContentValues().apply {
+             put(MediaStore.Downloads.DISPLAY_NAME, name)
+diff --git a/android/app/src/main/java/com/vidgrab/app/Suggest.kt b/android/app/src/main/java/com/vidgrab/app/Suggest.kt
+new file mode 100644
+index 0000000..7a336b1
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/Suggest.kt
+@@ -0,0 +1,36 @@
++package com.vidgrab.app
++
++import org.json.JSONArray
++import java.net.HttpURLConnection
++import java.net.URL
++import java.net.URLEncoder
++
++/** Search-as-you-type suggestions from YouTube's public suggest endpoint (suggestqueries.google.com, ds=yt, no key).
++ *  It is an unofficial, undocumented endpoint that YouTube's own search box also uses. Only the text typed so far goes out,
++ *  plus what any web request carries (IP address, user agent). Never throws; empty list on any problem. */
++object Suggest {
++    /** Parses the reply `["typed",["one","two",...],...]`. Pure, no Android classes. */
++    fun parse(body: String, max: Int = 6): List<String> = try {
++        val arr = JSONArray(body).optJSONArray(1)
++        val out = ArrayList<String>()
++        if (arr != null) for (i in 0 until arr.length()) {
++            val s = arr.optString(i, "").trim()
++            if (s.isNotEmpty() && s !in out) out.add(s)
++            if (out.size >= max) break
++        }
++        out
++    } catch (_: Exception) { emptyList() }
++
++    fun fetch(text: String): List<String> = try {
++        val q = text.trim()
++        if (q.length < 2) emptyList() else {
++            val c = (URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=" + URLEncoder.encode(q, "UTF-8"))
++                .openConnection() as HttpURLConnection).apply {
++                connectTimeout = 4000; readTimeout = 4000
++                setRequestProperty("User-Agent", "VidGrab-app")
++            }
++            if (c.responseCode != 200) emptyList()
++            else parse(c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
++        }
++    } catch (_: Exception) { emptyList() }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 1542d01..3cf414b 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -19,6 +19,7 @@ object WhatsNew {
+         Entry("1.5.33", listOf(R.string.wn_1533_1, R.string.wn_1533_2, R.string.wn_1533_3, R.string.wn_1533_4)),
+         Entry("1.5.34", listOf(R.string.wn_1534_1)),
+         Entry("1.5.35", listOf(R.string.wn_1535_1)),
++        Entry("1.5.39", listOf(R.string.wn_1539_1, R.string.wn_1539_2, R.string.wn_1539_3, R.string.wn_1539_4, R.string.wn_1539_5, R.string.wn_1539_6, R.string.wn_1539_7, R.string.wn_1539_8)),
+         Entry("1.5.36", listOf(R.string.wn_1536_1, R.string.wn_1536_2, R.string.wn_1536_3, R.string.wn_1536_4, R.string.wn_1536_5, R.string.wn_1536_6, R.string.wn_1536_7, R.string.wn_1536_8, R.string.wn_1536_9, R.string.wn_1536_10, R.string.wn_1536_11)),
+         Entry("1.5.31", listOf(R.string.wn_1531_1)),
+         Entry("1.5.30", listOf(R.string.wn_1530_1, R.string.wn_1530_2, R.string.wn_1530_3)),
+diff --git a/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt b/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
+index dd1b28d..0dabc2b 100644
+--- a/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/YouTubePage.kt
+@@ -52,6 +52,36 @@ class YouTubePage(
+         private val ID_RE = Regex("^[A-Za-z0-9_-]{11}$")
+         private val URL_ID_RE = Regex("(?:[?&]v=|/shorts/)([A-Za-z0-9_-]{11})(?:[&?/]|$)")
+ 
++        /** On every touch start, tells the app which sideways scrolls the touched page element can still do (an image carousel in a
++         *  community post, a chip row, a swipe gallery), so the app's own page swipe leaves that finger alone. Bit 1 = fingers moving
++         *  left can reveal more, bit 2 = fingers moving right can. */
++        private val SWIPE_SCRIPT = """
++(function(){
++ if(window.__vgh) return; window.__vgh=1;
++ var RE=/carousel|swiper|slideshow|gallery/i;
++ document.addEventListener('touchstart',function(e){
++  var m=0,n=0,t=e.target;
++  try{
++   while(t&&t!==document.documentElement&&n++<40){
++    if(t.nodeType===1){
++     var cs=getComputedStyle(t),ox=cs.overflowX;
++     if((ox==='auto'||ox==='scroll')&&t.scrollWidth>t.clientWidth+2){
++      var max=t.scrollWidth-t.clientWidth,sl=Math.abs(t.scrollLeft),rtl=cs.direction==='rtl';
++      var more=sl<max-1,back=sl>1;
++      if(rtl){var x=more;more=back;back=x;}
++      if(more)m|=1; if(back)m|=2;
++     } else if((cs.scrollSnapType||'').indexOf('x')>=0 || RE.test((t.tagName||'')+' '+(typeof t.className==='string'?t.className:'')+' '+(t.id||''))){
++      m|=3;
++     }
++    }
++    t=t.parentElement;
++   }
++  }catch(err){}
++  try{VidGrabYT.hs(m);}catch(err){}
++ },{passive:true,capture:true});
++})();
++"""
++
+         /** Adds a round download button on video thumbnails; calls VidGrabYT.download(id). */
+         private val SCRIPT = """
+ (function(){
+@@ -90,7 +120,15 @@ class YouTubePage(
+ """
+     }
+ 
++    /** Sideways scrolls the touched page element can do right now (see SWIPE_SCRIPT); reset on every new touch. */
++    @Volatile private var swipeMask = 0
++    /** True when the page under the finger can still scroll sideways in [dir] (+1 = finger moving left, -1 = right). */
++    fun webCanScroll(dir: Int): Boolean = (swipeMask and (if (dir > 0) 1 else 2)) != 0
++
+     private inner class Bridge {
++        @JavascriptInterface
++        fun hs(mask: Int) { swipeMask = mask }
++
+         @JavascriptInterface
+         fun download(id: String?) {
+             val vid = id ?: return
+@@ -207,6 +245,7 @@ class YouTubePage(
+             setAcceptThirdPartyCookies(web, true)
+         }
+         web.addJavascriptInterface(Bridge(), "VidGrabYT")
++        web.setOnTouchListener { _, ev -> if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) swipeMask = 0; false }
+         web.webViewClient = object : WebViewClient() {
+             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                 val s = request.url.scheme?.lowercase()
+@@ -225,6 +264,7 @@ class YouTubePage(
+                 updateFloat(url)
+                 val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
+                 if (host == "youtube.com" || host.endsWith(".youtube.com")) {
++                    view.evaluateJavascript(SWIPE_SCRIPT, null)
+                     view.evaluateJavascript(SCRIPT.replace("#D8BC92", String.format("#%06X", Ui.goldTop(context) and 0xFFFFFF)), null)
+                 }
+                 CookieManager.getInstance().flush()
+diff --git a/android/app/src/main/res/layout/activity_main.xml b/android/app/src/main/res/layout/activity_main.xml
+index fb15db3..a015e89 100644
+--- a/android/app/src/main/res/layout/activity_main.xml
++++ b/android/app/src/main/res/layout/activity_main.xml
+@@ -117,6 +117,13 @@
+                                 android:text="@string/search_button" />
+                         </LinearLayout>
+ 
++                        <LinearLayout
++                            android:id="@+id/searchSuggest"
++                            android:layout_width="match_parent"
++                            android:layout_height="wrap_content"
++                            android:orientation="vertical"
++                            android:visibility="gone" />
++
+                         <TextView
+                             android:id="@+id/searchStatus"
+                             android:layout_width="match_parent"
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 7e10df8..3f029bb 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -8,7 +8,7 @@
+     <string name="tab_settings">الإعدادات</string>
+ 
+     <string name="url_hint">الصق رابط فيديو، أو شارك واحدًا إلى التطبيق</string>
+-    <string name="fetch_info">جلب المعلومات</string>
++    <string name="fetch_info">اختار جودة التحميل</string>
+     <string name="fetching">جاري جلب المعلومات...</string>
+     <string name="download">تحميل</string>
+     <string name="download_starting">جاري بدء التحميل...</string>
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">الصق رابط فيديو أو ابحث، اختار الجودة واضغط تحميل. دليل كامل لكل الميزات موجود في الإعدادات تحت الأسئلة والتحديثات.</string>
+     <string name="welcome_open_help">افتح المساعدة</string>
+     <string name="welcome_close">إلغاء</string>
+-    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع WAGHA) واضغط جلب المعلومات. اختار كارت الجودة واضغط تحميل، وهو ظاهر دايما تحت. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، WAGHA بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). WAGHA بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى WAGHA. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. زر الثلاث نقط على كل ملف فيه: إعادة التسمية، المفضلة، قوائم التشغيل، المشاركة، وتعيين الصوت كنغمة رنين. اضغط مطولاً على ملف لتحديده، وبعدين استخدم الشريط اللي تحت: إضافة لقايمة، المفضلة، مشاركة أو حذف (جوه القايمة فيه كمان إزالة من القايمة دي).\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: WAGHA بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. WAGHA بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. عدّل الكلمات من الإعدادات > التحميل > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > التحميل > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة مبتشتغلش لوحدها: اضغط CC في المشغل علشان تختار لغة أو توقفها تاني. ولو عايزها تظهر أول ما الفيديو يفتح، فعّل الإعدادات > الترجمة > إظهار الترجمة تلقائيا (مقفولة افتراضيا). لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: WAGHA بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: WAGHA بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > التحميل > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالتنظيف\nالإعدادات > التنظيف. الملفات الكبيرة بتعرض أكبر الملفات على الموبايل، والملفات المكررة بتجمع النسخ المتطابقة (الاختيار التلقائي بيعلّم كل النسخ ما عدا واحدة من كل ملف)، وتسريع الهاتف بيمسح كاش WAGHA نفسه. دايماً بتشوف العدد والحجم الكلي وتأكد قبل أي حذف. WAGHA مش بيقدر يمسح كاش تطبيقات تانية.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nافتح الأغنية واضغط الكلمات، وبعدين إضافة الكلمات (أو تعديل الكلمات لو فيها كلمات أصلاً، حتى لو جت مع الأغنية) والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات. صفحة الكلمات بتاخد الشاشة كلها تحت هيدر صغير وبخط ومسافات مظبوطة مهما كان شكل الكلام المنسوخ. صفحة الكلمات فيها صف عنوان فيه زرار تعديل (قلم) وزرار مسح (سلة)؛ المسح بيمسح الكلمات اللي WAGHA حفظها بس، مش اللي جوه ملف الأغنية. وللكلمات اللي من غير توقيت، زرار التمرير التلقائي اللي فوق بيحركها مع الأغنية.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: WAGHA بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ WAGHA على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية بتعرض الغلاف والاسم وقلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة ومشاركة. تحت شريط التقدم: السابق وتشغيل/إيقاف والتالي. تحتهم: زر الكلمات وعلى اليمين زر قايمة التشغيل. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأزرار اللي تحت: تكرار واحد، تكرار الكل وعشوائي: اضغط على واحد يشتغل (بيتلون بالدهبي وفيه رسالة تأكيد)، واضغط تاني يرجع للترتيب العادي. لو الأغنية مالهاش كلمات اضغط الكلمات، وبعدين إضافة كلمات (كتابة أو لصق) أو البحث عن الكلمات في الإنترنت: البحث بيتفتح جوه WAGHA، وأول ما تنسخ الكلمات منه بترجع تلقائي وهي جاهزة للصق. لوحة الصوت: وإنت فاتح شاشة الأغنية، أزرار الصوت بتطلّع شريط صوت التطبيق بلون الثيم بدل شريط النظام. الشريط بيتحرك بنعومة وهو بيعلى وبيوطى، وكل ضغطة ليها رجة حركة خفيفة، وفيه هزة صغيرة لما توصل لـ100 وعند كل خطوة فوقيها. تعزيز الصوت: خلي صوت التليفون على الآخر واضغط رفع الصوت تاني لحد ٣ درجات زيادة (حوالي ٩٫٥ ديسيبل كحد أقصى)؛ وخفض الصوت بينزل التعزيز الأول. بيشتغل والشاشة مفتوحة، وبيبدأ من الصفر كل مرة تفتح المشغل، والصوت العالي ممكن يضر الودن والسماعات. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.\n\nصفحة القايمة\nافتح قايمة تشوف غلافها واسمها. تشغيل بيبدأها بالترتيب، وعشوائي بيبدأها بترتيب عشوائي. الترتيب (الزر اللي فوق جنب الاسم): الاسم أ إلى ي، الحجم، أو ترتيبي (اللي رتبته بنفسك). قايمة الثلاث نقط فيها: إضافة أغاني، إدارة الأغاني (اسحب المقبض لتغيير الترتيب، اضغط X لحذف أغنية)، مشاركة وحذف القايمة.\n\nصفحة الفيديوهات\nالفيديوهات بتظهر صور مصغرة، اتنين في السطر، وتحت كل واحد الاسم والجودة والمدة. اضغط على الصورة للتشغيل، اضغط مطولاً للتحديد، أو استخدم زر الثلاث نقط الصغير على الصورة.\n\nصفحة الأغاني\nالأغاني بتظهر في قايمة مسطحة فيها الغلاف والاسم والفنان. الأغنية الشغالة بلون دهبي. تشغيل الكل عشوائي فوق بيشغل كل الأغاني بترتيب عشوائي. الشريط اللي تحت هو المشغل المصغر.\n\nتحميلات جارية ومكتملة\nصفحة التحميلات فيها شاشتين: جارية بتعرض كل تحميل شغال في سطر لوحده بنسبته وسرعته الحية، وفيها زر إلغاء بيوقف كل حاجة. ومكتملة هي قايمة الملفات. الصفحة بتفتح على جارية لما يكون في تحميلات شغالة وبتتحول لمكتملة لوحدها لما آخر واحد يخلص. دوس على الزرارين فوق علشان تبدل بنفسك. التحميل اللي الموقع مش بيقول حجمه بيظهر الحجم غير معروف مع شريط متحرك بدل صفر في المية وهمي.\n\nالسحب بين الصفحات\nاسحب الصفحات الرئيسية يمين أو شمال بصباعك للتنقل بين تحميل والتحميلات والمشغل ويوتيوب ومشاركة والإعدادات: الصفحات بتتحرك مع صباعك. جوه يوتيوب والمشغل، الحركات الجانبية الخاصة بالصفحة نفسها لسه شغالة.\n\nالتحديثات\nالإعدادات > الأسئلة والتحديثات > شوف فيه تحديث: بيسأل GitHub عن أحدث إصدار من WAGHA. لو أحدث من إصدارك دوس تحديث: التطبيق بينزل الـ APK المناسب لموبايلك ويفتح شاشة التثبيت بتاعة أندرويد (أول مرة أندرويد بيطلب تسمح للتطبيق يثبت تطبيقات، اسمح وبعدين دوس تحديث تاني). لو انت على آخر إصدار بيقولك كده. من غير نت، أو لو GitHub حدد الطلبات، بتظهر رسالة.\n\nالتحديثات الصغيرة\nلو الإصدار الجديد عليه ملف تحديث صغير معمول لإصدارك، WAGHA بينزل الملف ده بس (غالبا كام ميجا بدل الـ APK كله)، ويبني الـ APK الجديد على موبايلك من اللي متسطب، ويتأكد منه ببصمة (SHA-256) وبعدين يفتح شاشة التثبيت بتاعة أندرويد. لو مفيش ملف صغير لإصدارك، أو الـ APK المتسطب مش ملف الإصدار الأصلي، أو التأكد فشل، التطبيق بينزل الـ APK الكامل لوحده. قبل ما شاشة التثبيت تفتح، WAGHA بيتأكد من الـ APK ببصمة الإصدار (SHA-256)، والملف اللي مش مطابق بيتمسح ومبيتثبتش. باقي الخطوات زي ما هي.\n\nالترتيب والمعاينة والأغنية التالية\nفي الأغاني والفيديوهات فيه زرار ترتيب واحد فوق جنب كلمة المشغل (بيظهر في صفحتي الأغاني والفيديوهات). اضغط عليه واختار التاريخ أو الحجم أو المدة أو النوع (صيغة الملف) أو الاسم أو ترتيبي، وفي الفيديوهات كمان الترتيب العشوائي. اختار نفس الاختيار تاني يعكسه: الأحدث/الأقدم، الأكبر/الأصغر، الأطول/الأقصر، النوع أ-ي/ي-أ، الاسم أ-ي/ي-أ. والفيديوهات ممكن تتعرض كمان بترتيب عشوائي. اختيارك بيتحفظ. الملفات اللي مدتها لسه مش معروفة بتيجي في الآخر لما ترتب بالمدة. في الفيديوهات، زرار التشغيل الصغير في ركن كل صورة بيفتح معاينة سريعة من غير صوت، وادوس افتح جواها عشان تشوف الفيديو كله. الأغنية التالية دايما هي اللي بعدها في القايمة اللي شايفها. التشغيل العشوائي بس من زرار تشغيل عشوائي (أو زرار العشوائي في المشغل الصغير)، ولما تدوس على أغنية في القايمة العشوائي بيتقفل وتتشغل القايمة بالترتيب. قوائم التشغيل ليها ترتيبها الخاص وتقدر تظبطه بإيدك.\n\nالطابور وأوضاع التشغيل\nعشان تشغل أغاني بعد اللي شغالة، دوس مطول على أغنية عشان تتحدد (وبعدين دوس على أغاني تانية)، وبعدين دوس ضيف للطابور: بتروح آخر طابور الأغنية الشغالة. لو مفيش حاجة شغالة بتبدأ تشتغل. قايمة التلات نقط بتاعة الأغنية فيها كمان ضيف للطابور. ضيف لقايمة تشغيل والمفضلة في نفس شريط التحديد. الطابور فيه تلات أوضاع: بالترتيب (ترتيب القايمة نفسه)، عشوائي (بيخلط أغاني الطابور ده بس ومبيشغلش أي أغنية من بره)، وكرر نفس الأغنية. لما تقفل العشوائي الطابور بيرجع بترتيب القايمة.\n\nالأكثر تشغيلاً وقايمة الترتيب\nقايمة الترتيب بتطلع من تحت، والاختيار الشغال جنبه سهم (لتحت: الأحدث والأكبر والأطول والأكثر تشغيلاً وي-أ، ولفوق العكس). الأكثر تشغيلاً بيحسب كل مرة بتشغل فيها أغنية أو فيديو من التحديث ده، والتشغيلات القديمة مش معروفة. في الفيديوهات الجودة والمدة بيظهروا مربعات صغيرة على الصورة.\n\nترتيبي\nمن زرار الترتيب جنب كلمة المشغل اختار ترتيبي، وبعدين اسحب مقبض أي أغنية أو فيديو وحطه في المكان اللي عايزه. الترتيب بيتحفظ لما تسيبه. التالي في الأغاني بيمشي على الترتيب ده. الملفات اللي بتنزلها بعد كده بتظهر فوق لحد ما تحركها. تقدر تختار أي ترتيب تاني في أي وقت، وترتيبك بيفضل محفوظ ويرجع لما تختار ترتيبي تاني.\n\nالمفضلة\nالمفضلة زرار في تبويب المشغل بعد الأغاني على طول. بيعرض كل أغنية ضفتها بالقلب أو بزرار المفضلة في شريط التحديد.\n\nالأسئلة والتحديثات\nالإعدادات > الأسئلة والتحديثات فيه تلات حاجات مع بعض: افتح الدليل (الدليل ده)، وإيه الجديد (ملاحظات آخر الإصدارات)، وشوف فيه تحديث. أي ميزة جديدة في WAGHA بتتشرح في الدليل ده.\n\nالمشغل الصغير\nمشغل الأغنية الصغير اللي تحت بيظهر في صفحة التنزيلات وصفحة المشغل بس. بيختفي في الرئيسية ويوتيوب والمشاركة والإعدادات، والأغنية بتفضل شغالة.</string>
++    <string name="help_body">التحميل\nالصق رابط (أو شاركه مع WAGHA) واضغط اختار جودة التحميل. التطبيق بيقرا الرابط وبعدين تختار فيديو أو صوت والجودة. زرار تحميل بيظهر تحت بعد ما تختار، فالاختيار دايما بتاعك. الملفات بتتحفظ في Downloads/VidGrab (المجلد محتفظ بالاسم القديم علشان ملفاتك متتحركش من مكانها) وتظهر في المكتبة. لو عايز تحفظ في مكان تاني زي كارت SD، روح الإعدادات > التحميلات > المجلد: بيعرض مخازن الموبايل، تختار واحد ومجلد جواه مرة واحدة، والتحميلات بتكمل هناك. لو بقى مش متاح بعدين، التطبيق بيستخدم المجلد الافتراضي وبيقولك.\n\nالبحث\nاكتب كلمات واضغط بحث للعثور على فيديوهات يوتيوب. اضغط على نتيجة: باقي النتائج بتتطوي ويتم تحميل اختيارك. اضغط على السطر الرمادي لإظهار كل النتائج تاني.\n\nالجودة\nكروت الفيديو (أفضل جودة، 1080p، 720p ...) بتحفظ فيديو بصوت. الحجم جنب كل كارت تقدير بس. لو الموقع مش بيقدم جودة معينة، WAGHA بيستخدم أقرب واحدة.\n\nصوت فقط\nاختياران: MP3 (شغال في كل مكان، بيتحول) وM4A (صوت MP4، غالبا جودة أحسن بنفس الحجم، وبيتحفظ زي ما هو لو الموقع بيقدمه).\n\nقوائم التشغيل\nالصق رابط قائمة تشغيل (youtube.com/playlist?...). WAGHA بيعرض عدد الفيديوهات وقائمة بيها. علّم على اللي عايزه (مثلا الأول والأخير بس) أو استخدم الكل / لا شيء، بعدين اضغط استخدم المختار، اختار الجودة واضغط تحميل. الفيديوهات بتتحمل واحد ورا التاني مع عداد زي 3/20، وفيديو فاشل مش بيوقف الباقي. رابط فيديو عادي فيه list بيحمل الفيديو ده بس. بيتعرض لحد 200 فيديو.\n\nتبويب يوتيوب\nبيفتح موقع يوتيوب العادي. سجل دخولك بالطريقة المعتادة لتشوف الرئيسية والاشتراكات (من الزرارين فوق). اضغط على زرار التحميل الدائري على الفيديو، أو زرار تحميل تحت صفحة الفيديو، واختار الجودة أو صيغة الصوت. ممكن جوجل ترفض تسجيل الدخول جوه التطبيق، والأزرار الصغيرة ممكن تقف لو يوتيوب غير صفحته.\n\nالمكتبة\nملفاتك المحملة مع مشغل مدمج. افتحها أو شاركها أو احذفها من هناك.\n\nالتصفح\nمتصفح صغير داخل التطبيق مع حاجب إعلانات بسيط. استخدم تحميل هذه الصفحة لإرسال الصفحة الحالية إلى WAGHA. الحاجب بسيط وهيفوّت بعض الإعلانات.\n\nالإرسال والاستقبال\nابعت ملفات بين موبايلين: القريب (البلوتوث بيلاقي الموبايل وWi-Fi Direct بينقل الملف من غير شبكة مشتركة، ومحتاج خدمات Google Play) أو نفس الواي فاي (شغال مع الويندوز كمان). تأكد إن الشاشتين بيظهروا نفس الكود أو البصمة قبل القبول. في الجهاز التاني افتح استقبال وشغله.\n\nتبويب المشغل\nالعرض المنظم لملفاتك في ستة أقسام، كل قسم في مكان واحد: الفيديوهات والأغاني وقوائم التشغيل والفولدرات والفنانين والألبومات. الفيديوهات بتتعرض بترتيب عشوائي. الفنانين والألبومات بيجمعوا أغاني كل فنان وألبوم تحت اسمه من الوسوم المحفوظة، والفولدرات بترتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها، وقوائم التشغيل بتظهر ككروت فيها الغلاف ومعاينة لأغانيها، وكارت إضافة قايمة الكبير بيعمل قايمة جديدة. اضغط على أي مجموعة علشان تتفتح وتشوف ملفاتها، واضغط رجوع علشان ترجع. لما أغنية تفضل شغالة بعد ما تقفل المشغل، المشغل المصغّر اللي تحت بيوقفها أو يشغل العشوائي أو يفتحها تاني.\n\nصفحة التحميلات\nملفاتك المحملة في قايمة بسيطة. بحث، فلترة حسب النوع، ترتيب حسب الأحدث أو الاسم أو الحجم أو النوع، وسلة المحذوفات (الملفات المحذوفة بتستنى فيها لحد ما ترجعها أو تفضيها). اضغط على ملف لتشغيله. زر الثلاث نقط على كل ملف فيه: إعادة التسمية، المفضلة، قوائم التشغيل، المشاركة، وتعيين الصوت كنغمة رنين. اضغط مطولاً على ملف لتحديده، وبعدين استخدم الشريط اللي تحت: إضافة لقايمة، المفضلة، مشاركة أو حذف (جوه القايمة فيه كمان إزالة من القايمة دي).\n\nالفولدرات\nافتح تبويب المشغل واضغط الفولدرات: WAGHA بيرتب الفيديوهات والأغاني في فولدرات مواضيع لوحدها. كل فولدر كارت: اضغط عليه علشان يتفتح وتشوف ملفاته. WAGHA بيطابق كلمات من العنوان، فأي ملف مفيهوش الكلمات دي بيفضل في فولدر أخرى. عدّل الكلمات من الإعدادات > التحميل > كلمات المواضيع.\n\nالترتيب\nالتحميلات بتترتب حسب الأحدث أو الاسم أو الحجم أو النوع. تبويب المشغل بيجمع الصوت حسب الفنان والألبوم من الوسوم المحفوظة مع تحميلات الصوت.\n\nإعدادات التحميل\nالإعدادات > التحميل: اختار مجلد التحميل، وعدد التحميلات مع بعض على الواي فاي وعلى بيانات الموبايل، وحد للسرعة، وهل بيانات الموبايل مسموحة.\n\nالترجمة والعناوين\nالتحميلات الجديدة بتحفظ ترجمة الفيديو الأصلية لوحدها لو الموقع عنده ترجمة (الإعدادات > التحميل > الترجمة > ترجمة مع كل تحميل، شغالة افتراضيا). ولو عايز تختار لغة بنفسك، اضغط على صف الترجمة قبل التحميل. بيتحفظ ملف srt جنب الفيديو والترجمة مبتشتغلش لوحدها: اضغط CC في المشغل علشان تختار لغة أو توقفها تاني. ولو عايزها تظهر أول ما الفيديو يفتح، فعّل الإعدادات > الترجمة > إظهار الترجمة تلقائيا (مقفولة افتراضيا). لو الفيديو مفيهوش ترجمة محفوظة، اضغط CC بعدين هات الترجمة: WAGHA بيستخدم اللينك المتخزن وقت التحميل علشان يجيبها (محتاج نت مرة واحدة لكل فيديو). الفيديو العربي بيجيب ترجمته العربي على طول، والإنجليزي بيسألك إنجليزي ولا عربي، وباقي اللغات بتظهر ليستة تختار منها. وعلشان تاخد لغة تانية في أي وقت: اضغط CC بعدين ترجمة بلغة تانية: WAGHA بيترجم الترجمة المحفوظة على موبايلك. الإعدادات > التحميل > الترجمة > ترجمة من غير نت بيخليك تحتفظ بلغات على الموبايل (كل لغة حوالي 30 ميجا بتتحمل مرة واحدة) وبعدها الترجمة بتشتغل من غير إنترنت؛ حزم اللغات مينفعش تتعبأ جوه التطبيق نفسه. بعد التحميل رسالة قصيرة بتقولك الترجمة اتحفظت ولا لأ وليه. تحويل الكلام لنص مش متاح.\n\nالتنظيف\nالإعدادات > التنظيف. الملفات الكبيرة بتعرض أكبر الملفات على الموبايل، والملفات المكررة بتجمع النسخ المتطابقة (الاختيار التلقائي بيعلّم كل النسخ ما عدا واحدة من كل ملف)، وتسريع الهاتف بيمسح كاش WAGHA نفسه. دايماً بتشوف العدد والحجم الكلي وتأكد قبل أي حذف. WAGHA مش بيقدر يمسح كاش تطبيقات تانية.\n\nالمشغل\nزراير السابق والتالي، اضغط مطولا على الشاشة للتشغيل 2x، اضغط مرتين على الجنب لتخطي 10 ثواني، وزر النوتة بيشغل الصوت بس. الفيديو بيكمل صوت بعد ما تطلع من التطبيق لما الصوت بس يكون شغال. وأثناء التشغيل بيظهر إشعار فيه الغلاف وتقدّم الأغنية وأزرار السابق وتشغيل/إيقاف والتالي وإيقاف التشغيل؛ شكله النهائي على حسب نظام موبايلك لأن أندرويد هو اللي بيرسمه.\n\nكلمات الأغاني\nافتح الأغنية واضغط الكلمات، وبعدين إضافة الكلمات (أو تعديل الكلمات لو فيها كلمات أصلاً، حتى لو جت مع الأغنية) والصق الكلام. الكلمات بتظهر في المشغل أثناء التشغيل. السطر اللي يبدأ بوقت زي [1:23] بيظهر متزامن مع الأغنية. امسح الكلام واحفظ علشان تشيل الكلمات. صفحة الكلمات بتاخد الشاشة كلها تحت هيدر صغير وبخط ومسافات مظبوطة مهما كان شكل الكلام المنسوخ. صفحة الكلمات فيها صف عنوان فيه زرار تعديل (قلم) وزرار مسح (سلة)؛ المسح بيمسح الكلمات اللي WAGHA حفظها بس، مش اللي جوه ملف الأغنية. وللكلمات اللي من غير توقيت، زرار التمرير التلقائي اللي فوق بيحركها مع الأغنية. والأغنية اللي من غير كلمات بتدوّر عليها أونلاين باسمها في LRCLIB، قاعدة بيانات كلمات مجانية (تلقائي على الواي فاي بس، واللي بيتبعت اسم الأغنية بس). زرار التحميل في صفحة الكلمات الفاضية بيعمل نفس الحاجة على أي شبكة. الاسم اللي فيه الفنان زي فنان - اسم الأغنية بيطابق أحسن. لو ملقاش حاجة استخدم البحث في الإنترنت أو الصق كلماتك.\n\nمشاركة القوائم\nجوه أي قايمة عندك اضغط مشاركة: WAGHA بيجمع القايمة بأغانيها في ملف واحد تبعته بأي طريقة. الطرف التاني يفتح المشغل > قوائم التشغيل ويضغط استيراد قايمة تشغيل ويختار الملف، والقايمة توصله بأغانيها.\n\nحالات واتساب\nالإعدادات > حالات واتساب: شوف الحالات اللي فتحتها في واتساب واحفظ اللي عايزه. اختار مجلد .Statuses بتاع واتساب مرة واحدة، لأن أندرويد بيخليه خاص.\n\nأسماء ملفات قصيرة\nالتحميلات الجديدة بتاخد اسم قصير ومقروء: الهاشتاجات والإيموجي وجمل زي اشترك بتتشال والاسم بيتقص لحوالي 50 حرف. الملفات اللي نزلتها قبل كده بتفضل بأسمائها.\n\nالجديد\nبعد كل تحديث، WAGHA بيعرض اللي اتضاف مرة واحدة أول ما تفتحه.\n\nالدعم\nفي كارت الدعم بالإعدادات زرار لوضع نجمة لـ WAGHA على GitHub، وأزرار إنستا باي والمحفظة اللي بتنسخ العنوان أو الرقم ليك.\n\nالإعدادات\nالمظهر (فاتح، داكن، زجاجي)، اللغة (إنجليزي أو عربي)، واللصق التلقائي للروابط. تحديث yt-dlp بيصلح أغلب مشاكل التحميل لما الموقع يتغير.\n\nمهم تعرفه\nالدعم بيعتمد على yt-dlp فمش كل موقع هيشتغل. الفيديوهات المحمية (DRM) غير مدعومة. أنت مسؤول عن حقك في حفظ اللي بتحمله.\n\nشاشة التشغيل (أغاني وفيديو)\nشاشة الأغنية بتعرض الغلاف والاسم وقلب (مفضلة) وقايمة ثلاث نقط: مفضلة، إضافة لقايمة ومشاركة. تحت شريط التقدم: السابق وتشغيل/إيقاف والتالي. تحتهم: زر الكلمات وعلى اليمين زر قايمة التشغيل. قايمة التشغيل بتعرض اللي جاي: اضغط على أغنية لتشغيلها، اسحب المقبض لتغيير الترتيب، اسحب لليسار للحذف، أو اضغط مطولاً لتشغيل بعده أو نقل للآخر أو حذف. الأزرار اللي تحت: تكرار واحد، تكرار الكل وعشوائي: اضغط على واحد يشتغل (بيتلون بالدهبي وفيه رسالة تأكيد)، واضغط تاني يرجع للترتيب العادي. لو الأغنية مالهاش كلمات اضغط الكلمات، وبعدين إضافة كلمات (كتابة أو لصق) أو البحث عن الكلمات في الإنترنت: البحث بيتفتح جوه WAGHA، وأول ما تنسخ الكلمات منه بترجع تلقائي وهي جاهزة للصق. لوحة الصوت: وإنت فاتح شاشة الأغنية، أزرار الصوت بتطلّع شريط صوت التطبيق بلون الثيم بدل شريط النظام. الشريط بيتحرك بنعومة وهو بيعلى وبيوطى، وكل ضغطة ليها رجة حركة خفيفة، وفيه هزة صغيرة لما توصل لـ100 وعند كل خطوة فوقيها. تعزيز الصوت: خلي صوت التليفون على الآخر واضغط رفع الصوت تاني لحد ٣ درجات زيادة (حوالي ٩٫٥ ديسيبل كحد أقصى)؛ وخفض الصوت بينزل التعزيز الأول. بيشتغل والشاشة مفتوحة، وبيبدأ من الصفر كل مرة تفتح المشغل، والصوت العالي ممكن يضر الودن والسماعات. في الفيديو: اسحب لفوق أو لتحت على النص الأيسر للسطوع، وعلى الأيمن للصوت، وجانبياً للتقديم؛ وزر PiP بيصغّر الفيديو في نافذة صغيرة.\n\nصفحة القايمة\nافتح قايمة تشوف غلافها واسمها. تشغيل بيبدأها بالترتيب، وعشوائي بيبدأها بترتيب عشوائي. الترتيب (الزر اللي فوق جنب الاسم): الاسم أ إلى ي، الحجم، أو ترتيبي (اللي رتبته بنفسك). قايمة الثلاث نقط فيها: إضافة أغاني، إدارة الأغاني (اسحب المقبض لتغيير الترتيب، اضغط X لحذف أغنية)، مشاركة وحذف القايمة.\n\nصفحة الفيديوهات\nالفيديوهات بتظهر صور مصغرة، اتنين في السطر، وتحت كل واحد الاسم والجودة والمدة. اضغط على الصورة للتشغيل، اضغط مطولاً للتحديد، أو استخدم زر الثلاث نقط الصغير على الصورة.\n\nصفحة الأغاني\nالأغاني بتظهر في قايمة مسطحة فيها الغلاف والاسم والفنان. الأغنية الشغالة بلون دهبي. تشغيل الكل عشوائي فوق بيشغل كل الأغاني بترتيب عشوائي. الشريط اللي تحت هو المشغل المصغر.\n\nتحميلات جارية ومكتملة\nصفحة التحميلات فيها شاشتين: جارية بتعرض كل تحميل شغال في سطر لوحده بنسبته وسرعته الحية، وفيها زر إلغاء بيوقف كل حاجة. ومكتملة هي قايمة الملفات. الصفحة بتفتح على جارية لما يكون في تحميلات شغالة وبتتحول لمكتملة لوحدها لما آخر واحد يخلص. دوس على الزرارين فوق علشان تبدل بنفسك. التحميل اللي الموقع مش بيقول حجمه بيظهر الحجم غير معروف مع شريط متحرك بدل صفر في المية وهمي.\n\nالسحب بين الصفحات\nاسحب الصفحات الرئيسية يمين أو شمال بصباعك للتنقل بين تحميل والتحميلات والمشغل ويوتيوب ومشاركة والإعدادات: الصفحات بتتحرك مع صباعك. جوه يوتيوب والمشغل، الحركات الجانبية الخاصة بالصفحة نفسها لسه شغالة.\n\nالتحديثات\nالإعدادات > الأسئلة والتحديثات > شوف فيه تحديث: بيسأل GitHub عن أحدث إصدار من WAGHA. لو أحدث من إصدارك دوس تحديث: التطبيق بينزل الـ APK المناسب لموبايلك ويفتح شاشة التثبيت بتاعة أندرويد (أول مرة أندرويد بيطلب تسمح للتطبيق يثبت تطبيقات، اسمح وبعدين دوس تحديث تاني). لو انت على آخر إصدار بيقولك كده. من غير نت، أو لو GitHub حدد الطلبات، بتظهر رسالة.\n\nالتحديثات الصغيرة\nلو الإصدار الجديد عليه ملف تحديث صغير معمول لإصدارك، WAGHA بينزل الملف ده بس (غالبا كام ميجا بدل الـ APK كله)، ويبني الـ APK الجديد على موبايلك من اللي متسطب، ويتأكد منه ببصمة (SHA-256) وبعدين يفتح شاشة التثبيت بتاعة أندرويد. لو مفيش ملف صغير لإصدارك، أو الـ APK المتسطب مش ملف الإصدار الأصلي، أو التأكد فشل، التطبيق بينزل الـ APK الكامل لوحده. قبل ما شاشة التثبيت تفتح، WAGHA بيتأكد من الـ APK ببصمة الإصدار (SHA-256)، والملف اللي مش مطابق بيتمسح ومبيتثبتش. باقي الخطوات زي ما هي.\n\nالترتيب والمعاينة والأغنية التالية\nفي الأغاني والفيديوهات فيه زرار ترتيب واحد فوق جنب كلمة المشغل (بيظهر في صفحتي الأغاني والفيديوهات). اضغط عليه واختار التاريخ أو الحجم أو المدة أو النوع (صيغة الملف) أو الاسم أو ترتيبي، وفي الفيديوهات كمان الترتيب العشوائي. اختار نفس الاختيار تاني يعكسه: الأحدث/الأقدم، الأكبر/الأصغر، الأطول/الأقصر، النوع أ-ي/ي-أ، الاسم أ-ي/ي-أ. والفيديوهات ممكن تتعرض كمان بترتيب عشوائي. اختيارك بيتحفظ. الملفات اللي مدتها لسه مش معروفة بتيجي في الآخر لما ترتب بالمدة. في الفيديوهات، زرار التشغيل الصغير في ركن كل صورة بيفتح معاينة سريعة من غير صوت، وادوس افتح جواها عشان تشوف الفيديو كله. الأغنية التالية دايما هي اللي بعدها في القايمة اللي شايفها. التشغيل العشوائي بس من زرار تشغيل عشوائي (أو زرار العشوائي في المشغل الصغير)، ولما تدوس على أغنية في القايمة العشوائي بيتقفل وتتشغل القايمة بالترتيب. قوائم التشغيل ليها ترتيبها الخاص وتقدر تظبطه بإيدك.\n\nالطابور وأوضاع التشغيل\nعشان تشغل أغاني بعد اللي شغالة، دوس مطول على أغنية عشان تتحدد (وبعدين دوس على أغاني تانية)، وبعدين دوس ضيف للطابور: بتروح آخر طابور الأغنية الشغالة. لو مفيش حاجة شغالة بتبدأ تشتغل. قايمة التلات نقط بتاعة الأغنية فيها كمان ضيف للطابور. ضيف لقايمة تشغيل والمفضلة في نفس شريط التحديد. الطابور فيه تلات أوضاع: بالترتيب (ترتيب القايمة نفسه)، عشوائي (بيخلط أغاني الطابور ده بس ومبيشغلش أي أغنية من بره)، وكرر نفس الأغنية. لما تقفل العشوائي الطابور بيرجع بترتيب القايمة.\n\nالأكثر تشغيلاً وقايمة الترتيب\nقايمة الترتيب بتطلع من تحت، والاختيار الشغال جنبه سهم (لتحت: الأحدث والأكبر والأطول والأكثر تشغيلاً وي-أ، ولفوق العكس). الأكثر تشغيلاً بيحسب كل مرة بتشغل فيها أغنية أو فيديو من التحديث ده، والتشغيلات القديمة مش معروفة. في الفيديوهات الجودة والمدة بيظهروا مربعات صغيرة على الصورة.\n\nترتيبي\nمن زرار الترتيب جنب كلمة المشغل اختار ترتيبي، وبعدين اسحب مقبض أي أغنية أو فيديو وحطه في المكان اللي عايزه. الترتيب بيتحفظ لما تسيبه. التالي في الأغاني بيمشي على الترتيب ده. الملفات اللي بتنزلها بعد كده بتظهر فوق لحد ما تحركها. تقدر تختار أي ترتيب تاني في أي وقت، وترتيبك بيفضل محفوظ ويرجع لما تختار ترتيبي تاني.\n\nالمفضلة\nالمفضلة زرار في تبويب المشغل بعد الأغاني على طول. بيعرض كل أغنية ضفتها بالقلب أو بزرار المفضلة في شريط التحديد.\n\nالأسئلة والتحديثات\nالإعدادات > الأسئلة والتحديثات فيه تلات حاجات مع بعض: افتح الدليل (الدليل ده)، وإيه الجديد (ملاحظات آخر الإصدارات)، وشوف فيه تحديث. أي ميزة جديدة في WAGHA بتتشرح في الدليل ده.\n\nالمشغل الصغير\nمشغل الأغنية الصغير اللي تحت بيظهر في صفحة التنزيلات وصفحة المشغل بس. بيختفي في الرئيسية ويوتيوب والمشاركة والإعدادات، والأغنية بتفضل شغالة.</string>
+     <string name="more_title">من صنع أحمد</string>
+     <string name="more_bio">أنا أحمد. بعمل تطبيقات مجانية بتشتغل وخلاص، وWAGHA واحد منهم. هضيف المزيد عني قريب.</string>
+     <string name="more_github">حسابي على GitHub: AhmedDevX</string>
+@@ -789,4 +789,22 @@
+     <string name="sort_title_songs">ترتيب الأغاني</string>
+     <string name="wn_1536_10">قايمة الترتيب بقت بتطلع من تحت وفيها سهم للاتجاه. جديد: الأكثر تشغيلاً (بيتحسب من التحديث ده). الفيديوهات بتعرض الجودة والمدة في مربعات صغيرة على الصورة. الطابور: اسحب أعلاه لتحت يقفل، وأوضاع التشغيل التلاتة أيقونات بالترتيب: تكرار أغنية، بالترتيب، عشوائي.</string>
+     <string name="wn_1536_11">لما تقفل الكلمات الصورة الصغيرة اللي فوق بتتحول للصورة الكبيرة، ولما تفتحها ترجع تاني، وبتتحرك مع صباعك.</string>
++    <string name="lyrics_online_btn">دور على الكلمات أونلاين</string>
++    <string name="lyrics_online_searching">بدوّر على الكلمات…</string>
++    <string name="lyrics_online_none">ملقتش كلمات للأغنية دي أونلاين</string>
++    <string name="lyrics_online_found">لقيت الكلمات وحفظتها</string>
++    <string name="lyrics_online_offline">مفيش اتصال بالإنترنت</string>
++    <string name="wn_1539_1">الأغاني اللي من غير كلمات بقت تدوّر عليها أونلاين (LRCLIB) باسم الأغنية، تلقائي على الواي فاي. وفي زرار جديد في صفحة الكلمات الفاضية بيدوّر على أي شبكة. الكلمات اللي بتتلاقي بتتحفظ على الموبايل وتقدر تعدّلها أو تمسحها.</string>
++    <string name="wn_1539_2">صفحة يوتيوب: السحب لجنب على بوست مجتمع فيه صور كتير، أو على أي صف بيتحرك لجنب، بقى بيحرك الصور بدل ما يغيّر صفحة التطبيق. سحب الصفحة بيحصل بس لما مفيش حاجة تحت صباعك تتحرك لجنب.</string>
++    <string name="wn_1539_3">صفحة التحميل: بعد ما تلصق الرابط فيه زرار واحد "اختار جودة التحميل". اختار فيديو أو صوت والجودة، وبعدها بيظهر زرار تحميل. وقفل القائمة من غير اختيار مبقاش ينزّل الفيديو الأعلى جودة بالغلط.</string>
++    <string name="wn_1539_4">اختيار الصوت على رابط ملف مباشر بقى بيعدي على محوّل الصوت بدل ما يحفظ الملف زي ما هو.</string>
++    <string name="wn_1539_5">بداية أسرع للتحميل: قراءة الرابط والتحميل بقوا بيستخدموا نفس كاش المشغل، وتحميل الصوت بقى يستنى قراءة الرابط بدل ما يقراه مرة تانية في نفس الوقت.</string>
++    <string name="wn_1539_6">مربع البحث في الصفحة الرئيسية: بتظهر اقتراحات تحته وإنت بتكتب (بعد حرفين، من قائمة اقتراحات يوتيوب العامة، واللي بيتبعت هو اللي كتبته بس). اضغط على اقتراح يبحث عنه. زرار البحث لسه موجود.</string>
++    <string name="dlset_volume_title">اختار المخزن</string>
++    <string name="dlset_volume_removable">كارت SD أو USB</string>
++    <string name="dlset_volume_other">مكان تاني...</string>
++    <string name="dlset_folder_gone">مجلد التحميل اللي اخترته مش متاح، فالملف اتحفظ في المجلد الافتراضي. اختار المجلد تاني من الإعدادات.</string>
++    <string name="dlset_folder_gone_label"> (مش متاح، بيستخدم المجلد الافتراضي)</string>
++    <string name="wn_1539_7">مجلد التحميل: الإعدادات > التحميلات بقت بتعرض مخازن الموبايل (الداخلي وكارت SD) ومنتقي المجلدات بيفتح على اللي تختاره. دي إعداد مرة واحدة. لو المجلد ده بقى مش متاح بعدين، الملفات بتروح للمجلد الافتراضي والتطبيق بيقولك. نسخة ويندوز فيها نفس الإعداد بقائمة بالدرايفات.</string>
++    <string name="wn_1539_8">نسخة ويندوز بقت بإسم WAGHA.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 00b6b48..81b14b5 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -8,7 +8,7 @@
+     <string name="tab_settings">Settings</string>
+ 
+     <string name="url_hint">Paste a video link, or share one to this app</string>
+-    <string name="fetch_info">Fetch info</string>
++    <string name="fetch_info">Choose download quality</string>
+     <string name="fetching">Fetching info...</string>
+     <string name="download">Download</string>
+     <string name="download_starting">Starting download...</string>
+@@ -154,7 +154,7 @@
+     <string name="welcome_body">Paste a video link or search, pick a quality, and tap Download. A full guide to every feature is in Settings, under FAQ &amp; Updates.</string>
+     <string name="welcome_open_help">Open Help</string>
+     <string name="welcome_close">Cancel</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Fetch info. Pick a quality card and tap Download, which is always visible at the bottom. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video. The captions do not turn on by themselves: tap CC in the player to choose a language or turn them off again. To have them show when a video opens, turn on Settings > Subtitles > Show subtitles automatically (off by default). If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nCLEANER\nSettings > Cleaner. Large files lists the biggest files on the phone, Duplicate files groups identical copies (Auto select ticks all but one copy of each), and Phone boost clears WAGHA\'s own cache. You always see the count and total size and confirm before anything is deleted. WAGHA cannot clear other apps\' cache.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics. The lyrics view uses the whole screen under a small header, with its own font and spacing whatever the pasted text looked like. The lyrics page has a title row with an edit (pencil) button and a remove (bin) button; remove only deletes lyrics WAGHA saved, not lyrics stored inside the song file. For words without times, the Auto-scroll button at the top scrolls them along with the song.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: the search opens inside WAGHA, and the moment you copy the words there you come straight back with them ready to paste. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.\n\nRUNNING AND COMPLETED DOWNLOADS\nThe Downloads page has two views. Running shows every active download on its own line with a live percent and speed, and a Cancel button to stop everything. Completed is the file list. The page opens on Running while downloads are active and moves to Completed by itself when the last one finishes. Tap the two pills to switch by hand. A download whose size the site does not tell shows size unknown with a moving bar instead of a fake 0 percent.\n\nSWIPING BETWEEN PAGES\nDrag the main pages sideways with your finger to move between Download, Downloads, Player, YouTube, Share and Settings: the pages follow your finger. Inside YouTube and the Player, sideways moves that belong to the page itself still work.\n\nUPDATES\nSettings > FAQ &amp; Updates > Check for updates asks GitHub for the newest WAGHA release. If it is newer than yours, tap Update: WAGHA downloads the APK for your phone and opens Android\'s install screen (the first time, Android asks you to allow WAGHA to install apps, then press Update again). If you are up to date it says so. With no internet, or when GitHub limits requests, it shows a message instead.\n\nSMALL UPDATES\nWhen the new release has a small update file made for your installed version, WAGHA downloads only that file (usually a few MB instead of the whole APK), builds the new APK on your phone from the one already installed, checks it against a fingerprint (SHA-256) and then opens Android\'s install screen. If there is no small file for your version, the installed APK is not the original release file, or the check fails, WAGHA quietly downloads the full APK instead. Before the install screen opens, WAGHA checks the new APK against the checksum (SHA-256) published with the release; a file that does not match is deleted and not installed. Otherwise nothing changes: the same install screen appears.\n\nSORTING, PREVIEW AND NEXT SONG\nSongs and Videos have a sort button at the top, next to the word Player (it shows on the Songs and Videos pages). Tap it and pick Date, Size, Length, Type (file format), Name, My order, or on Videos Mixed order. Pick the same option again to flip it: Newest/Oldest, Large/Small, Long/Short, Type A-Z/Z-A, Name A-Z/Z-A. Videos can also be shown in a mixed order. Your choice is remembered. Files whose length is not known yet go last when sorting by length. On Videos, the small play button at the corner of each picture opens a quick muted preview; tap Open in it to watch the full video. The next song is always the one after it in the list you see. Only Shuffle all (or the shuffle button of the mini player) plays in random order; tapping a song in the list switches shuffle off and plays the list in order. Playlists keep their own order, which you can arrange by hand.\n\nQUEUE AND PLAY MODES\nTo play songs next, long-press a song to select it (tap more songs to add them), then tap Add to queue: they go to the end of the queue of the song that is playing. If nothing is playing they start playing. A song\'s three-dot menu also has Add to queue. Add to playlist and Favorites are in the same selection bar. The queue shows three play modes: In order (the list\'s own order), Shuffle (mixes only the songs of this queue, never songs from outside it) and Repeat one (the same song again and again). Turning Shuffle off puts the queue back in the order of the list.\n\nMOST PLAYED AND THE SORT MENU\nThe sort menu slides up from the bottom. The active option shows an arrow (down: newest, largest, longest, most played, Z-A; up: the opposite). Most played counts every time a song or video is started, beginning with this update; older plays are not known. On Videos, the quality and length show as small chips on the picture.\n\nMY ORDER\nIn the sort button next to Player choose My order, then drag the handle of any song or video to put it where you want. The order is saved when you drop. Skipping to the next song follows this order. Files you download later appear at the top until you move them. Choose another sort at any time; your own order is kept and comes back when you choose My order again.\n\nFAVORITES\nFavorites is a button in the Player tab, right after Songs. It lists every song you added with the heart or with Favorites in the selection bar.\n\nFAQ &amp; UPDATES\nSettings > FAQ &amp; Updates keeps three things together: Open guide (this guide), What\'s new (the notes of the latest versions) and Check for updates. Every new feature of WAGHA is explained in this guide.\n\nMINI PLAYER\nThe small song player at the bottom shows only on the Downloads page and the Player page. It hides on Home, YouTube, Share and Settings, and the song keeps playing.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Choose download quality. WAGHA reads the link, then you pick Video or Audio and the quality. The Download button appears at the bottom after you pick, so the choice is always yours. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library. To save somewhere else, such as the SD card, go to Settings > Downloads > Folder: it lists the phone\'s storages, you pick one and a folder in it once, and downloads keep going there. If it is not available later, WAGHA uses the default folder and tells you.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video. The captions do not turn on by themselves: tap CC in the player to choose a language or turn them off again. To have them show when a video opens, turn on Settings > Subtitles > Show subtitles automatically (off by default). If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nCLEANER\nSettings > Cleaner. Large files lists the biggest files on the phone, Duplicate files groups identical copies (Auto select ticks all but one copy of each), and Phone boost clears WAGHA\'s own cache. You always see the count and total size and confirm before anything is deleted. WAGHA cannot clear other apps\' cache.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics. The lyrics view uses the whole screen under a small header, with its own font and spacing whatever the pasted text looked like. The lyrics page has a title row with an edit (pencil) button and a remove (bin) button; remove only deletes lyrics WAGHA saved, not lyrics stored inside the song file. For words without times, the Auto-scroll button at the top scrolls them along with the song. A song with no lyrics looks them up online by its name on LRCLIB, a free lyrics database (automatically on Wi-Fi only; only the song name is sent). The download button on the empty lyrics page does the same on any network. Names with the artist, like Artist - Title, match best. If nothing is found, use Search lyrics on the web or paste your own.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: the search opens inside WAGHA, and the moment you copy the words there you come straight back with them ready to paste. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.\n\nRUNNING AND COMPLETED DOWNLOADS\nThe Downloads page has two views. Running shows every active download on its own line with a live percent and speed, and a Cancel button to stop everything. Completed is the file list. The page opens on Running while downloads are active and moves to Completed by itself when the last one finishes. Tap the two pills to switch by hand. A download whose size the site does not tell shows size unknown with a moving bar instead of a fake 0 percent.\n\nSWIPING BETWEEN PAGES\nDrag the main pages sideways with your finger to move between Download, Downloads, Player, YouTube, Share and Settings: the pages follow your finger. Inside YouTube and the Player, sideways moves that belong to the page itself still work.\n\nUPDATES\nSettings > FAQ &amp; Updates > Check for updates asks GitHub for the newest WAGHA release. If it is newer than yours, tap Update: WAGHA downloads the APK for your phone and opens Android\'s install screen (the first time, Android asks you to allow WAGHA to install apps, then press Update again). If you are up to date it says so. With no internet, or when GitHub limits requests, it shows a message instead.\n\nSMALL UPDATES\nWhen the new release has a small update file made for your installed version, WAGHA downloads only that file (usually a few MB instead of the whole APK), builds the new APK on your phone from the one already installed, checks it against a fingerprint (SHA-256) and then opens Android\'s install screen. If there is no small file for your version, the installed APK is not the original release file, or the check fails, WAGHA quietly downloads the full APK instead. Before the install screen opens, WAGHA checks the new APK against the checksum (SHA-256) published with the release; a file that does not match is deleted and not installed. Otherwise nothing changes: the same install screen appears.\n\nSORTING, PREVIEW AND NEXT SONG\nSongs and Videos have a sort button at the top, next to the word Player (it shows on the Songs and Videos pages). Tap it and pick Date, Size, Length, Type (file format), Name, My order, or on Videos Mixed order. Pick the same option again to flip it: Newest/Oldest, Large/Small, Long/Short, Type A-Z/Z-A, Name A-Z/Z-A. Videos can also be shown in a mixed order. Your choice is remembered. Files whose length is not known yet go last when sorting by length. On Videos, the small play button at the corner of each picture opens a quick muted preview; tap Open in it to watch the full video. The next song is always the one after it in the list you see. Only Shuffle all (or the shuffle button of the mini player) plays in random order; tapping a song in the list switches shuffle off and plays the list in order. Playlists keep their own order, which you can arrange by hand.\n\nQUEUE AND PLAY MODES\nTo play songs next, long-press a song to select it (tap more songs to add them), then tap Add to queue: they go to the end of the queue of the song that is playing. If nothing is playing they start playing. A song\'s three-dot menu also has Add to queue. Add to playlist and Favorites are in the same selection bar. The queue shows three play modes: In order (the list\'s own order), Shuffle (mixes only the songs of this queue, never songs from outside it) and Repeat one (the same song again and again). Turning Shuffle off puts the queue back in the order of the list.\n\nMOST PLAYED AND THE SORT MENU\nThe sort menu slides up from the bottom. The active option shows an arrow (down: newest, largest, longest, most played, Z-A; up: the opposite). Most played counts every time a song or video is started, beginning with this update; older plays are not known. On Videos, the quality and length show as small chips on the picture.\n\nMY ORDER\nIn the sort button next to Player choose My order, then drag the handle of any song or video to put it where you want. The order is saved when you drop. Skipping to the next song follows this order. Files you download later appear at the top until you move them. Choose another sort at any time; your own order is kept and comes back when you choose My order again.\n\nFAVORITES\nFavorites is a button in the Player tab, right after Songs. It lists every song you added with the heart or with Favorites in the selection bar.\n\nFAQ &amp; UPDATES\nSettings > FAQ &amp; Updates keeps three things together: Open guide (this guide), What\'s new (the notes of the latest versions) and Check for updates. Every new feature of WAGHA is explained in this guide.\n\nMINI PLAYER\nThe small song player at the bottom shows only on the Downloads page and the Player page. It hides on Home, YouTube, Share and Settings, and the song keeps playing.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. WAGHA is one of them. More about me soon.</string>
+     <string name="more_github">My GitHub: AhmedDevX</string>
+@@ -789,4 +789,22 @@
+     <string name="sort_title_songs">Songs sort</string>
+     <string name="wn_1536_10">The sort menu now slides up from the bottom with an arrow for the direction. New: Most played (counted from this update). Videos show quality and length as small chips on the picture. Queue: drag the top of the queue down to close it; the three play modes are icons, in the order repeat one, in order, shuffle.</string>
+     <string name="wn_1536_11">Closing the lyrics now moves the small cover at the top into the big cover, and opening them moves it back, following your finger.</string>
++    <string name="lyrics_online_btn">Find lyrics online</string>
++    <string name="lyrics_online_searching">Looking for lyrics…</string>
++    <string name="lyrics_online_none">No lyrics found online for this song</string>
++    <string name="lyrics_online_found">Lyrics found and saved</string>
++    <string name="lyrics_online_offline">No internet connection</string>
++    <string name="wn_1539_1">Songs with no lyrics now look them up online (LRCLIB) by the song name, automatically on Wi-Fi. A new button on the empty lyrics page does it on any network. Found lyrics are saved on the phone and you can still edit or remove them.</string>
++    <string name="wn_1539_2">YouTube page: swiping sideways on a community post with several images, or on any sideways-scrolling row, now moves those images instead of switching the app page. The page swipe only happens when nothing under your finger can scroll sideways.</string>
++    <string name="wn_1539_3">Download page: after you paste a link there is one button, "Choose download quality". Pick Video or Audio and the quality, and the Download button appears. Closing the picker without choosing can no longer download the default best video by mistake.</string>
++    <string name="wn_1539_4">Audio choice on a plain file link now goes through the audio converter instead of saving the file as it is.</string>
++    <string name="wn_1539_5">Faster start for downloads: reading a link and downloading now share one saved player cache, and an audio download waits for the link to be read instead of reading it a second time in parallel.</string>
++    <string name="wn_1539_6">Home search box: suggestions appear under it while you type (after 2 letters, from YouTube\'s public suggestion list, only the typed text is sent). Tap one to search it. The Search button still works.</string>
++    <string name="dlset_volume_title">Choose a storage</string>
++    <string name="dlset_volume_removable">SD card or USB</string>
++    <string name="dlset_volume_other">Other location...</string>
++    <string name="dlset_folder_gone">The chosen download folder is not available, so this file was saved in the default folder. Pick the folder again in Settings.</string>
++    <string name="dlset_folder_gone_label"> (not available, the default folder is used)</string>
++    <string name="wn_1539_7">Download folder: Settings > Downloads now lists the phone\'s storages (internal and SD card) and the folder picker opens on the one you choose. It is a one-time setting. If that folder is not available later, files go to the default folder and the app says so. The Windows app has the same setting with a list of drives.</string>
++    <string name="wn_1539_8">The Windows app now uses the WAGHA name.</string>
+ </resources>
+diff --git a/windows/test_core.py b/windows/test_core.py
+index fce1305..7b98785 100644
+--- a/windows/test_core.py
++++ b/windows/test_core.py
+@@ -143,3 +143,20 @@ def test_pick_clip_url():
+     assert core.pick_clip_url("https://a.com/x", "https://a.com/x", None) is None
+     assert core.pick_clip_url("https://a.com/x", "", "https://a.com/x") is None
+     assert core.pick_clip_url("https://b.com", "https://a.com", "https://a.com") == "https://b.com"
++
++
++def test_thumb_url_and_drives(tmp_path):
++    r = core.SearchResult(video_id="abc", title="t", channel="", duration_seconds=None, url="u")
++    assert r.thumb_url == "https://i.ytimg.com/vi/abc/mqdefault.jpg"
++    drives = core.list_drives()
++    assert drives and all(isinstance(p, str) for p, _ in drives)
++
++
++def test_choose_download_dir(tmp_path):
++    default = str(tmp_path / "default")
++    assert core.choose_download_dir(None, default) == (default, False)
++    ok = str(tmp_path / "mine")
++    assert core.choose_download_dir(ok, default) == (ok, False) and os.path.isdir(ok)
++    bad = str(tmp_path / "file.txt")
++    open(bad, "w").close()
++    assert core.choose_download_dir(bad, default) == (default, True)
+diff --git a/windows/vidgrab_core.py b/windows/vidgrab_core.py
+index e39d57b..bb30341 100644
+--- a/windows/vidgrab_core.py
++++ b/windows/vidgrab_core.py
+@@ -96,6 +96,46 @@ class SearchResult:
+     duration_seconds: Optional[int]
+     url: str
+ 
++    @property
++    def thumb_url(self) -> str:
++        """Public YouTube thumbnail for this video id (small, about 8 KB)."""
++        return f"https://i.ytimg.com/vi/{self.video_id}/mqdefault.jpg"
++
++
++def list_drives() -> list:
++    """(path, free_bytes or None) for each storage root the PC reports: C:\\, D:\\ ... on Windows;
++    "/" and the home folder elsewhere."""
++    roots = []
++    if sys.platform.startswith("win"):
++        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
++            p = f"{letter}:\\"
++            if os.path.exists(p):
++                roots.append(p)
++    else:
++        roots = ["/", os.path.expanduser("~")]
++    out = []
++    for p in roots:
++        try:
++            free = shutil.disk_usage(p).free
++        except OSError:
++            free = None
++        out.append((p, free))
++    return out
++
++
++def choose_download_dir(saved, default: str) -> tuple:
++    """The folder downloads go to: the saved one when it exists (or can be created) and is writable,
++    else the default. Returns (folder, fell_back); fell_back is True only when a saved folder could not be used."""
++    if not saved:
++        return default, False
++    try:
++        os.makedirs(saved, exist_ok=True)
++        if os.path.isdir(saved) and os.access(saved, os.W_OK):
++            return saved, False
++    except OSError:
++        pass
++    return default, True
++
+ 
+ def format_duration(seconds: Optional[int]) -> str:
+     if not seconds:
+diff --git a/windows/vidgrab_i18n.py b/windows/vidgrab_i18n.py
+index 0efba79..8bad360 100644
+--- a/windows/vidgrab_i18n.py
++++ b/windows/vidgrab_i18n.py
+@@ -1,4 +1,4 @@
+-"""VidGrab bilingual strings (English / Arabic) for the desktop app.
++"""WAGHA (VidGrab) bilingual strings (English / Arabic) for the desktop app.
+ 
+ Usage:
+     from vidgrab_i18n import I18N
+@@ -15,7 +15,7 @@ from __future__ import annotations
+ import locale
+ 
+ STRINGS = {
+-    "app_title": {"en": "VidGrab", "ar": "فيدجراب"},
++    "app_title": {"en": "WAGHA", "ar": "WAGHA"},
+     "tab_download": {"en": "Download", "ar": "تحميل"},
+     "tab_send": {"en": "Send", "ar": "إرسال"},
+     "tab_receive": {"en": "Receive", "ar": "استلام"},
+@@ -29,8 +29,8 @@ STRINGS = {
+     "lib_audio": {"en": "Audio", "ar": "صوت"},
+     "lib_images": {"en": "Images", "ar": "صور"},
+     "lib_other": {"en": "Other", "ar": "أخرى"},
+-    "lib_empty_win": {"en": "No downloads yet. Files saved by VidGrab show up here.",
+-                      "ar": "لا توجد تحميلات بعد. الملفات التي يحفظها فيدجراب تظهر هنا."},
++    "lib_empty_win": {"en": "No downloads yet. Files saved by WAGHA show up here.",
++                      "ar": "لا توجد تحميلات بعد. الملفات التي يحفظها WAGHA تظهر هنا."},
+     "lib_open_note": {"en": "Double-click a file to open it in your default player (the Windows app has no built-in player).",
+                       "ar": "اضغط مرتين على الملف لفتحه في المشغل الافتراضي (تطبيق ويندوز ليس فيه مشغل داخلي)."},
+     "autopaste": {"en": "Auto-paste copied links when the app opens",
+@@ -64,8 +64,8 @@ STRINGS = {
+ 
+     "send_to_device": {"en": "Send to a device", "ar": "إرسال إلى جهاز"},
+     "send_to_device_hint": {
+-        "en": "Devices running VidGrab on this Wi-Fi appear here.",
+-        "ar": "الأجهزة التي تعمل بفيدجراب على نفس الواي فاي تظهر هنا.",
++        "en": "Devices running WAGHA on this Wi-Fi appear here.",
++        "ar": "الأجهزة التي تعمل بـ WAGHA على نفس الواي فاي تظهر هنا.",
+     },
+     "no_devices": {"en": "No devices found yet", "ar": "لم يتم العثور على أجهزة بعد"},
+     "refresh": {"en": "Refresh", "ar": "تحديث"},
+@@ -110,8 +110,8 @@ STRINGS = {
+     "receive_start": {"en": "Start receiving", "ar": "بدء الاستلام"},
+     "receive_stop": {"en": "Stop receiving", "ar": "إيقاف الاستلام"},
+     "receive_active": {
+-        "en": "This device is visible as \"{name}\" to VidGrab devices on this Wi-Fi.",
+-        "ar": "هذا الجهاز ظاهر باسم \"{name}\" لأجهزة فيدجراب على نفس الواي فاي.",
++        "en": "This device is visible as \"{name}\" to WAGHA devices on this Wi-Fi.",
++        "ar": "هذا الجهاز ظاهر باسم \"{name}\" لأجهزة WAGHA على نفس الواي فاي.",
+     },
+     "receive_idle": {"en": "Receiving is off.", "ar": "الاستلام متوقف."},
+     "incoming_title": {"en": "Incoming file", "ar": "ملف وارد"},
+@@ -148,13 +148,20 @@ STRINGS = {
+     "theme_glass": {"en": "Glass", "ar": "زجاجي"},
+     "language": {"en": "Language", "ar": "اللغة"},
+     "downloads_to": {"en": "Downloads go to: {path}", "ar": "التحميلات إلى: {path}"},
++    "dl_folder_change": {"en": "Change download folder", "ar": "تغيير مجلد التحميل"},
++    "dl_folder_reset": {"en": "Use the default folder", "ar": "استخدام المجلد الافتراضي"},
++    "dl_folder_pick": {"en": "Choose the download folder", "ar": "اختر مجلد التحميل"},
++    "dl_folder_free": {"en": "{free} free", "ar": "{free} متاح"},
++    "dl_folder_fallback": {"en": "The saved folder {path} is not available, so the default folder is used.",
++                           "ar": "المجلد المحفوظ {path} غير متاح، لذلك يُستخدم المجلد الافتراضي."},
++    "dl_folder_bad": {"en": "Cannot write to that folder. Pick another one.", "ar": "لا يمكن الكتابة في هذا المجلد. اختر غيره."},
+     "upd_title": {"en": "Update available", "ar": "يوجد تحديث"},
+-    "upd_body": {"en": "VidGrab {new} is ready. You have {cur}.", "ar": "الإصدار {new} من فيدجراب جاهز. عندك {cur}."},
++    "upd_body": {"en": "WAGHA {new} is ready. You have {cur}.", "ar": "الإصدار {new} من WAGHA جاهز. عندك {cur}."},
+     "upd_now": {"en": "Update", "ar": "تحديث"},
+     "upd_later": {"en": "Later", "ar": "لاحقاً"},
+     "upd_downloading": {"en": "Downloading... {pct}%", "ar": "جاري التحميل... {pct}%"},
+-    "upd_restart": {"en": "Update downloaded. VidGrab will close and reopen.", "ar": "تم تحميل التحديث. سيُغلق فيدجراب ويفتح من جديد."},
+-    "upd_manual": {"en": "Update downloaded. Unzip it over your VidGrab folder, then start VidGrab again.", "ar": "تم تحميل التحديث. فك الضغط فوق مجلد فيدجراب ثم شغل فيدجراب من جديد."},
++    "upd_restart": {"en": "Update downloaded. WAGHA will close and reopen.", "ar": "تم تحميل التحديث. سيُغلق WAGHA ويفتح من جديد."},
++    "upd_manual": {"en": "Update downloaded. Unzip it over your WAGHA folder (the one with VidGrab.exe), then start WAGHA again.", "ar": "تم تحميل التحديث. فك الضغط فوق مجلد WAGHA (اللي فيه VidGrab.exe) ثم شغل WAGHA من جديد."},
+     "upd_failed": {"en": "Update failed: {error}", "ar": "فشل التحديث: {error}"},
+ }
+ 
+diff --git a/windows/vidgrab_qt.py b/windows/vidgrab_qt.py
+index 3a5ebe0..5f13263 100644
+--- a/windows/vidgrab_qt.py
++++ b/windows/vidgrab_qt.py
+@@ -19,10 +19,10 @@ import threading
+ import time
+ 
+ from PySide6.QtCore import QObject, Qt, Signal, QSize, QTimer
+-from PySide6.QtGui import QColor, QFont, QImage, QPixmap
++from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPixmap
+ from PySide6.QtWidgets import (
+     QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
+-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
++    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+     QProgressBar, QPushButton, QRadioButton, QScrollArea, QVBoxLayout,
+     QWidget, QButtonGroup, QStackedWidget,
+ )
+@@ -34,7 +34,8 @@ import vidgrab_update as updater
+ from vidgrab_version import VERSION
+ from vidgrab_i18n import I18N
+ 
+-DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VidGrab")
++DEFAULT_DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VidGrab")   # folder name kept so files stay put
++DOWNLOAD_DIR = DEFAULT_DOWNLOAD_DIR   # the chosen folder (Settings), set at start-up
+ STORE_DIR = os.path.join(os.path.expanduser("~"), ".vidgrab")
+ SETTINGS_FILE = os.path.join(STORE_DIR, "settings.json")
+ 
+@@ -224,6 +225,7 @@ class Bridge(QObject):
+     compareFp = Signal(str, str, object)         # device name, fingerprint, result-fn
+     devices = Signal()
+     searchDone = Signal(object)
++    thumbReady = Signal(int, object, int)        # result row, image bytes, search token
+     sizes = Signal(object)
+     searchError = Signal(str)
+     updateFound = Signal(object)
+@@ -413,6 +415,10 @@ class MainWindow(QMainWindow):
+         super().__init__()
+         saved = load_settings()
+         self.theme = saved.get("theme", "dark")
++        global DOWNLOAD_DIR
++        DOWNLOAD_DIR, self._dl_fallback = core.choose_download_dir(saved.get("download_dir"), DEFAULT_DOWNLOAD_DIR)
++        self._saved_dl_dir = saved.get("download_dir") or ""
++        self._search_token = 0
+         I18N.set_language(saved.get("language") or I18N.detect_system_language())
+ 
+         self.identity = transfer.Identity.load_or_create(STORE_DIR)
+@@ -424,7 +430,7 @@ class MainWindow(QMainWindow):
+         self._picked_files: list[str] = []
+         self._devices: list = []
+ 
+-        self.setWindowTitle("VidGrab")
++        self.setWindowTitle("WAGHA")
+         self.resize(860, 680)
+         self._build()
+         self._apply_theme()
+@@ -486,7 +492,7 @@ class MainWindow(QMainWindow):
+         rl.setContentsMargins(14, 18, 14, 18)
+         rl.setSpacing(8)
+         wm = QHBoxLayout()
+-        self.wordmark = QLabel("VidGrab", objectName="wordmark")
++        self.wordmark = QLabel("WAGHA", objectName="wordmark")
+         dot = QLabel(".", objectName="wordmarkAccent")
+         wm.addWidget(self.wordmark)
+         wm.addWidget(dot)
+@@ -539,7 +545,8 @@ class MainWindow(QMainWindow):
+         self.search_status.setWordWrap(True)
+         scard.lay.addWidget(self.search_status)
+         self.search_list = QListWidget()
+-        self.search_list.setMaximumHeight(220)
++        self.search_list.setMaximumHeight(330)
++        self.search_list.setIconSize(QSize(112, 63))
+         self.search_list.itemActivated.connect(self._on_search_pick)
+         self.search_list.itemClicked.connect(self._on_search_pick)
+         self.search_list.hide()
+@@ -733,6 +740,17 @@ class MainWindow(QMainWindow):
+         self.dl_path.setWordWrap(True)
+         self.dl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+         card.lay.addWidget(self.dl_path)
++        self.dl_note = QLabel(objectName="muted")
++        self.dl_note.setWordWrap(True)
++        card.lay.addWidget(self.dl_note)
++        drow = QHBoxLayout()
++        self.dl_change = QPushButton(objectName="ghost")
++        self.dl_change.clicked.connect(self._choose_download_dir)
++        self.dl_reset = QPushButton(objectName="ghost")
++        self.dl_reset.clicked.connect(self._reset_download_dir)
++        drow.addWidget(self.dl_change)
++        drow.addWidget(self.dl_reset)
++        card.lay.addLayout(drow)
+         lay.addWidget(card)
+         lay.addStretch(1)
+         return page
+@@ -827,6 +845,11 @@ class MainWindow(QMainWindow):
+         self.lang_en.setChecked(not I18N.rtl)
+         self.lang_ar.setChecked(I18N.rtl)
+         self.dl_path.setText(I18N.t("downloads_to", path=DOWNLOAD_DIR))
++        self.dl_change.setText(I18N.t("dl_folder_change"))
++        self.dl_reset.setText(I18N.t("dl_folder_reset"))
++        self.dl_reset.setVisible(DOWNLOAD_DIR != DEFAULT_DOWNLOAD_DIR or self._dl_fallback)
++        self.dl_note.setText(I18N.t("dl_folder_fallback", path=self._saved_dl_dir) if self._dl_fallback else "")
++        self.dl_note.setVisible(self._dl_fallback)
+         if not self.receiver:
+             self.recv_status.setText(I18N.t("receive_idle"))
+         # Force style re-evaluation for nav objectName changes.
+@@ -840,6 +863,7 @@ class MainWindow(QMainWindow):
+         self.bridge.info.connect(self.info_label.setText)
+         self.bridge.progress.connect(self._on_progress)
+         self.bridge.searchDone.connect(self._on_search_done)
++        self.bridge.thumbReady.connect(self._on_thumb)
+         self.bridge.sizes.connect(self._on_sizes)
+         self.bridge.searchError.connect(
+             lambda err: self.search_status.setText(I18N.t("search_failed", error=err)))
+@@ -978,8 +1002,33 @@ class MainWindow(QMainWindow):
+         for r in results:
+             dur = core.format_duration(r.duration_seconds)
+             meta = " - ".join(x for x in (r.channel, dur) if x)
+-            self.search_list.addItem(f"{r.title}\n{meta}" if meta else r.title)
++            item = QListWidgetItem(f"{r.title}\n{meta}" if meta else r.title)
++            item.setSizeHint(QSize(0, 70))
++            self.search_list.addItem(item)
+         self.search_list.show()
++        # Thumbnails load one by one in the background (about 8 KB each); the list is usable at once and a newer search drops old ones.
++        self._search_token += 1
++        threading.Thread(target=self._thumb_worker, args=(list(results), self._search_token), daemon=True).start()
++
++    def _thumb_worker(self, results, token):
++        import urllib.request
++        for i, r in enumerate(results):
++            if token != self._search_token:
++                return
++            try:
++                req = urllib.request.Request(r.thumb_url, headers={"User-Agent": "VidGrab-app"})
++                with urllib.request.urlopen(req, timeout=6) as resp:
++                    data = resp.read(300_000)
++                self.bridge.thumbReady.emit(i, data, token)
++            except Exception:
++                continue
++
++    def _on_thumb(self, row, data, token):
++        if token != self._search_token or not (0 <= row < self.search_list.count()):
++            return
++        img = QImage()
++        if img.loadFromData(bytes(data)):
++            self.search_list.item(row).setIcon(QIcon(QPixmap.fromImage(img)))
+ 
+     def _on_search_pick(self, item):
+         row = self.search_list.row(item)
+@@ -1214,6 +1263,44 @@ class MainWindow(QMainWindow):
+ 
+     # ---------------------------------------------------------------- misc
+ 
++    def _choose_download_dir(self):
++        """One-time choice: the drives the PC reports in a small menu, then a folder browser opens on the chosen drive."""
++        menu = QMenu(self)
++        for path, free in core.list_drives():
++            label = path if free is None else f"{path}    " + I18N.t("dl_folder_free", free=core.format_size(free).lstrip("~"))
++            menu.addAction(label).triggered.connect(lambda _=False, p=path: self._browse_download_dir(p))
++        menu.exec(self.dl_change.mapToGlobal(self.dl_change.rect().bottomLeft()))
++
++    def _browse_download_dir(self, start: str):
++        d = QFileDialog.getExistingDirectory(self, I18N.t("dl_folder_pick"), start)
++        if d:
++            self._set_download_dir(os.path.normpath(d))
++
++    def _set_download_dir(self, path: str):
++        chosen, fell_back = core.choose_download_dir(path, DEFAULT_DOWNLOAD_DIR)
++        if fell_back:
++            self.dl_note.setText(I18N.t("dl_folder_bad"))
++            self.dl_note.setVisible(True)
++            return
++        global DOWNLOAD_DIR
++        DOWNLOAD_DIR = chosen
++        self._dl_fallback = False
++        self._saved_dl_dir = chosen
++        save_settings(self.theme, I18N.language, download_dir=chosen)
++        self._retext()
++        if hasattr(self, "files_list"):
++            self._refresh_files()
++
++    def _reset_download_dir(self):
++        global DOWNLOAD_DIR
++        DOWNLOAD_DIR = DEFAULT_DOWNLOAD_DIR
++        self._dl_fallback = False
++        self._saved_dl_dir = ""
++        save_settings(self.theme, I18N.language, download_dir="")
++        self._retext()
++        if hasattr(self, "files_list"):
++            self._refresh_files()
++
+     def _open_download_dir(self):
+         os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+         if sys.platform.startswith("win"):
+@@ -1283,7 +1370,7 @@ def _selftest_shot(win, spec: str) -> None:
+ 
+ def main():
+     app = QApplication(sys.argv)
+-    app.setApplicationName("VidGrab")
++    app.setApplicationName("WAGHA")
+     app.setFont(pick_font())
+     win = MainWindow()
+     win.show()
+diff --git a/windows/vidgrab_share.py b/windows/vidgrab_share.py
+index bc60fdf..fbc6706 100644
+--- a/windows/vidgrab_share.py
++++ b/windows/vidgrab_share.py
+@@ -138,8 +138,8 @@ class ShareSession:
+                 page = (
+                     "<!doctype html><meta charset='utf-8'>"
+                     "<meta name='viewport' content='width=device-width'>"
+-                    "<title>VidGrab Share</title>"
+-                    "<h2>VidGrab shared files</h2><ul>"
++                    "<title>WAGHA Share</title>"
++                    "<h2>WAGHA shared files</h2><ul>"
+                     + "".join(rows)
+                     + "</ul><p>This page expires when sharing stops.</p>"
+                 ).encode("utf-8")

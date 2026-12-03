@@ -52,6 +52,36 @@ class YouTubePage(
         private val ID_RE = Regex("^[A-Za-z0-9_-]{11}$")
         private val URL_ID_RE = Regex("(?:[?&]v=|/shorts/)([A-Za-z0-9_-]{11})(?:[&?/]|$)")
 
+        /** On every touch start, tells the app which sideways scrolls the touched page element can still do (an image carousel in a
+         *  community post, a chip row, a swipe gallery), so the app's own page swipe leaves that finger alone. Bit 1 = fingers moving
+         *  left can reveal more, bit 2 = fingers moving right can. */
+        private val SWIPE_SCRIPT = """
+(function(){
+ if(window.__vgh) return; window.__vgh=1;
+ var RE=/carousel|swiper|slideshow|gallery/i;
+ document.addEventListener('touchstart',function(e){
+  var m=0,n=0,t=e.target;
+  try{
+   while(t&&t!==document.documentElement&&n++<40){
+    if(t.nodeType===1){
+     var cs=getComputedStyle(t),ox=cs.overflowX;
+     if((ox==='auto'||ox==='scroll')&&t.scrollWidth>t.clientWidth+2){
+      var max=t.scrollWidth-t.clientWidth,sl=Math.abs(t.scrollLeft),rtl=cs.direction==='rtl';
+      var more=sl<max-1,back=sl>1;
+      if(rtl){var x=more;more=back;back=x;}
+      if(more)m|=1; if(back)m|=2;
+     } else if((cs.scrollSnapType||'').indexOf('x')>=0 || RE.test((t.tagName||'')+' '+(typeof t.className==='string'?t.className:'')+' '+(t.id||''))){
+      m|=3;
+     }
+    }
+    t=t.parentElement;
+   }
+  }catch(err){}
+  try{VidGrabYT.hs(m);}catch(err){}
+ },{passive:true,capture:true});
+})();
+"""
+
         /** Adds a round download button on video thumbnails; calls VidGrabYT.download(id). */
         private val SCRIPT = """
 (function(){
@@ -90,7 +120,15 @@ class YouTubePage(
 """
     }
 
+    /** Sideways scrolls the touched page element can do right now (see SWIPE_SCRIPT); reset on every new touch. */
+    @Volatile private var swipeMask = 0
+    /** True when the page under the finger can still scroll sideways in [dir] (+1 = finger moving left, -1 = right). */
+    fun webCanScroll(dir: Int): Boolean = (swipeMask and (if (dir > 0) 1 else 2)) != 0
+
     private inner class Bridge {
+        @JavascriptInterface
+        fun hs(mask: Int) { swipeMask = mask }
+
         @JavascriptInterface
         fun download(id: String?) {
             val vid = id ?: return
@@ -207,6 +245,7 @@ class YouTubePage(
             setAcceptThirdPartyCookies(web, true)
         }
         web.addJavascriptInterface(Bridge(), "VidGrabYT")
+        web.setOnTouchListener { _, ev -> if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) swipeMask = 0; false }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val s = request.url.scheme?.lowercase()
@@ -225,6 +264,7 @@ class YouTubePage(
                 updateFloat(url)
                 val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }
                 if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+                    view.evaluateJavascript(SWIPE_SCRIPT, null)
                     view.evaluateJavascript(SCRIPT.replace("#D8BC92", String.format("#%06X", Ui.goldTop(context) and 0xFFFFFF)), null)
                 }
                 CookieManager.getInstance().flush()

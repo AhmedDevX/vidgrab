@@ -96,6 +96,46 @@ class SearchResult:
     duration_seconds: Optional[int]
     url: str
 
+    @property
+    def thumb_url(self) -> str:
+        """Public YouTube thumbnail for this video id (small, about 8 KB)."""
+        return f"https://i.ytimg.com/vi/{self.video_id}/mqdefault.jpg"
+
+
+def list_drives() -> list:
+    """(path, free_bytes or None) for each storage root the PC reports: C:\\, D:\\ ... on Windows;
+    "/" and the home folder elsewhere."""
+    roots = []
+    if sys.platform.startswith("win"):
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            p = f"{letter}:\\"
+            if os.path.exists(p):
+                roots.append(p)
+    else:
+        roots = ["/", os.path.expanduser("~")]
+    out = []
+    for p in roots:
+        try:
+            free = shutil.disk_usage(p).free
+        except OSError:
+            free = None
+        out.append((p, free))
+    return out
+
+
+def choose_download_dir(saved, default: str) -> tuple:
+    """The folder downloads go to: the saved one when it exists (or can be created) and is writable,
+    else the default. Returns (folder, fell_back); fell_back is True only when a saved folder could not be used."""
+    if not saved:
+        return default, False
+    try:
+        os.makedirs(saved, exist_ok=True)
+        if os.path.isdir(saved) and os.access(saved, os.W_OK):
+            return saved, False
+    except OSError:
+        pass
+    return default, True
+
 
 def format_duration(seconds: Optional[int]) -> str:
     if not seconds:

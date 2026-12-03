@@ -40,7 +40,10 @@ object SaveTarget {
                 val doc = DocumentsContract.createDocument(ctx.contentResolver, treeRoot(tree), mime, name)
                 val os = if (doc != null) ctx.contentResolver.openOutputStream(doc) else null
                 if (doc != null && os != null) return Out(doc, os, true, ctx, null)
-            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/VidGrab */ }
+            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/VidGrab, and say so */ }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try { android.widget.Toast.makeText(ctx.applicationContext, R.string.dlset_folder_gone, android.widget.Toast.LENGTH_LONG).show() } catch (_: Exception) {}
+            }
         }
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)

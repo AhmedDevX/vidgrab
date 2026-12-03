@@ -138,8 +138,8 @@ class ShareSession:
                 page = (
                     "<!doctype html><meta charset='utf-8'>"
                     "<meta name='viewport' content='width=device-width'>"
-                    "<title>VidGrab Share</title>"
-                    "<h2>VidGrab shared files</h2><ul>"
+                    "<title>WAGHA Share</title>"
+                    "<h2>WAGHA shared files</h2><ul>"
                     + "".join(rows)
                     + "</ul><p>This page expires when sharing stops.</p>"
                 ).encode("utf-8")

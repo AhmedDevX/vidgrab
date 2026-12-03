@@ -1,4 +1,4 @@
-"""VidGrab bilingual strings (English / Arabic) for the desktop app.
+"""WAGHA (VidGrab) bilingual strings (English / Arabic) for the desktop app.
 
 Usage:
     from vidgrab_i18n import I18N
@@ -15,7 +15,7 @@ from __future__ import annotations
 import locale
 
 STRINGS = {
-    "app_title": {"en": "VidGrab", "ar": "فيدجراب"},
+    "app_title": {"en": "WAGHA", "ar": "WAGHA"},
     "tab_download": {"en": "Download", "ar": "تحميل"},
     "tab_send": {"en": "Send", "ar": "إرسال"},
     "tab_receive": {"en": "Receive", "ar": "استلام"},
@@ -29,8 +29,8 @@ STRINGS = {
     "lib_audio": {"en": "Audio", "ar": "صوت"},
     "lib_images": {"en": "Images", "ar": "صور"},
     "lib_other": {"en": "Other", "ar": "أخرى"},
-    "lib_empty_win": {"en": "No downloads yet. Files saved by VidGrab show up here.",
-                      "ar": "لا توجد تحميلات بعد. الملفات التي يحفظها فيدجراب تظهر هنا."},
+    "lib_empty_win": {"en": "No downloads yet. Files saved by WAGHA show up here.",
+                      "ar": "لا توجد تحميلات بعد. الملفات التي يحفظها WAGHA تظهر هنا."},
     "lib_open_note": {"en": "Double-click a file to open it in your default player (the Windows app has no built-in player).",
                       "ar": "اضغط مرتين على الملف لفتحه في المشغل الافتراضي (تطبيق ويندوز ليس فيه مشغل داخلي)."},
     "autopaste": {"en": "Auto-paste copied links when the app opens",
@@ -64,8 +64,8 @@ STRINGS = {
 
     "send_to_device": {"en": "Send to a device", "ar": "إرسال إلى جهاز"},
     "send_to_device_hint": {
-        "en": "Devices running VidGrab on this Wi-Fi appear here.",
-        "ar": "الأجهزة التي تعمل بفيدجراب على نفس الواي فاي تظهر هنا.",
+        "en": "Devices running WAGHA on this Wi-Fi appear here.",
+        "ar": "الأجهزة التي تعمل بـ WAGHA على نفس الواي فاي تظهر هنا.",
     },
     "no_devices": {"en": "No devices found yet", "ar": "لم يتم العثور على أجهزة بعد"},
     "refresh": {"en": "Refresh", "ar": "تحديث"},
@@ -110,8 +110,8 @@ STRINGS = {
     "receive_start": {"en": "Start receiving", "ar": "بدء الاستلام"},
     "receive_stop": {"en": "Stop receiving", "ar": "إيقاف الاستلام"},
     "receive_active": {
-        "en": "This device is visible as \"{name}\" to VidGrab devices on this Wi-Fi.",
-        "ar": "هذا الجهاز ظاهر باسم \"{name}\" لأجهزة فيدجراب على نفس الواي فاي.",
+        "en": "This device is visible as \"{name}\" to WAGHA devices on this Wi-Fi.",
+        "ar": "هذا الجهاز ظاهر باسم \"{name}\" لأجهزة WAGHA على نفس الواي فاي.",
     },
     "receive_idle": {"en": "Receiving is off.", "ar": "الاستلام متوقف."},
     "incoming_title": {"en": "Incoming file", "ar": "ملف وارد"},
@@ -148,13 +148,20 @@ STRINGS = {
     "theme_glass": {"en": "Glass", "ar": "زجاجي"},
     "language": {"en": "Language", "ar": "اللغة"},
     "downloads_to": {"en": "Downloads go to: {path}", "ar": "التحميلات إلى: {path}"},
+    "dl_folder_change": {"en": "Change download folder", "ar": "تغيير مجلد التحميل"},
+    "dl_folder_reset": {"en": "Use the default folder", "ar": "استخدام المجلد الافتراضي"},
+    "dl_folder_pick": {"en": "Choose the download folder", "ar": "اختر مجلد التحميل"},
+    "dl_folder_free": {"en": "{free} free", "ar": "{free} متاح"},
+    "dl_folder_fallback": {"en": "The saved folder {path} is not available, so the default folder is used.",
+                           "ar": "المجلد المحفوظ {path} غير متاح، لذلك يُستخدم المجلد الافتراضي."},
+    "dl_folder_bad": {"en": "Cannot write to that folder. Pick another one.", "ar": "لا يمكن الكتابة في هذا المجلد. اختر غيره."},
     "upd_title": {"en": "Update available", "ar": "يوجد تحديث"},
-    "upd_body": {"en": "VidGrab {new} is ready. You have {cur}.", "ar": "الإصدار {new} من فيدجراب جاهز. عندك {cur}."},
+    "upd_body": {"en": "WAGHA {new} is ready. You have {cur}.", "ar": "الإصدار {new} من WAGHA جاهز. عندك {cur}."},
     "upd_now": {"en": "Update", "ar": "تحديث"},
     "upd_later": {"en": "Later", "ar": "لاحقاً"},
     "upd_downloading": {"en": "Downloading... {pct}%", "ar": "جاري التحميل... {pct}%"},
-    "upd_restart": {"en": "Update downloaded. VidGrab will close and reopen.", "ar": "تم تحميل التحديث. سيُغلق فيدجراب ويفتح من جديد."},
-    "upd_manual": {"en": "Update downloaded. Unzip it over your VidGrab folder, then start VidGrab again.", "ar": "تم تحميل التحديث. فك الضغط فوق مجلد فيدجراب ثم شغل فيدجراب من جديد."},
+    "upd_restart": {"en": "Update downloaded. WAGHA will close and reopen.", "ar": "تم تحميل التحديث. سيُغلق WAGHA ويفتح من جديد."},
+    "upd_manual": {"en": "Update downloaded. Unzip it over your WAGHA folder (the one with VidGrab.exe), then start WAGHA again.", "ar": "تم تحميل التحديث. فك الضغط فوق مجلد WAGHA (اللي فيه VidGrab.exe) ثم شغل WAGHA من جديد."},
     "upd_failed": {"en": "Update failed: {error}", "ar": "فشل التحديث: {error}"},
 }
 
