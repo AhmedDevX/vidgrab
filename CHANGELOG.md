@@ -2,6 +2,10 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.38
+
+- Lyrics open on a song: the top bar (back chevron and title pill) stayed visible across the lyrics header. Cause: `topRef`, which the lyrics motion and the v1.5.37 guard use to hide that bar, was only assigned for videos, so for songs it was null and nothing hid the bar. It is now set for songs too. Regression from the shared-element lyrics motion in v1.5.36. Compile only, not checked on a device
+
 ## v1.5.37
 
 - Lyrics open: the big player's top bar (back chevron and title pill), cover, title and controls can no longer stay visible over the compact lyrics header. A pre-draw guard hides them whenever lyrics are open and no motion is running, and the picture-in-picture exit no longer shows them while lyrics are open. This is the screenshot where the cover square sat over a second title bar. Cause not proven; the guard covers every path. Compile only, not checked on a device

@@ -795,6 +795,7 @@ class PlayerActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(px(56), px(56)).apply { marginStart = px(10) })
         } else pill
         root.addView(top, topBarParams())
+        topRef = top   // songs too: the lyrics motion and guard hide this bar through topRef
         if (video && pv != null) {
             // "Audio only": the same file keeps playing, the picture is switched off and the audio look is shown.
             val overlay = FrameLayout(this).apply {
