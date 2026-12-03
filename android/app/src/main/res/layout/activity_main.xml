@@ -254,6 +254,13 @@
             android:layout_height="match_parent"
             android:visibility="gone" />
 
+        <!-- ============================= YOUTUBE ============================ -->
+        <FrameLayout
+            android:id="@+id/pageYoutube"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
         <!-- ============================= BROWSE ============================= -->
         <FrameLayout
             android:id="@+id/pageBrowse"

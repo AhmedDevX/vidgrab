@@ -540,7 +540,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             else -> "$n B"
         }
 
-        fun query(context: Context, trash: Boolean = false): List<LibItem> {
+        /** [withDevice] adds the songs and videos the phone's own media index knows about. Only the Player tab
+         *  asks for those: the Downloads page lists what WAGHA downloaded itself, nothing else. */
+        fun query(context: Context, trash: Boolean = false, withDevice: Boolean = false): List<LibItem> {
             val out = mutableListOf<LibItem>()
             val proj = arrayOf(
                 MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
@@ -573,7 +575,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     out += SaveTarget.listTree(context, Uri.parse(t)).filter { (it.name + "|" + it.size) !in have }
                 }
                 // Optional: the songs and videos already on the phone, so nothing has to be imported by hand.
-                if (DeviceMedia.enabled(context) && DeviceMedia.granted(context)) {
+                // Player tab only - a video filmed with the camera must never appear on the Downloads page.
+                if (withDevice && DeviceMedia.enabled(context) && DeviceMedia.granted(context)) {
                     val have = out.map { it.name + "|" + it.size }.toSet()
                     val hidden = DeviceMedia.hidden(context)
                     out += deviceMedia(context).filter {
@@ -611,8 +614,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     // No permission or a broken media index: the app's own files still list normally.
                 }
             }
-            // IS_MUSIC keeps ringtones, alarms and notification sounds out of the Songs page.
-            read(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "${MediaStore.Audio.Media.IS_MUSIC}!=0")
+            // IS_MUSIC keeps ringtones, alarms and notification sounds out of the Songs page, but a voice
+            // recording is usually not marked as music, so anything outside the system sound folders counts too.
+            read(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                "(${MediaStore.Audio.Media.IS_MUSIC}!=0 OR (" +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE 'Ringtones%' AND " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE 'Notifications%' AND " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE 'Alarms%' AND " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE 'Android/media/%'))",
+            )
             read(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
             return out
         }
@@ -901,7 +912,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         val gen = ++refreshGen
         Thread {
-            val its = try { query(context) } catch (_: Exception) { emptyList() }
+            val its = try { query(context, withDevice = hub) } catch (_: Exception) { emptyList() }
             val tr = if (hub) emptyList() else try { query(context, trash = true) } catch (_: Exception) { emptyList() }
             ui.post {
                 if (gen != refreshGen) return@post

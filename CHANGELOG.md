@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.52
+
+(Includes v1.5.51 and everything before it.)
+
+- Layout back to the earlier shape: six tabs at the bottom - Download, Downloads, Player, YouTube, Share and Settings. YouTube is its own page again, as it was before the inner-tab design, with a YouTube icon in the bar.
+- The inner Search / YouTube / Music / Sub tabs on the Download page are gone; the Download page is only the link box again.
+- Kept from 1.5.50 and 1.5.51: the new channel page, the playlist page, the full-screen playlist download sheet, skeleton placeholders and cached-first lists, the parallel list downloads with bounded retries, the 403 playback chain, the trash, the delete rules for files the app did not download, and every earlier motion and glass polish (finger-following swipes, the slide-and-fade tab change, the glass bottom bar, the mini player bar, press feedback).
+- The Downloads page lists only what WAGHA downloaded itself. Videos, photos and voice recordings made on the phone appear in the Player tab only (the optional device scan now feeds that tab alone). The Player tab also picks up voice recordings that are not marked as music, still leaving ringtones, alarms and notification sounds out.
+- The Music feed and the subscriptions feed were only reachable through the removed inner tabs, so they are not in the app now.
+
 ## v1.5.51
 
 (Includes v1.5.50 and everything before it.)
