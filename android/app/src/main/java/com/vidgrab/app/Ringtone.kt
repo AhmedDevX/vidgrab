@@ -57,31 +57,63 @@ object Ringtone {
         val dp = ctx.resources.displayMetrics.density
         val maxLen = minOf(total, 40_000L)
         var start = 0L; var len = minOf(30_000L, total)
+        var stopPrev: () -> Unit = {}
         val info = android.widget.TextView(ctx).apply { textSize = 15f }
         fun upd() { info.text = ctx.getString(R.string.ringtone_range, fmt(start), fmt(len)) }
         val sStart = android.widget.SeekBar(ctx).apply { max = ((total - 1000L) / 1000L).toInt() }
         val sLen = android.widget.SeekBar(ctx).apply { max = (maxLen / 1000L).toInt(); progress = (len / 1000L).toInt() }
         sStart.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(b: android.widget.SeekBar?, p: Int, u: Boolean) { start = p * 1000L; if (start + len > total) len = (total - start).coerceAtLeast(1000L); sLen.progress = (len / 1000L).toInt(); upd() }
+            override fun onProgressChanged(b: android.widget.SeekBar?, p: Int, u: Boolean) { if (u) stopPrev(); start = p * 1000L; if (start + len > total) len = (total - start).coerceAtLeast(1000L); sLen.progress = (len / 1000L).toInt(); upd() }
             override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
             override fun onStopTrackingTouch(b: android.widget.SeekBar?) {}
         })
         sLen.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(b: android.widget.SeekBar?, p: Int, u: Boolean) { len = (p.coerceAtLeast(1)) * 1000L; if (start + len > total) { start = (total - len).coerceAtLeast(0L); sStart.progress = (start / 1000L).toInt() }; upd() }
+            override fun onProgressChanged(b: android.widget.SeekBar?, p: Int, u: Boolean) { if (u) stopPrev(); len = (p.coerceAtLeast(1)) * 1000L; if (start + len > total) { start = (total - len).coerceAtLeast(0L); sStart.progress = (start / 1000L).toInt() }; upd() }
             override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
             override fun onStopTrackingTouch(b: android.widget.SeekBar?) {}
         })
         upd()
+        // Preview: plays the chosen part from the song itself, then stops. Press again after moving the sliders to hear the new part.
+        var player: android.media.MediaPlayer? = null
+        val stopper = Handler(Looper.getMainLooper())
+        val previewBtn = android.widget.Button(ctx).apply { isAllCaps = false; text = ctx.getString(R.string.ringtone_preview) }
+        fun stopPreview() {
+            stopper.removeCallbacksAndMessages(null)
+            try { player?.stop() } catch (_: Exception) {}
+            try { player?.release() } catch (_: Exception) {}
+            player = null
+            previewBtn.text = ctx.getString(R.string.ringtone_preview)
+        }
+        previewBtn.setOnClickListener {
+            if (player != null) { stopPreview(); return@setOnClickListener }
+            try {
+                val mp = android.media.MediaPlayer()
+                mp.setDataSource(ctx, uri)
+                mp.setOnPreparedListener { m ->
+                    m.seekTo(start.toInt())
+                    m.start()
+                    stopper.postDelayed({ stopPreview() }, len)
+                }
+                mp.setOnErrorListener { _, _, _ -> stopPreview(); true }
+                mp.setOnCompletionListener { stopPreview() }
+                player = mp
+                previewBtn.text = ctx.getString(R.string.ringtone_preview_stop)
+                mp.prepareAsync()
+            } catch (_: Exception) { stopPreview() }
+        }
+        stopPrev = { stopPreview() }
         val box = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
-            addView(info); addView(sStart); addView(sLen)
+            addView(info); addView(sStart); addView(sLen); addView(previewBtn)
         }
         android.app.AlertDialog.Builder(ctx)
             .setTitle(R.string.ringtone_trim_title).setView(box)
             .setPositiveButton(R.string.ringtone_use_part) { _, _ -> go(start, len) }
             .setNeutralButton(R.string.ringtone_use_whole) { _, _ -> go(0, 0) }
-            .setNegativeButton(android.R.string.cancel, null).show()
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { stopPreview() }
+            .show()
     }
 
     /** Cuts [startMs, startMs+lenMs) out of an mp3 (frames copied as they are) or an aac/m4a song (re-wrapped, not re-encoded).

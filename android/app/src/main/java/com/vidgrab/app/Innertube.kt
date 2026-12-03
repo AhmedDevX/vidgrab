@@ -73,6 +73,16 @@ object Innertube {
         }
     }
 
+    /** The channel id (UC...) found anywhere inside the given parts of a card, or "". */
+    private fun chanIdIn(vararg parts: JSONObject?): String {
+        var found = ""
+        for (part in parts) {
+            if (part == null || found.isNotEmpty()) continue
+            walk(part) { _, o -> if (found.isEmpty()) o.optString("browseId", "").takeIf { it.startsWith("UC") }?.let { found = it } }
+        }
+        return found
+    }
+
     private fun txt(o: JSONObject?): String {
         if (o == null) return ""
         o.optString("simpleText", "").takeIf { it.isNotEmpty() }?.let { return it }
@@ -151,7 +161,9 @@ object Innertube {
         val thumb = bestThumb(v.optJSONObject("thumbnail")?.optJSONArray("thumbnails")) ?: "https://i.ytimg.com/vi/$id/mqdefault.jpg"
         val avatar = firstThumb(findArr(v.optJSONObject("channelThumbnailSupportedRenderers"), "thumbnails"))
         return FeedItem(id, title, ch, parseDur(txt(v.optJSONObject("lengthText"))), 0, "https://www.youtube.com/watch?v=$id", thumb, false,
-            avatar = avatar, viewsText = views)
+            avatar = avatar, viewsText = views,
+            channelId = chanIdIn(v.optJSONObject("ownerText"), v.optJSONObject("longBylineText"), v.optJSONObject("shortBylineText"),
+                v.optJSONObject("channelThumbnailSupportedRenderers")))
     }
 
     private fun lockup(l: JSONObject): FeedItem? {
@@ -165,7 +177,7 @@ object Innertube {
         val dur = texts.map { parseDur(it) }.firstOrNull { it > 0 } ?: 0L
         val avatar = firstThumb(findArr(lm.optJSONObject("image"), "sources"))
         return FeedItem(id, title, parts.getOrNull(0) ?: "", dur, 0, "https://www.youtube.com/watch?v=$id", thumb, false,
-            avatar = avatar, viewsText = parts.getOrNull(1) ?: "")
+            avatar = avatar, viewsText = parts.getOrNull(1) ?: "", channelId = chanIdIn(lm))
     }
 
     fun videos(root: JSONObject): List<FeedItem> {

@@ -2,6 +2,31 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.47
+
+(Includes v1.5.46 and v1.5.45, which were not published separately, and everything before them.)
+
+- Playlist Shuffle: a random song first, the rest of the queue in random order. Play keeps playlist order.
+- Download on the main page asks first when the link is already in the downloads (file still present), with Download again.
+
+## v1.5.46
+
+(Includes v1.5.45, which was not published separately, and everything before it.)
+
+- Pause now keeps the partial download and does not save it: a stopped yt-dlp could return normally and be treated as finished. Each running download has a labelled Pause / Resume button; Cancel (X) asks first because it deletes the partial file.
+- Downloads: parallel fragments default 8 (saved value frag_n) and a 256K buffer.
+
+## v1.5.45
+
+(Includes everything from v1.5.44 and earlier.)
+
+- YouTube tab: its own search button (top of the tab). Real YouTube search by yt-dlp; tapping a result opens a video page that plays it inside the app, with Download and Close. The old search box on the Download page is hidden (link paste stays).
+- Channel page (Videos, Shorts, Playlists) opens from a channel picture or name on YouTube cards and search results.
+- Quality sheet sizes: audio is estimated only from audio-only streams, video only when a stream near the chosen height exists; otherwise the size is hidden (before, several choices could show the same number).
+- Set as ringtone: Play this part preview.
+- Icon pack v3 wired in (Glass see-through, more margin); icon picker shows real previews.
+- The download engine is started in the background when the app opens.
+
 ## v1.5.44
 
 (This release also contains everything from v1.5.43, v1.5.42, v1.5.41 and v1.5.40; none of them were published separately. The 43 items are listed here.)

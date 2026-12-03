@@ -59,7 +59,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     // Downloads tab: the Running/Completed split. Running lists each active download with its own
     // percent, bar and speed line; Completed is the file list. The hub (Player tab) keeps the plain list.
-    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress, val stateIcon: ImageView, val thumb: ImageView) {
+    private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress, val stateIcon: ImageView, val thumb: ImageView, val stateLabel: TextView? = null) {
         var lastThumb: String? = null
         var lastPaused: Boolean? = null
         var lastPct: String = ""
@@ -142,6 +142,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             if (item.paused != row.lastPaused) {
                 row.lastPaused = item.paused
                 row.stateIcon.setImageResource(if (item.paused) R.drawable.ic_play else R.drawable.ic_pause)
+                row.stateLabel?.text = context.getString(if (item.paused) R.string.dl_btn_resume else R.string.dl_btn_pause)
                 row.box.alpha = if (item.paused) 0.8f else 1f
             }
             row.bar.setIndeterminate(indet)
@@ -182,19 +183,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
             contentDescription = context.getString(R.string.dl_pause_resume)
         }
+        val stateLabel = TextView(context).apply {
+            text = context.getString(R.string.dl_btn_pause); textSize = 12f; paint.isFakeBoldText = true
+            setTextColor(Ui.goldDeep(context)); setPadding(0, 0, (6 * dp).toInt(), 0)
+            setOnClickListener { toggle() }
+        }
         val cancelOne = ImageView(context).apply {
             setImageResource(R.drawable.ic_close); setColorFilter(Ui.primaryText(context))
             setPadding((8 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
             contentDescription = context.getString(R.string.dl_cancel_one)
             setOnClickListener {
-                context.startService(Intent(context, DownloadService::class.java)
-                    .setAction(DownloadService.ACTION_CANCEL_ONE).putExtra(DownloadService.EXTRA_JOB_ID, item.id))
+                // Cancel deletes the partial download, so it asks first. Pause (next to it) keeps everything.
+                GlassDialog.build(context, context.getString(R.string.dl_cancel_one), context.getString(R.string.dl_cancel_ask),
+                    context.getString(R.string.dl_cancel_yes), {
+                        context.startService(Intent(context, DownloadService::class.java)
+                            .setAction(DownloadService.ACTION_CANCEL_ONE).putExtra(DownloadService.EXTRA_JOB_ID, item.id))
+                    }, context.getString(R.string.dl_keep_going), null, positiveIcon = R.drawable.ic_close).dialog.show()
             }
         }
         val top = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(stateLabel)
             addView(stateIcon, LinearLayout.LayoutParams((24 * dp).toInt(), (24 * dp).toInt()).apply { marginEnd = (6 * dp).toInt() })
             addView(pct)
             addView(cancelOne, LinearLayout.LayoutParams((36 * dp).toInt(), (30 * dp).toInt()))
@@ -214,7 +225,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         col.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
         box.addView(thumb, LinearLayout.LayoutParams((64 * dp).toInt(), (64 * dp).toInt()).apply { marginEnd = (12 * dp).toInt() })
         box.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        return RunRow(box, pct, detail, bar, stateIcon, thumb)
+        return RunRow(box, pct, detail, bar, stateIcon, thumb, stateLabel)
     }
 
     /** Refreshes the Running rows once a second and moves to Completed by itself when the queue drains. */
@@ -1778,7 +1789,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 setPlayMode(false); open(songs[0])
             }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
             bar.addView(plBtn(context.getString(R.string.mode_shuffle), R.drawable.ic_shuffle, false, context.getString(R.string.mode_shuffle)) {
-                setPlayMode(true); open(songs.random())
+                setPlayMode(true); open(songs.random(), true)
             }, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = gap })
         }
         bar.addView(plBtn(null, R.drawable.ic_more, false, context.getString(R.string.song_options)) {

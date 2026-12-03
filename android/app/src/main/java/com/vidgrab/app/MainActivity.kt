@@ -196,8 +196,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun showIconPicker() {
         val cur = iconAliases.indexOfFirst { aliasEnabled(it.first) }
+        val previews = listOf(R.mipmap.ic_launcher, R.mipmap.ic_launcher_light, R.mipmap.ic_launcher_glass, R.mipmap.ic_launcher_color)
         GlassMenu.show(this, getString(R.string.icon_pick), iconAliases.mapIndexed { which, (_, res) ->
-            GlassMenu.Entry(R.drawable.ic_palette, getString(res), false, which == cur) {
+            GlassMenu.Entry(previews[which], getString(res), false, which == cur, true) {
                 // Enable the chosen alias first, then disable the others, so the app always has a launcher icon.
                 iconAliases.forEachIndexed { i, (n, _) ->
                     if (i == which) packageManager.setComponentEnabledSetting(
@@ -364,6 +365,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (CertCheck.repackaged(this)) { blockedCopy = true; CertCheck.showAndClose(this); return }   // unofficial repackaged copy
         setContentView(R.layout.activity_main)
+        // Start the download engine in the background now, so the first download does not wait for it (it unpacks on first use).
+        Thread { try { Engine.ensureInit(applicationContext) } catch (_: Exception) {} }.apply { isDaemon = true; start() }
         restyleXmlButtons(findViewById(android.R.id.content))
 
         urlInput = findViewById(R.id.urlInput)
@@ -581,6 +584,8 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------- search
 
     private fun setupSearch() {
+        // The YouTube search lives in the YouTube tab now; this old box on the main Download page is hidden.
+        findViewById<View>(R.id.searchCard)?.visibility = View.GONE
         val input = findViewById<EditText>(R.id.searchInput)
         val go = { runSearch(input.text.toString()) }
         val box = findViewById<android.widget.LinearLayout>(R.id.searchSuggest)
@@ -694,11 +699,22 @@ class MainActivity : AppCompatActivity() {
             (112 * dp).toInt(), (63 * dp).toInt()))
         val meta = listOf(h.channel, Search.formatDuration(h.durationSec))
             .filter { it.isNotEmpty() }.joinToString(" - ")
-        val tv = TextView(this).apply {
-            text = if (meta.isEmpty()) h.title else "${h.title}\n$meta"
-            maxLines = 3
-            setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
-        }
+        val tv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tv.addView(TextView(this).apply { text = h.title; maxLines = 2 })
+        if (meta.isNotEmpty()) tv.addView(TextView(this).apply {
+            text = if (h.channelId.isNotEmpty()) "$meta  \u203A" else meta
+            maxLines = 1
+            // The channel name opens that channel's page.
+            if (h.channelId.isNotEmpty()) {
+                setTextColor(Ui.gold(this@MainActivity))
+                setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+                setOnClickListener {
+                    ChannelPage.show(this@MainActivity, h.channelId, h.channel, null,
+                        { showDownloadPicker(it.url) }, { urlInput.setText(it.url); fetchInfo() })
+                }
+            }
+        })
+        tv.setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
         row.addView(tv, android.widget.LinearLayout.LayoutParams(
             0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.setOnClickListener {
@@ -2286,8 +2302,12 @@ class MainActivity : AppCompatActivity() {
             if (picked != null && playlistUrl == url) picked.toTypedArray() else arrayOf(url)
         val sub = subSel.takeIf { urls.size == 1 && picked == null && !quality.audioOnly && directUrl != url }
         // A plain file link is saved as it is, so it cannot honour an audio-only choice: audio goes through yt-dlp instead.
-        startDownloadFor(urls, quality, directUrl == url && !quality.audioOnly, sub)
-        statusText.text = getString(R.string.download_starting)
+        val go = {
+            startDownloadFor(urls, quality, directUrl == url && !quality.audioOnly, sub)
+            statusText.text = getString(R.string.download_starting)
+        }
+        // One link already in the downloads: say so and offer to download it again (a list pick goes straight through).
+        if (urls.size == 1) askIfAlready(urls[0], go) else go()
     }
 
     private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean, sub: SubSel? = null) {
@@ -2321,6 +2341,27 @@ class MainActivity : AppCompatActivity() {
         else -> q.label
     }
 
+    /** Runs [go] at once, or, when this link is already in the downloads (and the file is still there), says so first
+     *  and lets the user choose to download it again. */
+    private fun askIfAlready(url: String, go: () -> Unit) {
+        Thread {
+            val have = try {
+                val names = OrganizeStore.namesForLink(this, url).toSet()
+                if (names.isEmpty()) emptyList() else LibraryPage.query(this).filter { it.name in names }
+            } catch (_: Throwable) { emptyList() }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (have.isEmpty()) { go(); return@runOnUiThread }
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.already_title)
+                    .setMessage(getString(R.string.already_msg, have.first().name))
+                    .setPositiveButton(R.string.already_again) { _, _ -> go() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }.start()
+    }
+
     /** From the YouTube tab: pick a quality (video sizes and both audio formats), then download. */
     private fun showDownloadPicker(url: String) {
         val open = {
@@ -2330,22 +2371,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         // Already downloaded? Ask first (checked off the main thread; the files must still exist).
-        Thread {
-            val have = try {
-                val names = OrganizeStore.namesForLink(this, url).toSet()
-                if (names.isEmpty()) emptyList() else LibraryPage.query(this).filter { it.name in names }
-            } catch (_: Throwable) { emptyList() }
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                if (have.isEmpty()) { open(); return@runOnUiThread }
-                AlertDialog.Builder(this)
-                    .setTitle(R.string.already_title)
-                    .setMessage(getString(R.string.already_msg, have.first().name))
-                    .setPositiveButton(R.string.already_again) { _, _ -> open() }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-        }.start()
+        askIfAlready(url, open)
     }
 
     /** Google's own sign-in page in a full-screen dialog; the personal lists read again when it closes. */

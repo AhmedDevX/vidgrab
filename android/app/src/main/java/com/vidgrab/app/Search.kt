@@ -11,6 +11,7 @@ data class SearchHit(
     val channel: String,
     val durationSec: Long?,
     val url: String,
+    val channelId: String = "",
 ) {
     /** Public YouTube thumbnail URL for this video id. */
     val thumbUrl: String get() = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
@@ -43,7 +44,7 @@ object Search {
                     o.optDouble("duration").toLong() else null
                 val u = o.optString("url", "")
                 val url = if (u.startsWith("http")) u else "https://www.youtube.com/watch?v=$id"
-                hits += SearchHit(id, title, channel, dur, url)
+                hits += SearchHit(id, title, channel, dur, url, o.optString("channel_id", "").takeIf { it.startsWith("UC") } ?: "")
             } catch (_: Exception) {
                 // skip malformed line
             }

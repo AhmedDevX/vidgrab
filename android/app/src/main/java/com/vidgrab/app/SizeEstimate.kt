@@ -56,12 +56,16 @@ object SizeEstimate {
         fun bestAudio(): Long? = audioOnlyFmts
             .map { sizeOf(it, durationSec) }.filter { it > 0 }.maxOrNull()
         if (audioOnly) {
-            return bestAudio() ?: formats.filter { it.hasAudio }
-                .map { sizeOf(it, durationSec) }.filter { it > 0 }.minOrNull()
+            // Only from audio-only streams. The size of a combined video+audio stream says nothing about the audio file,
+            // so without an audio-only stream the size stays unknown (hidden) instead of a wrong number.
+            return bestAudio()
         }
         val videos = formats.filter { it.hasVideo && (maxHeight == null || it.height <= maxHeight) }
         if (videos.isEmpty()) return null
         val top = videos.maxOf { it.height }
+        // The list has no stream near the asked quality (for example only 360p exists but 720p was asked):
+        // showing that stream's size under the higher quality would be a wrong number, so it stays unknown.
+        if (maxHeight != null && top * 100 < maxHeight * 70) return null
         val v = videos.filter { it.height == top }
             .maxByOrNull { sizeOf(it, durationSec) } ?: return null
         val vs = sizeOf(v, durationSec)

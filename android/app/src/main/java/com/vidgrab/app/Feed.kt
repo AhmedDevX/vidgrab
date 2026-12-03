@@ -74,6 +74,7 @@ data class FeedItem(
     val id: String, val title: String, val channel: String, val durationSec: Long, val views: Long,
     val url: String, val thumb: String?, val playlist: Boolean,
     val avatar: String? = null, val viewsText: String = "", val list: Boolean = false,
+    val channelId: String = "",
 )
 
 /** Feed data from yt-dlp's own search (no login, no cookies). Results are kept on disk so a tab opens at once. */
@@ -108,7 +109,7 @@ object FeedSource {
                     thumb = best
                 }
                 if (thumb == null && !pl) thumb = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
-                out += FeedItem(id, title, ch, dur, views, url, thumb, pl)
+                out += FeedItem(id, title, ch, dur, views, url, thumb, pl, channelId = o.optString("channel_id", "").takeIf { it.startsWith("UC") } ?: "")
             } catch (_: Exception) {}
         }
         return out
@@ -199,7 +200,28 @@ class FeedView(
         setPadding(0, px(4), 0, px(12))
         itemAnimator = null
     }
-    val root = FrameLayout(ctx).apply { addView(rv, FrameLayout.LayoutParams(-1, -1)) }
+    val root = FrameLayout(ctx).apply {
+        if (kind == 0) {
+            // The YouTube tab has its own search bar at the top; it opens the YouTube search page.
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            val bar = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(16), 0, px(16), 0)
+                background = GradientDrawable().apply {
+                    cornerRadius = px(24).toFloat(); setColor(ctx.getColor(R.color.card_fill))
+                    setStroke(px(1), ctx.getColor(R.color.card_stroke))
+                }
+                isClickable = true
+                contentDescription = ctx.getString(R.string.search_hint)
+                setOnClickListener { YtSearchPage.show(ctx, onDownload, onPlaylist) }
+                addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_search); setColorFilter(Ui.gold(ctx)) }, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(12) })
+                addView(TextView(ctx).apply { text = ctx.getString(R.string.search_hint); textSize = 15f; setTextColor(Ui.secondaryText(ctx)) })
+            }
+            col.addView(bar, LinearLayout.LayoutParams(-1, px(48)).apply { setMargins(px(14), px(8), px(14), px(4)) })
+            col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(col, FrameLayout.LayoutParams(-1, -1))
+        } else addView(rv, FrameLayout.LayoutParams(-1, -1))
+    }
 
     init { rv.adapter = Adapter() }
 
@@ -380,6 +402,20 @@ class FeedView(
             } catch (_: Exception) { emptyList() }
             if (chanSel == id) { chanVideos = list; show() }
         }
+    }
+
+    /** Channel page use: shows the given list (null = loading) instead of a feed. */
+    fun showList(list: List<FeedItem>?) {
+        chanSel = null; note = null
+        if (list == null) { rows.clear(); rows += Row.Msg(ctx.getString(R.string.feed_loading), null, null); rv.adapter?.notifyDataSetChanged(); return }
+        videos = list
+        if (list.isEmpty()) { rows.clear(); rows += Row.Msg(ctx.getString(R.string.feed_failed), null, null); rv.adapter?.notifyDataSetChanged(); return }
+        show()
+    }
+
+    private fun openChannel(item: FeedItem) {
+        if (item.channelId.isEmpty()) return
+        ChannelPage.show(ctx, item.channelId, item.channel, item.avatar, onDownload, onPlaylist)
     }
 
     private fun show() {
@@ -666,8 +702,12 @@ class FeedView(
                     h.avatar?.visibility = if (item.avatar != null) View.VISIBLE else View.GONE
                     h.avatar?.let { Img.load(it, item.avatar, 100) }
                     Img.load(h.thumb!!, item.thumb, 720)
-                    val go = View.OnClickListener { onDownload(item) }
+                    val go = View.OnClickListener { if (item.playlist) onPlaylist(item) else onDownload(item) }
                     h.itemView.setOnClickListener(go); h.dl?.setOnClickListener(go)
+                    // Channel picture and channel name open that channel's page.
+                    val toChan = if (item.channelId.isNotEmpty()) View.OnClickListener { openChannel(item) } else null
+                    h.avatar?.setOnClickListener(toChan); h.avatar?.isClickable = toChan != null
+                    h.sub?.setOnClickListener(toChan); h.sub?.isClickable = toChan != null
                     // Finger down: start reading this video's info a moment before the tap completes.
                     h.itemView.setOnTouchListener { _, ev ->
                         if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && !item.playlist) Prefetch.enqueue(ctx, item.url)

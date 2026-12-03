@@ -5,7 +5,7 @@ import android.widget.LinearLayout
 
 /** A glass popup list: each entry has a frosted circle icon, same look as the quality picker. */
 object GlassMenu {
-    class Entry(val icon: Int, val label: String, val danger: Boolean = false, val selected: Boolean = false, val action: () -> Unit)
+    class Entry(val icon: Int, val label: String, val danger: Boolean = false, val selected: Boolean = false, val colorIcon: Boolean = false, val action: () -> Unit)
 
     class SheetRow(val label: String, val active: Boolean, val arrow: String?, val action: () -> Unit)
 
@@ -14,7 +14,7 @@ object GlassMenu {
     fun showSheet(ctx: Context, title: String, rows: List<SheetRow>) {
         val dp = ctx.resources.displayMetrics.density
         val dlg = try { com.google.android.material.bottomsheet.BottomSheetDialog(ctx) } catch (_: Exception) {
-            show(ctx, title, rows.map { r -> Entry(R.drawable.ic_order, r.label, false, r.active, r.action) }); return
+            show(ctx, title, rows.map { r -> Entry(R.drawable.ic_order, r.label, false, r.active, false, r.action) }); return
         }
         val rad = 28 * dp
         val col = LinearLayout(ctx).apply {
@@ -65,7 +65,7 @@ object GlassMenu {
         for (e in entries) {
             val row = QualityPicker.glassRow(ctx, e.icon, e.label, null, titleView = {
                 if (e.danger) it.setTextColor(0xFFFFB4A8.toInt())
-            })
+            }, colorIcon = e.colorIcon)
             QualityPicker.setRowStyle(ctx, row, e.selected)
             row.setOnClickListener { parts.dialog.dismiss(); e.action() }
             col.addView(row)

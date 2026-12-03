@@ -27,6 +27,9 @@ object DlPrefs {
 
     // ---- stored values
 
+    /** Parallel fragments inside one download (yt-dlp --concurrent-fragments); saved value "frag_n", default 8. */
+    fun fragments(c: Context): Int = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getInt("frag_n", 8).coerceIn(1, 16)
+
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
 
     fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }

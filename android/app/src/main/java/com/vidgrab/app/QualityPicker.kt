@@ -30,7 +30,7 @@ object QualityPicker {
 
     /** A glass row: frosted circle with an icon, then a title and a second line. */
     fun glassRow(act: android.content.Context, icon: Int, title: String, sub: String?, titleView: ((TextView) -> Unit)? = null,
-                         subView: ((TextView) -> Unit)? = null): LinearLayout {
+                         subView: ((TextView) -> Unit)? = null, colorIcon: Boolean = false): LinearLayout {
         val dp = act.resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         return LinearLayout(act).apply {
@@ -45,9 +45,10 @@ object QualityPicker {
                 }
             }
             circle.addView(ImageView(act).apply {
-                setImageResource(icon); setColorFilter(Ui.goldLight(act))
+                setImageResource(icon)
+                if (!colorIcon) setColorFilter(Ui.goldLight(act))   // a real app icon keeps its own colours
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+            }, FrameLayout.LayoutParams(if (colorIcon) px(38) else px(20), if (colorIcon) px(38) else px(20), Gravity.CENTER))
             addView(circle, LinearLayout.LayoutParams(px(42), px(42)))
             val tx = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
             tx.addView(TextView(act).apply {

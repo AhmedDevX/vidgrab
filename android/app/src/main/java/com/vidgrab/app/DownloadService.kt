@@ -490,7 +490,8 @@ class DownloadService : Service() {
                         req.addOption("--no-playlist")
                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
-                        req.addOption("--concurrent-fragments", "4")
+                        req.addOption("--concurrent-fragments", DlPrefs.fragments(this).toString())
+                        req.addOption("--buffer-size", "256K")
                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
@@ -511,6 +512,9 @@ class DownloadService : Service() {
                         try {
                             awaitResume(job)
                             YoutubeDL.getInstance().execute(req, job.procId, onProg)
+                            // A stopped yt-dlp can return normally; never treat that as a finished download.
+                            if (job.cancelled()) throw IllegalStateException("cancelled")
+                            if (job.pauseKill) { job.pauseKill = false; continue }
                             job.paused = false
                             return
                         } catch (e: Exception) {
