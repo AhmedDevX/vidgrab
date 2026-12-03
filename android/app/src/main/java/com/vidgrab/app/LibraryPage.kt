@@ -39,6 +39,8 @@ data class LibItem(
     val external: Boolean = false,
     /** Length in ms and picture height in px as the media index already knows them (0 = unknown, read from the file instead). */
     val durMs: Long = 0L, val vh: Int = 0,
+    /** The file's path on the phone, when the media index knows it: used to tell the scanner a file is gone. */
+    val path: String? = null,
 ) { val kind: FileKind get() = FileKind.of(name, mime) }
 
 /** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type.
@@ -520,11 +522,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
         /** Deletes a file for good, whichever way it is stored. False when Android refused. */
         fun removeForever(context: Context, item: LibItem): Boolean = try {
-            if (item.external) {
-                // A song or video that was already on the phone: take it off this list, never off the phone.
-                DeviceMedia.hide(context, item.uri.toString()); true
-            } else if (item.saf) android.provider.DocumentsContract.deleteDocument(context.contentResolver, item.uri)
-            else context.contentResolver.delete(item.uri, null, null) > 0
+            if (item.saf) android.provider.DocumentsContract.deleteDocument(context.contentResolver, item.uri)
+            else {
+                val gone = context.contentResolver.delete(item.uri, null, null) > 0
+                // Tell the media index (and so every gallery) the file is gone, or its entry can stay behind.
+                if (gone) item.path?.let { p ->
+                    try { android.media.MediaScannerConnection.scanFile(context, arrayOf(p), null, null) } catch (_: Exception) {}
+                }
+                gone
+            }
         } catch (_: Exception) { false }
 
         fun humanSize(n: Long): String = when {
@@ -540,7 +546,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
                 MediaStore.Downloads.SIZE, MediaStore.Downloads.MIME_TYPE,
                 MediaStore.Downloads.DATE_ADDED, MediaStore.MediaColumns.DURATION,
-                MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT)
+                MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
+                MediaStore.MediaColumns.RELATIVE_PATH)
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
                 "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING}=0",
@@ -555,7 +562,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                         ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
                         c.getString(1) ?: "file", c.getLong(2), c.getString(3), c.getLong(4),
                         durMs = if (c.isNull(5)) 0L else c.getLong(5),
-                        vh = if (c.isNull(6) || c.isNull(7)) 0 else minOf(c.getInt(6), c.getInt(7)))
+                        vh = if (c.isNull(6) || c.isNull(7)) 0 else minOf(c.getInt(6), c.getInt(7)),
+                        path = c.getString(8)?.let { rel -> android.os.Environment.getExternalStorageDirectory().absolutePath + "/" + rel + nm })
                 }
             }
             if (!trash) {
@@ -2780,14 +2788,22 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         (context as? android.app.Activity)?.overridePendingTransition(R.anim.player_in, R.anim.stay)
     }
 
+    /** MainActivity supplies this: Android's own delete dialog is the only way to remove a file this app did not
+     *  create (another app's media, or a file from before a reinstall). */
+    var requestDeviceDelete: ((List<Uri>) -> Unit)? = null
+
+    fun refreshNow() { refresh() }
+
     /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.
      *  Works for files this install created; files from an older install may refuse (shown as a message). */
     private fun moveTo(it: LibItem, path: String, doneMsg: Int) {
-        if (it.external) { Toast.makeText(context, R.string.scan_external_move, Toast.LENGTH_LONG).show(); return }
         try {
             val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, path) }
             if (context.contentResolver.update(it.uri, v, null, null) > 0) {
                 Toast.makeText(context, doneMsg, Toast.LENGTH_SHORT).show()
+                // The file moved: tell the media index, so the gallery drops the old place and knows the new one.
+                it.path?.let { p -> try { android.media.MediaScannerConnection.scanFile(context, arrayOf(p), null, null) } catch (_: Exception) {} }
+                if (path == TRASH_PATH) ensureTrashMarker()
             } else {
                 Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
             }
@@ -2795,6 +2811,37 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             Toast.makeText(context, R.string.lib_trash_failed, Toast.LENGTH_LONG).show()
         }
         refresh()
+    }
+
+    /** One empty .nomedia file in the trash folder, so a later scan does not index what is waiting there.
+     *  Best effort: some phones refuse to index or create it, and that is not an error. */
+    private fun ensureTrashMarker() {
+        val p = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+        if (p.getBoolean("trash_nomedia", false)) return
+        try {
+            val v = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, ".nomedia")
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, TRASH_PATH)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val u = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
+            if (u != null) {
+                context.contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                p.edit().putBoolean("trash_nomedia", true).apply()
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** A file WAGHA did not download: Android's delete dialog removes it from the phone for good. */
+    private fun deleteOnDevice(list: List<LibItem>) {
+        val ask = requestDeviceDelete
+        if (ask == null || list.isEmpty()) {
+            Toast.makeText(context, R.string.del_device_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        finishSelection()
+        ask(list.map { it.uri })
     }
 
     private fun toggleSelected(item: LibItem) {
@@ -2815,23 +2862,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val list = selectedItems()
         if (list.isEmpty()) return
         val toPath = if (showTrash) LIVE_PATH else TRASH_PATH
-        val hasSaf = !showTrash && list.any { it.saf }
+        // Files WAGHA did not download (or files in a picked folder) have no trash of their own: they are deleted.
+        val permanent = list.filter { it.external || it.saf }
+        val trashable = list.filter { !it.external && !it.saf }
         val go = {
             var ok = 0
-            for (it in list) {
+            for (it in trashable) {
                 try {
-                    if (it.saf) { if (removeForever(context, it)) ok++ }
-                    else {
-                        val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, toPath) }
-                        if (context.contentResolver.update(it.uri, v, null, null) > 0) ok++
+                    val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, toPath) }
+                    if (context.contentResolver.update(it.uri, v, null, null) > 0) {
+                        ok++
+                        it.path?.let { p -> try { android.media.MediaScannerConnection.scanFile(context, arrayOf(p), null, null) } catch (_: Exception) {} }
                     }
                 } catch (_: Exception) {}
             }
+            for (it in permanent) {
+                if (it.external) continue   // deleted through Android's own dialog below
+                try { if (removeForever(context, it)) ok++ } catch (_: Exception) {}
+            }
             Toast.makeText(context, context.getString(if (showTrash) R.string.sel_restored else R.string.sel_moved, ok), Toast.LENGTH_SHORT).show()
             finishSelection()
+            if (!showTrash) permanent.filter { it.external }.takeIf { it.isNotEmpty() }?.let { deleteOnDevice(it) }
         }
         if (showTrash) { go(); return }
-        if (hasSaf) {
+        if (permanent.isNotEmpty()) {
             glassConfirm(context.getString(R.string.sel_forever_title, list.size), context.getString(R.string.lib_empty_trash_confirm),
                 context.getString(R.string.lib_delete_forever)) { go() }
             return
@@ -2845,8 +2899,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (list.isEmpty()) return
         glassConfirm(context.getString(R.string.sel_forever_title, list.size), context.getString(R.string.lib_empty_trash_confirm),
             context.getString(R.string.lib_delete_forever)) {
-            list.forEach { removeForever(context, it) }
+            val ext = list.filter { it.external }
+            list.filter { !it.external }.forEach { removeForever(context, it) }
             finishSelection()
+            if (ext.isNotEmpty()) deleteOnDevice(ext)
         }
     }
 
@@ -2869,6 +2925,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private fun confirmDelete(it: LibItem) {
+        // A song or video that was already on the phone: deleting it needs Android's own dialog, and the message
+        // says so plainly before anything happens.
+        if (it.external) {
+            glassConfirm(context.getString(R.string.del_device_title), context.getString(R.string.del_device_body, it.name),
+                context.getString(R.string.lib_delete_forever)) { deleteOnDevice(listOf(it)) }
+            return
+        }
         if (it.saf) { confirmDeleteForever(it); return }   // files in a picked folder have no trash
         glassConfirm(context.getString(R.string.lib_trash_title), it.name,
             context.getString(R.string.lib_move_to_trash)) { moveTo(it, TRASH_PATH, R.string.lib_moved) }
@@ -2888,8 +2951,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             trashItems.forEach { removeForever(context, it) }
             refresh()
         }
-    }
-}
+    }}
 
 
 /** The Player tab's list: reports a clearly horizontal finger swipe (1 = left, next page; -1 = right, previous page).

@@ -191,6 +191,14 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
+                <!-- Below the link field and the quality cards: the button shows once a quality is picked. -->
+                <Button
+                    android:id="@+id/downloadButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/download" />
+
                 <TextView
                     android:id="@+id/sizeNote"
                     android:layout_width="match_parent"
@@ -216,13 +224,6 @@
                 android:paddingHorizontal="16dp"
                 android:paddingTop="4dp"
                 android:paddingBottom="6dp">
-                <Button
-                    android:id="@+id/downloadButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/download" />
-
                 <ProgressBar
                     android:id="@+id/progressBar"
                     style="?android:attr/progressBarStyleHorizontal"

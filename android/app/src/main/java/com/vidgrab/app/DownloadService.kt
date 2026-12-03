@@ -166,12 +166,19 @@ class DownloadService : Service() {
             if (idle()) stopSelf()
             return START_NOT_STICKY
         }
-        val job = Job(
-            nextId.getAndIncrement(), cancelGen.get(), urls, url, format, audioOnly, audioFmt, subs,
-            intent.getIntExtra(EXTRA_SUB_SAVE, 2), intent.getBooleanExtra(EXTRA_DIRECT, false),
-            intent.getStringExtra(EXTRA_USER_AGENT), intent.getStringExtra(EXTRA_COOKIE), intent.getStringExtra(EXTRA_REFERER),
-        )
-        synchronized(lock) { pending.add(job) }
+        // A list (a playlist, a channel selection) becomes one job per link, so its links download together up to the
+        // "at once" limit in Settings instead of waiting for each other. The label keeps the 3/12 count on screen.
+        val gen = cancelGen.get()
+        val subSave = intent.getIntExtra(EXTRA_SUB_SAVE, 2)
+        val direct = intent.getBooleanExtra(EXTRA_DIRECT, false)
+        val ua = intent.getStringExtra(EXTRA_USER_AGENT)
+        val cookie = intent.getStringExtra(EXTRA_COOKIE)
+        val referer = intent.getStringExtra(EXTRA_REFERER)
+        val jobs = urls.mapIndexed { i, u ->
+            Job(nextId.getAndIncrement(), gen, listOf(u), u, format, audioOnly, audioFmt, subs, subSave, direct, ua, cookie, referer)
+                .also { j -> if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] " }
+        }
+        synchronized(lock) { pending.addAll(jobs) }
         if (!fgStarted) {
             Notifs.ensureChannel(this)
             startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("WAGHA downloading").build())
@@ -392,7 +399,7 @@ class DownloadService : Service() {
             var lastName = ""
             var lastErr: Exception? = null
             for ((i, u) in urls.withIndex()) {
-                job.batchLabel = if (urls.size > 1) "[${i + 1}/${urls.size}] " else ""
+                if (urls.size > 1) job.batchLabel = "[${i + 1}/${urls.size}] "
                 try {
                     lastName = downloadOne(job, u, if (urls.size == 1) job.subs else null)
                     ok++
@@ -402,7 +409,7 @@ class DownloadService : Service() {
                     lastErr = e
                 }
             }
-            job.batchLabel = ""
+            if (urls.size > 1) job.batchLabel = ""
             if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
             val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + job.subsNote
             else getString(R.string.dl_done_many, ok, urls.size) +
@@ -479,6 +486,13 @@ class DownloadService : Service() {
             var infoFile: File? = InfoCache.fresh(this, url, fastPref)
             var fast = infoFile == null && fastPref
             var useSubs = true
+            // When YouTube refuses the stream (403) the same link is asked again with another player client; its links
+            // only play/download with that client, so the client name is kept for the request that succeeds.
+            var client: String? = null
+            var clientIdx = 0
+            var attempts = 0
+            job.detail = getString(R.string.dl_detail_reading)
+            publish()
             fun runWithFormatFallback() {
                 val selectors = listOf(format, null, "best*")
                 var last: Exception? = null
@@ -492,9 +506,15 @@ class DownloadService : Service() {
                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         req.addOption("--concurrent-fragments", DlPrefs.fragments(this).toString())
                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
+                        // Bounded retries: yt-dlp's default of 10 per fragment turns one refused link into minutes of waiting.
+                        req.addOption("--retries", "3")
+                        req.addOption("--fragment-retries", "3")
+                        req.addOption("--extractor-retries", "2")
+                        req.addOption("--socket-timeout", "20")
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
-                        if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+                        if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client")
+                        else if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
                         if (sel != null) req.addOption("-f", sel)
                         req.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
                         if (audioOnly) {
@@ -523,18 +543,29 @@ class DownloadService : Service() {
                                 job.pauseKill = false
                                 continue
                             }
+                            attempts++
+                            val room = attempts <= 8
                             // The saved info or the fast client may not work for this link (expired stream links,
                             // missing formats): fall back to the normal full read and retry the same selector.
-                            if (infoFile != null) {
+                            if (infoFile != null && room) {
                                 infoFile = null; InfoCache.drop(this, url)
                                 job.curPhase = 0; job.percent = 0f; publish()
                                 continue
                             }
-                            if (fast) {
+                            if (fast && room) {
                                 fast = false
                                 continue
                             }
-                            if (subs != null && useSubs) {
+                            // Another client (ios, tv, mweb, web): YouTube refuses the default client's links with 403.
+                            if (clientIdx < Engine.FALLBACK_CLIENTS.size && room) {
+                                client = Engine.FALLBACK_CLIENTS[clientIdx++]
+                                fast = false
+                                job.curPhase = 0; job.percent = 0f
+                                job.detail = getString(R.string.dl_detail_client, client)
+                                publish()
+                                continue
+                            }
+                            if (subs != null && useSubs && room) {
                                 // Maybe the subtitle step broke the run (for example embedding): get the video without it,
                                 // the subtitles are fetched on their own afterwards.
                                 useSubs = false
@@ -554,13 +585,20 @@ class DownloadService : Service() {
                 runWithFormatFallback()
             } catch (first: Exception) {
                 if (job.cancelled()) throw first
-                // One retry on the nightly yt-dlp channel (YouTube changes fast).
-                if (job.nightlyTried) throw first
-                // A dropped connection or a full phone is not fixed by a new yt-dlp: do not spend time and data on it.
-                val why = failReason(job.curPhase, first.message ?: first.toString())
-                if (why == R.string.fail_r_network || why == R.string.fail_r_space || why == R.string.fail_r_merge) throw first
+                // One retry on the nightly yt-dlp channel (YouTube changes fast), at most once every few hours for
+                // the whole app: a refused link must not download yt-dlp again for every song of a list.
+                if (job.nightlyTried || !Engine.mayTryNightly(this)) throw first
+                val raw0 = first.message ?: first.toString()
+                // A dropped connection, a full phone or a refused stream (403) is not fixed by a new yt-dlp: do not
+                // spend time and data on it.
+                val why = failReason(job.curPhase, raw0)
+                if (why == R.string.fail_r_network || why == R.string.fail_r_space || why == R.string.fail_r_merge ||
+                    raw0.contains("403")) throw first
                 job.nightlyTried = true
-                job.curPhase = 0; job.percent = 0f; publish()
+                Engine.markNightlyTried(this)
+                job.curPhase = 0; job.percent = 0f
+                job.detail = getString(R.string.dl_detail_update)
+                publish()
                 try {
                     Engine.update(this, nightly = true)
                 } catch (_: Exception) {
@@ -629,9 +667,24 @@ class DownloadService : Service() {
                 }
             }
             if (audioOnly && !job.cancelled()) {
-                // Best effort, after the song is already in Downloads: cover picture and lyrics.
+                // Cover picture and lyrics are best effort and happen after the song is in Downloads, on their own
+                // thread, so the next song starts at once instead of waiting for them. They own the temp folder.
+                job.tmpPath = null
+                scope.launch {
+                    try { coverAndLyrics(job, url, produced0, produced, savedName, tmpDir, fastPref) } catch (_: Exception) {}
+                    finally { tmpDir.deleteRecursively() }
+                }
+            } else {
+                tmpDir.deleteRecursively()
+                job.tmpPath = null
+            }
+            return savedName
+    }
+
+    /** The second yt-dlp run of an audio download: thumbnail and lyrics into the temp folder, then the copies the
+     *  player reads. Runs in the background, so it never holds up the queue. */
+    private fun coverAndLyrics(job: Job, url: String, produced0: File, produced: File, savedName: String, tmpDir: File, fastPref: Boolean) {
                 try {
-                    job.curPhase = 3; job.detail = ""; publish()
                     val r2 = YoutubeDLRequest(url)
                     Engine.jsRuntimeOption(this)?.let { r2.addOption(it.first, it.second) }
                     Engine.cacheDirOption(this).let { r2.addOption(it.first, it.second) }
@@ -657,10 +710,6 @@ class DownloadService : Service() {
                     }
                 } catch (_: Exception) {}
                 Covers.saveSidecars(this, produced, savedName, tmpDir)
-            }
-            tmpDir.deleteRecursively()
-            job.tmpPath = null
-            return savedName
     }
 
     /** Reads the chosen subtitle from the saved link info and writes it as .srt. Returns the file, or null with

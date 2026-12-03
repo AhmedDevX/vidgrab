@@ -756,6 +756,42 @@ class MainActivity : AppCompatActivity() {
     private var library: LibraryPage? = null
     private var playerHub: LibraryPage? = null
 
+    /** Android's own delete dialog: the only way to remove a file this app did not create (scoped storage). */
+    private val deleteRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val ok = r.resultCode == android.app.Activity.RESULT_OK
+        toast(getString(if (ok) R.string.del_device_done else R.string.del_device_cancel))
+        library?.refreshNow(); playerHub?.refreshNow()
+    }
+
+    /** Deletes files the app did not download: API 30+ asks with MediaStore.createDeleteRequest, Android 10 with
+     *  the per-file permission dialog. Nothing is deleted without the system's own confirmation. */
+    private fun requestDeviceDelete(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val pi = android.provider.MediaStore.createDeleteRequest(contentResolver, uris)
+                deleteRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                return
+            }
+            var done = 0
+            for (u in uris) {
+                try {
+                    if (contentResolver.delete(u, null, null) > 0) done++
+                } catch (e: SecurityException) {
+                    val sender = (e as? android.app.RecoverableSecurityException)?.userAction?.actionIntent?.intentSender
+                    if (sender != null) {
+                        deleteRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+                        return
+                    }
+                }
+            }
+            toast(getString(if (done > 0) R.string.del_device_done else R.string.del_device_failed))
+            library?.refreshNow(); playerHub?.refreshNow()
+        } catch (_: Exception) {
+            toast(getString(R.string.del_device_failed))
+        }
+    }
+
     /** Refreshes the Downloads list and the Player tab (they show the same files). */
     private fun refreshLibraries() { library?.refresh(); playerHub?.refresh() }
 
@@ -855,11 +891,12 @@ class MainActivity : AppCompatActivity() {
         // Download page inner tabs: Search | YouTube | Music | Subscriptions (feeds read with yt-dlp, no login).
         downloadTabs = DownloadTabs(this,
             { url -> showDownloadPicker(url) },
-            { url -> downloadTabs?.select(0, false); urlInput.setText(url); fetchInfo() },
+            { item -> openPlaylist(item) },
             { signInYoutube() },
             { item -> WatchPage.show(this, item, { showDownloadPicker(it.url) }) },
         ).also { it.attach(pageDownload as android.widget.LinearLayout, findViewById(R.id.downloadScroll)) }
         val lib = LibraryPage(this).also { it.build() }
+        lib.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
         library = lib
         findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
         val hubPage = LibraryPage(this, hub = true).also {
@@ -871,6 +908,7 @@ class MainActivity : AppCompatActivity() {
             it.build()
         }
         playerHub = hubPage
+        hubPage.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
         findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage.root)
         // Four main tabs plus Settings: Download, Downloads, YouTube, Share, Settings.
         navBar = NavBar(this, listOf(
@@ -2375,6 +2413,24 @@ class MainActivity : AppCompatActivity() {
         }
         // Already downloaded? Ask first (checked off the main thread; the files must still exist).
         askIfAlready(url, open)
+    }
+
+    /** A playlist card anywhere (a channel's Playlists tab, search results, the Music tab) opens its own page: the
+     *  playlist's videos as cards, each one playable or downloadable, plus one Download all button. */
+    private fun openPlaylist(item: FeedItem) {
+        PlaylistPage.show(this, item.url, item.title, item.thumb,
+            onDownload = { showDownloadPicker(it.url) },
+            onOpen = { v -> WatchPage.show(this, v, { showDownloadPicker(it.url) }) },
+            onDownloadAll = { list -> downloadAll(list) })
+    }
+
+    /** Download all of a playlist: one quality for the whole list, then the videos download together. */
+    private fun downloadAll(items: List<FeedItem>) {
+        if (items.isEmpty()) return
+        QualityPicker.show(this, items.first().url, prefs) { q, sub ->
+            startDownloadFor(items.map { it.url }.toTypedArray(), q, false, sub)
+            toast(getString(R.string.download_starting))
+        }
     }
 
     /** Google's own sign-in page in a full-screen dialog; the personal lists read again when it closes. */

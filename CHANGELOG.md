@@ -2,6 +2,19 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.50
+
+(Includes v1.5.49 and everything before it.)
+
+- Video page playback: when a stream is refused (HTTP 403), the page reads the video again with another YouTube client (ios, tv, mweb, web) and plays with that client's own user-agent and headers; when no client plays, the video is saved on the phone and the saved file is played.
+- Playlists open their own page (from a channel's Playlists tab, from search results and from the Music albums): the playlist's videos as cards, each playable or downloadable, plus one Download all button.
+- Search page: the Download button moved from the top of the page into the page itself, under the link field and the quality cards.
+- Download lists: a list of links is now split into one job per link, so several download at once up to the "at once" limit in Settings instead of one after another.
+- Audio downloads: the cover and lyrics step (a second yt-dlp run) is done in the background after the song is saved, so it no longer holds up the next song in the queue.
+- Download retries bounded (3 per file, 3 per fragment, 2 extraction retries) and the nightly yt-dlp update is at most once every 6 hours and skipped on HTTP 403, so one refused link cannot hold a queue for minutes. The Running page shows the current step (reading the link, trying client X, updating yt-dlp).
+- Deleting a song or video WAGHA did not download is now possible: a warning, then Android's own delete dialog (MediaStore.createDeleteRequest on Android 11+, the per-file permission dialog on Android 10).
+- Delete forever now also tells the media index the file is gone (MediaScannerConnection), so the Gallery stops listing it; the trash folder gets a .nomedia marker.
+
 ## v1.5.49
 
 (Includes v1.5.48 and v1.5.47 and everything before them.)

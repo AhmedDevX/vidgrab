@@ -26,6 +26,23 @@ object Engine {
 
     val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=android_vr"
 
+    /** Player clients tried, in order, when the default one is refused (an HTTP 403 on the stream links): the
+     *  default client's links are bound to it, so asking again with another client is the only way to get links
+     *  that work. Which of them works today is a hypothesis: YouTube changes this often. */
+    val FALLBACK_CLIENTS = listOf("ios", "tv", "mweb", "web")
+
+    /** The nightly yt-dlp is fetched at most once in this window, shared by every download: one refused link must
+     *  not start a new download of yt-dlp for every song of a list. */
+    private const val NIGHTLY_GAP_MS = 6L * 60 * 60 * 1000
+    fun mayTryNightly(context: Context): Boolean {
+        val p = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+        return System.currentTimeMillis() - p.getLong("nightly_try_at", 0L) > NIGHTLY_GAP_MS
+    }
+    fun markNightlyTried(context: Context) {
+        context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
+            .putLong("nightly_try_at", System.currentTimeMillis()).apply()
+    }
+
     /** Installed yt-dlp version (what the app actually runs), or "unknown". */
     fun version(context: Context): String = try {
         YoutubeDL.getInstance().versionName(context.applicationContext)

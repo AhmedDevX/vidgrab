@@ -3,6 +3,7 @@ package com.vidgrab.app
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.Window
@@ -22,34 +23,49 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
-/** The video page opened from a YouTube search result: the video plays right here (a single stream link read with yt-dlp,
- *  played by the in-app player) and the page offers Download, or just keep watching. */
+/** The video page opened from a YouTube search result or a playlist: the video plays right here (a single stream link read
+ *  with yt-dlp, played by the in-app player) and the page offers Download, or just keep watching. */
 object WatchPage {
     /** What to play: one link with picture and sound (or a video link plus a sound link) and the headers it needs. */
     private class Stream(val video: String, val audio: String?, val headers: Map<String, String>, val label: String = "")
 
-    /** The link's info JSON: the saved one (the quality sheet and the prefetch save it) or a fresh read, which is then saved
-     *  so Download from this page does not read the link again. */
-    private fun readInfo(ctx: Context, url: String, normalClient: Boolean = false): String {
+    /** One way of reading the video for playback: which yt-dlp player client to ask, and whether Fast YouTube mode
+     *  (android_vr) is used. A stream link only works with the client that produced it, so the client's name is kept
+     *  next to its links and shows in the error line. */
+    private class Way(val client: String?, val fast: Boolean, val name: String)
+
+    /** Tried in order, and only when the one before it failed to play: the app's own setting first, then the clients
+     *  YouTube still serves to yt-dlp. Which of them works today is a hypothesis, not a promise. */
+    private val WAYS = listOf(
+        Way(null, true, "fast"),
+        Way(null, false, "normal"),
+        Way("ios", false, "ios"),
+        Way("tv", false, "tv"),
+        Way("mweb", false, "mweb"),
+        Way("web", false, "web"),
+    )
+
+    /** The link's info JSON for one way of reading it. The saved one is used only for the default way (the quality sheet
+     *  and the prefetch save it), because the download path reuses it and must never get a client experiment. */
+    private fun readInfo(ctx: Context, url: String, way: Way, useCache: Boolean): String {
         Engine.ensureInit(ctx)
         if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
-        val fast0 = Engine.fastModeEnabled(ctx) && !normalClient
-        if (normalClient) InfoCache.drop(ctx, url)
-        InfoCache.fresh(ctx, url, fast0)?.let { f -> try { val t = f.readText(); if (t.startsWith("{")) return t } catch (_: Exception) {} }
-        fun read(fast: Boolean): String {
-            val req = YoutubeDLRequest(url)
-            Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
-            Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
-            if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
-            req.addOption("--no-playlist"); req.addOption("--dump-json"); req.addOption("--no-warnings")
-            req.addOption("--socket-timeout", "15")
-            return YoutubeDL.getInstance().execute(req, null, null).out
+        val fast = way.fast && way.client == null && Engine.fastModeEnabled(ctx)
+        if (useCache) InfoCache.fresh(ctx, url, fast)?.let { f ->
+            try { val t = f.readText(); if (t.startsWith("{")) return t } catch (_: Exception) {}
         }
-        var used = fast0
-        val raw = try { read(fast0) } catch (e: Exception) { if (fast0) { used = false; read(false) } else throw e }
+        val req = YoutubeDLRequest(url)
+        Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
+        Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
+        if (way.client != null) req.addOption("--extractor-args", "youtube:player_client=${way.client}")
+        else if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+        req.addOption("--no-playlist"); req.addOption("--dump-json"); req.addOption("--no-warnings")
+        req.addOption("--socket-timeout", "15")
+        val raw = YoutubeDL.getInstance().execute(req, null, null).out
         val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") } ?: throw IllegalStateException("No info")
-        InfoCache.save(ctx, url, line, used)
+        if (way.client == null) InfoCache.save(ctx, url, line, fast)
         return line
     }
 
@@ -57,6 +73,8 @@ object WatchPage {
         val h = o?.optJSONObject("http_headers") ?: return emptyMap()
         val m = HashMap<String, String>()
         for (k in h.keys()) m[k] = h.optString(k)
+        // The stream host wants to see it came from YouTube; yt-dlp's own headers usually carry it already.
+        if (m.keys.none { it.equals("Referer", true) }) m["Referer"] = "https://www.youtube.com/"
         return m
     }
 
@@ -83,6 +101,28 @@ object WatchPage {
         return out
     }
 
+    /** Last resort when no client's stream plays: save the video to the app's cache and play the file itself.
+     *  Small (480p at most) and one file per link, removed after a day. */
+    private fun saveLocally(ctx: Context, url: String): File? {
+        val dir = File(ctx.cacheDir, "watch").apply { mkdirs() }
+        val limit = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        dir.listFiles()?.forEach { if (it.lastModified() < limit) it.deleteRecursively() }
+        val tag = "w" + Integer.toHexString(url.hashCode())
+        dir.listFiles()?.firstOrNull { it.name.startsWith("$tag.") && it.length() > 4096 }?.let { return it }
+        val req = YoutubeDLRequest(url)
+        Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
+        Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
+        req.addOption("--no-playlist")
+        req.addOption("-f", "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480]/b")
+        req.addOption("--merge-output-format", "mp4")
+        req.addOption("--socket-timeout", "20")
+        req.addOption("--retries", "2")
+        req.addOption("-o", "$tag.%(ext)s".let { File(dir, it).absolutePath })
+        YoutubeDL.getInstance().execute(req, null, null)
+        return dir.listFiles()?.filter { it.name.startsWith("$tag.") && !it.name.endsWith(".part") && it.length() > 4096 }
+            ?.maxByOrNull { it.length() }
+    }
+
     fun show(ctx: Context, item: FeedItem, onDownload: (FeedItem) -> Unit, onClosed: (() -> Unit)? = null) {
         val dlg = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -101,13 +141,37 @@ object WatchPage {
         }
         fun fail(why: String?) {
             spin.visibility = View.GONE
-            msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(300))
+            msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(400))
             msg.visibility = View.VISIBLE
         }
         var cands: List<Stream> = emptyList()
-        var triedNormal = false
+        var wayIdx = 0
         var lastErr = ""
-        fun play(i: Int) {
+        var busy = false
+        lateinit var play: (Int) -> Unit
+        lateinit var nextWay: () -> Unit
+        lateinit var load: () -> Unit
+
+        fun listener(onState: (Int) -> Unit, onErr: (androidx.media3.common.PlaybackException) -> Unit) = object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) { onState(state) }
+            override fun onPlayerError(e: androidx.media3.common.PlaybackException) { onErr(e) }
+        }
+
+        fun playFile(f: File) {
+            try { player?.release() } catch (_: Exception) {}
+            val src = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                androidx.media3.datasource.DefaultDataSource.Factory(ctx))
+                .createMediaSource(MediaItem.fromUri(Uri.fromFile(f)))
+            val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
+            player = p; pv.player = p
+            p.addListener(listener({ state ->
+                if (state == androidx.media3.common.Player.STATE_READY) spin.visibility = View.GONE
+                else if (state == androidx.media3.common.Player.STATE_BUFFERING) spin.visibility = View.VISIBLE
+            }) { e -> fail(lastErr.ifBlank { e.errorCodeName }) })
+            p.setMediaSource(src); p.prepare(); p.playWhenReady = true
+        }
+
+        play = { i ->
             val st = cands[i]
             try { player?.release() } catch (_: Exception) {}
             // The stream links belong to the client that read them: send the same headers (user-agent) yt-dlp would.
@@ -120,40 +184,57 @@ object WatchPage {
                 pf.createMediaSource(MediaItem.fromUri(st.video)), pf.createMediaSource(MediaItem.fromUri(st.audio)))
             val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
             player = p; pv.player = p
-            p.addListener(object : androidx.media3.common.Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == androidx.media3.common.Player.STATE_READY) spin.visibility = View.GONE
-                    else if (state == androidx.media3.common.Player.STATE_BUFFERING) spin.visibility = View.VISIBLE
-                }
-                override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
-                    val http = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-                    lastErr = "${st.label}: ${e.errorCodeName}" + (if (http != null) " (HTTP $http)" else "")
-                    // Try the next option; when all fail, read the link once more with the normal client, then give up with the exact error.
-                    if (i + 1 < cands.size) { play(i + 1); return }
-                    if (!triedNormal) {
-                        triedNormal = true
-                        scope.launch {
-                            val again = withContext(Dispatchers.IO) { try { pickAll(readInfo(ctx, item.url, true)) } catch (_: Exception) { null } }
-                            if (again == null) fail(lastErr) else { cands = again; play(0) }
-                        }
-                    } else fail(lastErr)
-                }
+            val client = WAYS.getOrNull(wayIdx)?.name ?: ""
+            p.addListener(listener({ state ->
+                if (state == androidx.media3.common.Player.STATE_READY) spin.visibility = View.GONE
+                else if (state == androidx.media3.common.Player.STATE_BUFFERING) spin.visibility = View.VISIBLE
+            }) { e ->
+                // The cause carries the HTTP status; the error code alone says "bad HTTP status" without the number.
+                val code = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                lastErr = (if (client == "fast" || client == "normal") "" else "$client ") + st.label + ": " +
+                    e.errorCodeName + (if (code != null) " (HTTP $code)" else "")
+                // Next option of this client first; then another client; the saved file is the last resort.
+                if (i + 1 < cands.size) play(i + 1) else nextWay()
             })
             p.setMediaSource(src); p.prepare(); p.playWhenReady = true
         }
-        fun load() {
+
+        nextWay = {
+            wayIdx++
+            if (wayIdx < WAYS.size) load() else {
+                // No client's stream played: save the video and play the saved file.
+                msg.text = ctx.getString(R.string.watch_preparing); msg.visibility = View.VISIBLE
+                spin.visibility = View.VISIBLE
+                scope.launch {
+                    val f = withContext(Dispatchers.IO) { try { saveLocally(ctx, item.url) } catch (_: Exception) { null } }
+                    if (f == null) fail(lastErr) else { msg.visibility = View.GONE; playFile(f) }
+                }
+            }
+        }
+
+        load = load@{
+            if (busy) return@load
+            busy = true
             msg.visibility = View.GONE; spin.visibility = View.VISIBLE
+            val way = WAYS[wayIdx]
             scope.launch {
                 var err: String? = null
                 val list = withContext(Dispatchers.IO) {
-                    try { pickAll(readInfo(ctx, item.url)) } catch (e: Exception) { err = e.message; null }
+                    try { pickAll(readInfo(ctx, item.url, way, wayIdx == 0)) } catch (e: Exception) { err = e.message; null }
                 }
-                if (list == null) { fail(err); return@launch }
+                busy = false
+                if (list == null) {
+                    // Reading itself failed with this client: try the next one, and say so only when all are done.
+                    if (err != null && lastErr.isBlank()) lastErr = (if (way.name == "fast" || way.name == "normal") "" else way.name + " ") + (err ?: "")
+                    nextWay()
+                    return@launch
+                }
                 // Anything playing in the mini-player is replaced by this video.
                 PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }
                 cands = list; play(0)
             }
         }
+
         val title = TextView(ctx).apply { text = item.title; textSize = 17f; setTextColor(Ui.primaryText(ctx)); maxLines = 3 }
         val chan = TextView(ctx).apply {
             text = item.channel + (if (item.channelId.isNotEmpty()) "  ›" else ""); textSize = 14f; setTextColor(Ui.gold(ctx))
