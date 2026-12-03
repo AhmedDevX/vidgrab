@@ -123,6 +123,77 @@ object WatchPage {
             ?.maxByOrNull { it.length() }
     }
 
+    /** The playlist page's own player: the same client chain, drawn inside a PlayerView instead of a dialog. */
+    class Inline(
+        private val ctx: Context,
+        private val pv: PlayerView,
+        private val onState: (Int) -> Unit,
+        private val onFail: (String) -> Unit,
+    ) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        private var player: ExoPlayer? = null
+        private var cands: List<Stream> = emptyList()
+        private var wayIdx = 0
+        private var lastErr = ""
+        private var busy = false
+        private var url: String? = null
+
+        fun play(target: String) {
+            url = target; wayIdx = 0; cands = emptyList(); busy = false; lastErr = ""
+            resolve()
+        }
+
+        private fun resolve() {
+            val target = url ?: return
+            if (busy) return
+            val way = WAYS.getOrNull(wayIdx) ?: run { onFail(lastErr); return }
+            busy = true
+            scope.launch {
+                var err: String? = null
+                val list = withContext(Dispatchers.IO) {
+                    try { pickAll(readInfo(ctx, target, way, wayIdx == 0)) } catch (e: Exception) { err = e.message; null }
+                }
+                busy = false
+                if (list == null) {
+                    if (lastErr.isBlank()) lastErr = err ?: ""
+                    wayIdx++; resolve(); return@launch
+                }
+                cands = list
+                attach(0)
+            }
+        }
+
+        private fun attach(i: Int) {
+            val st = cands.getOrNull(i)
+            if (st == null) { wayIdx++; resolve(); return }
+            try { player?.release() } catch (_: Exception) {}
+            val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(st.headers)
+            st.headers["User-Agent"]?.let { http.setUserAgent(it) }
+            val pf = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http)
+            val src = if (st.audio == null) pf.createMediaSource(MediaItem.fromUri(st.video))
+            else androidx.media3.exoplayer.source.MergingMediaSource(
+                pf.createMediaSource(MediaItem.fromUri(st.video)), pf.createMediaSource(MediaItem.fromUri(st.audio)))
+            val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
+            player = p; pv.player = p
+            p.addListener(object : androidx.media3.common.Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) = onState(state)
+                override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                    val code = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    lastErr = st.label + ": " + e.errorCodeName + (if (code != null) " (HTTP $code)" else "")
+                    if (i + 1 < cands.size) attach(i + 1) else { wayIdx++; resolve() }
+                }
+            })
+            p.setMediaSource(src); p.prepare(); p.playWhenReady = true
+        }
+
+        fun release() {
+            scope.cancel()
+            try { player?.release() } catch (_: Exception) {}
+            player = null; pv.player = null
+        }
+    }
+
     fun show(ctx: Context, item: FeedItem, onDownload: (FeedItem) -> Unit, onClosed: (() -> Unit)? = null) {
         val dlg = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)

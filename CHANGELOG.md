@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.51
+
+(Includes v1.5.50 and everything before it.)
+
+- Channel page rebuilt in the reference layout: back arrow and name, a sideways-scrolling strip of plain text tabs (Home, Videos, Shorts, Live, Playlists) with a short underline under the active one and swipes between them, and videos as rows (16:9 picture with the length, two-line title, grey line, download arrow). Playlist rows carry the video count on the picture. Shows and Posts are left out: WAGHA has no data source for them.
+- Playlist page rebuilt: its own inline player on top (spinner, fullscreen button), channel and short description, Download all plus an audio-only button and a menu, then the playlist name, "N videos . channel" and the videos as rows; the playing row is marked.
+- New full-screen playlist download sheet: skeleton rows while reading, Select all, a round tick per video with its number above the title, and one Download (N) button. Used by the playlist page, a channel's playlist rows and a pasted playlist link.
+- Playlist data now comes from one request (--dump-single-json) giving the playlist name, channel, description and entries together, cached in memory.
+- Loading states: grey skeleton rows while a list is read, cached lists shown instantly, channel tabs prefetched quietly after the first one.
+
 ## v1.5.50
 
 (Includes v1.5.49 and everything before it.)

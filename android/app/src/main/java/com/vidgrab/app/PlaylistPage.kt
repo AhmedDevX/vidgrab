@@ -1,37 +1,95 @@
 package com.vidgrab.app
 
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.media3.ui.PlayerView
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
-/** A playlist page: the playlist's name and cover, a Download all button, and its videos as cards, each one
- *  playable or downloadable on its own. Opened from a channel's Playlists tab, from search results and from
- *  the Music tab's album cards. Reading it is one flat yt-dlp request, kept in memory so reopening is instant. */
-object PlaylistPage {
-    private val memo = java.util.concurrent.ConcurrentHashMap<String, List<FeedItem>>()
+/** One playlist as the app needs it: its name, its channel, its description and its videos, read with one yt-dlp
+ *  request (a single JSON with the playlist and its entries) and kept in memory so reopening is instant. */
+object PlaylistData {
+    class Info(val title: String, val channel: String, val channelId: String, val description: String, val items: List<FeedItem>)
 
-    private fun read(ctx: Context, url: String): List<FeedItem> {
+    private val memo = ConcurrentHashMap<String, Info>()
+
+    fun cached(url: String): Info? = memo[url]
+
+    fun get(ctx: Context, url: String): Info {
         memo[url]?.let { return it }
-        val raw = FeedSource.fetchRaw(ctx, url, 200)
-        val list = FeedSource.parse(raw).filter { it.url != url }
-        if (list.isNotEmpty()) memo[url] = list
-        return list
+        val info = read(ctx, url)
+        if (info.items.isNotEmpty()) memo[url] = info
+        return info
     }
 
+    private fun read(ctx: Context, url: String): Info {
+        Engine.ensureInit(ctx)
+        if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
+        val req = YoutubeDLRequest(url)
+        Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
+        Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
+        req.addOption("--flat-playlist"); req.addOption("--dump-single-json"); req.addOption("--no-warnings")
+        req.addOption("--playlist-end", "200")
+        req.addOption("--socket-timeout", "15")
+        val raw = YoutubeDL.getInstance().execute(req, null, null).out
+        val start = raw.indexOf('{')
+        if (start < 0) throw IllegalStateException("No playlist info")
+        val root = org.json.JSONObject(raw.substring(start))
+        val title = root.optString("title", "").ifBlank { root.optString("playlist_title", "") }
+        val channel = root.optString("channel", "").ifBlank { root.optString("uploader", "") }
+        val channelId = root.optString("channel_id", "").ifBlank { root.optString("uploader_id", "") }
+        val desc = root.optString("description", "")
+        val arr = root.optJSONArray("entries") ?: org.json.JSONArray()
+        val items = ArrayList<FeedItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", ""); val t = o.optString("title", "")
+            if (id.isEmpty() || t.isEmpty()) continue
+            var thumb: String? = null
+            val th = o.optJSONArray("thumbnails")
+            if (th != null && th.length() > 0) {
+                var best: String? = null; var bestD = Int.MAX_VALUE
+                for (k in 0 until th.length()) {
+                    val e = th.optJSONObject(k) ?: continue
+                    val u = e.optString("url", ""); if (!u.startsWith("http")) continue
+                    val w = e.optInt("width", 0)
+                    val d = if (w > 0) Math.abs(w - 640) else 5000
+                    if (d < bestD) { bestD = d; best = u }
+                }
+                thumb = best
+            }
+            if (thumb == null) thumb = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+            val dur = if (o.has("duration") && !o.isNull("duration")) o.optDouble("duration", 0.0).toLong() else 0L
+            val views = if (o.has("view_count") && !o.isNull("view_count")) o.optLong("view_count", 0L) else 0L
+            items += FeedItem(id, t, channel, dur, views, "https://www.youtube.com/watch?v=$id", thumb, false, channelId = channelId)
+        }
+        return Info(title, channel, channelId, desc, items)
+    }
+}
+
+/** A playlist page in the reference app's layout: its own player on top with a fullscreen button, the channel and a
+ *  short description, Download all with an audio-only button and a menu, then the playlist's name and its videos as
+ *  rows. Tapping a row plays it right there; its download arrow opens the quality sheet. */
+object PlaylistPage {
     fun show(
         ctx: Context,
         url: String,
@@ -39,82 +97,191 @@ object PlaylistPage {
         thumb: String?,
         onDownload: (FeedItem) -> Unit,
         onOpen: ((FeedItem) -> Unit)? = null,
-        onDownloadAll: ((List<FeedItem>) -> Unit)? = null,
+        onStartAll: ((List<FeedItem>, Quality) -> Unit)? = null,
     ) {
         val dlg = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val dp = ctx.resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        var items: List<FeedItem> = emptyList()
-        val feed = FeedView(ctx, 2, { onDownload(it) }, { inner -> show(ctx, inner.url, inner.title, inner.thumb, onDownload, onOpen, onDownloadAll) }, {},
-            onOpen = { item -> onOpen?.invoke(item) ?: WatchPage.show(ctx, item, { onDownload(it) }) })
+        val gold = Ui.gold(ctx)
+        val soft = Ui.secondaryText(ctx)
+        fun round(bg: Int, r: Int) = GradientDrawable().apply { cornerRadius = r.toFloat(); setColor(bg) }
 
-        val head = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(6), px(10), px(16), px(6))
-        }
-        head.addView(ImageView(ctx).apply {
-            setImageResource(R.drawable.ic_back); setColorFilter(Ui.primaryText(ctx))
-            setPadding(px(10), px(10), px(10), px(10))
+        var info: PlaylistData.Info? = null
+        var current: FeedItem? = null
+        lateinit var playInline: (FeedItem) -> Unit
+        val rows = VideoRows(ctx, onOpen = { item -> playInline(item) }, onDownload = { item -> onDownload(item) })
+
+        // ---- the page's own player
+        val pv = PlayerView(ctx).apply { useController = true; setBackgroundColor(android.graphics.Color.BLACK) }
+        val spin = ProgressBar(ctx).apply { visibility = View.GONE }
+        val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        val inline = WatchPage.Inline(ctx, pv, { state ->
+            spin.visibility = if (state == androidx.media3.common.Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+        }) { }
+        playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
+        playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
+        playerBox.addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_back); setColorFilter(0xFFFFFFFF.toInt())
+            setBackground(round(0x66000000, px(18)))
+            setPadding(px(7), px(7), px(7), px(7))
             contentDescription = ctx.getString(android.R.string.cancel)
             setOnClickListener { dlg.dismiss() }
-        }, LinearLayout.LayoutParams(px(48), px(48)))
-        val cover = ImageView(ctx).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, px(10).toFloat()) } }
-            clipToOutline = true
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(0x1AFFFFFF) }
+        }, FrameLayout.LayoutParams(px(34), px(34), Gravity.START or Gravity.TOP).apply { setMargins(px(10), px(10), 0, 0) })
+        playerBox.addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_expand); setColorFilter(0xFFFFFFFF.toInt())
+            setBackground(round(0x66000000, px(18)))
+            setPadding(px(7), px(7), px(7), px(7))
+            contentDescription = ctx.getString(R.string.watch_fullscreen)
+            setOnClickListener {
+                val it0 = current ?: info?.items?.firstOrNull() ?: return@setOnClickListener
+                try { inline.release() } catch (_: Exception) {}
+                WatchPage.show(ctx, it0, { onDownload(it) }) { }
+            }
+        }, FrameLayout.LayoutParams(px(34), px(34), Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, px(10), px(10)) })
+
+        playInline = { item ->
+            current = item
+            rows.setPlaying(item.url)
+            spin.visibility = View.VISIBLE
+            PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }
+            inline.play(item.url)
         }
-        if (thumb != null) {
-            Img.load(cover, thumb, 300)
-            head.addView(cover, LinearLayout.LayoutParams(px(52), px(52)).apply { marginStart = px(4); marginEnd = px(12) })
+
+        // ---- header: channel, description, buttons
+        val avatar = TextView(ctx).apply {
+            text = ""; textSize = 15f; gravity = Gravity.CENTER
+            setTextColor(android.graphics.Color.BLACK)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(gold) }
         }
-        val titleView = TextView(ctx).apply {
-            text = if (name.isBlank()) ctx.getString(R.string.pl_page_title) else name
-            textSize = 19f; paint.isFakeBoldText = true; maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.primaryText(ctx))
+        val chanName = TextView(ctx).apply { textSize = 13.5f; setTextColor(Ui.primaryText(ctx)); maxLines = 1 }
+        val desc = TextView(ctx).apply {
+            textSize = 12.5f; setTextColor(soft); maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        val countView = TextView(ctx).apply { textSize = 12.5f; setTextColor(Ui.secondaryText(ctx)) }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(px(14), px(12), px(14), px(6))
+        }
+        head.addView(avatar, LinearLayout.LayoutParams(px(38), px(38)).apply { topMargin = px(2) })
         head.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            addView(titleView); addView(countView, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(3) })
+            setPadding(px(12), 0, 0, 0)
+            addView(chanName); addView(desc, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(3) })
         }, LinearLayout.LayoutParams(0, -2, 1f))
 
-        // One button for the whole list; the per-video download icon stays on every card.
         val all = TextView(ctx).apply {
             text = ctx.getString(R.string.pl_page_all); textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(android.graphics.Color.BLACK)
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(Ui.gold(ctx)) }
-            isClickable = true
-            visibility = View.GONE
-            setOnClickListener { if (items.isNotEmpty()) onDownloadAll?.invoke(items) }
+            paint.isFakeBoldText = true; setTextColor(android.graphics.Color.BLACK)
+            background = round(gold, px(24)); isClickable = true
+            setOnClickListener {
+                val list = info?.items ?: return@setOnClickListener
+                if (list.isEmpty()) return@setOnClickListener
+                PlaylistSheet.show(ctx, url, info?.title ?: name, QualityPrefs.current(ctx)) { chosen, q ->
+                    onStartAll?.invoke(chosen, q)
+                }
+            }
         }
-        val col = LinearLayout(ctx).apply {
+        val audio = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_headphones); setColorFilter(Ui.primaryText(ctx))
+            setPadding(px(10), px(10), px(10), px(10))
+            contentDescription = ctx.getString(R.string.pl_audio_all)
+            isClickable = true
+            setOnClickListener {
+                val list = info?.items ?: return@setOnClickListener
+                if (list.isEmpty()) return@setOnClickListener
+                PlaylistSheet.show(ctx, url, info?.title ?: name, QUALITIES[5]) { chosen, q -> onStartAll?.invoke(chosen, q) }
+            }
+        }
+        val more = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_more); setColorFilter(Ui.primaryText(ctx))
+            setPadding(px(10), px(10), px(10), px(10))
+            contentDescription = ctx.getString(R.string.pl_sort)
+            isClickable = true
+            setOnClickListener {
+                val items = listOf(
+                    GlassMenu.Entry(R.drawable.ic_link, ctx.getString(R.string.pl_copy_link)) {
+                        try {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("WAGHA", url))
+                            android.widget.Toast.makeText(ctx, R.string.support_copied, android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {}
+                    },
+                    GlassMenu.Entry(R.drawable.ic_play, ctx.getString(R.string.pl_open_yt)) {
+                        try {
+                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {}
+                    },
+                )
+                GlassMenu.show(ctx, info?.title ?: name, items)
+            }
+        }
+        val buttons = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(14), px(6), px(10), px(8))
+            addView(all, LinearLayout.LayoutParams(0, px(44), 1f))
+            addView(audio, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(6) })
+            addView(more, LinearLayout.LayoutParams(px(44), px(44)))
+        }
+
+        val titleView = TextView(ctx).apply {
+            textSize = 15.5f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(ctx))
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(px(14), px(10), px(14), 0)
+            text = if (name.isBlank()) ctx.getString(R.string.pl_page_title) else name
+        }
+        val countView = TextView(ctx).apply {
+            textSize = 12f; setTextColor(soft); setPadding(px(14), px(3), px(14), px(4))
+        }
+
+        val page = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.background(ctx)
             fitsSystemWindows = true
-            addView(head)
-            addView(all, LinearLayout.LayoutParams(-1, px(46)).apply { setMargins(px(16), px(4), px(16), px(10)) })
-            addView(feed.root, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        dlg.setContentView(col)
-        dlg.setOnDismissListener { scope.cancel(); feed.destroy() }
+        val scroll = android.widget.ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(playerBox, LinearLayout.LayoutParams(-1, ctx.resources.displayMetrics.widthPixels * 9 / 16))
+                addView(head); addView(buttons); addView(titleView); addView(countView); addView(rows.root)
+            })
+        }
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        dlg.setContentView(page)
+        dlg.setOnDismissListener { scope.cancel(); try { inline.release() } catch (_: Exception) {} }
         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         dlg.show()
 
-        feed.showList(null)
+        rows.show(listOf(VideoRows.Row.Skeleton))
+        spin.visibility = View.VISIBLE
         scope.launch {
-            val list = try { withContext(Dispatchers.IO) { read(ctx, url) } } catch (_: Exception) { emptyList() }
-            items = list
-            if (list.isEmpty()) {
-                feed.showList(emptyList())
-                countView.text = ctx.getString(R.string.pl_page_empty)
-            } else {
-                countView.text = ctx.getString(R.string.pl_page_count, list.size)
-                all.visibility = if (onDownloadAll != null) View.VISIBLE else View.GONE
-                feed.showList(list)
+            val got = withContext(Dispatchers.IO) { try { PlaylistData.get(ctx, url) } catch (_: Exception) { null } }
+            spin.visibility = View.GONE
+            if (got == null || got.items.isEmpty()) {
+                rows.show(listOf(VideoRows.Row.Note(ctx.getString(R.string.pl_page_empty))))
+                countView.text = ""
+                return@launch
             }
+            info = got
+            if (got.title.isNotBlank() && name.isBlank()) titleView.text = got.title
+            chanName.text = got.channel.ifBlank { got.title }
+            avatar.text = (got.channel.ifBlank { got.title }).take(1).uppercase()
+            desc.text = got.description.lines().firstOrNull { it.isNotBlank() }?.take(180)
+                ?: ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
+            countView.text = ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
+            rows.show(got.items.map { VideoRows.Row.Video(it) })
+            playInline(got.items.first())
         }
+    }
+}
+
+/** The quality a download starts with when the sheet does not ask: the last one picked in the quality sheet. */
+object QualityPrefs {
+    fun current(ctx: Context): Quality {
+        val i = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getInt("last_q", 2)
+        return QUALITIES[i.coerceIn(0, QUALITIES.size - 1)]
     }
 }

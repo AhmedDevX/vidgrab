@@ -2174,7 +2174,7 @@ class MainActivity : AppCompatActivity() {
         qualityCard?.visibility = View.GONE
         subInfo = null; subSel = null; refreshSubRow()
         if (isPlaylistUrl(url)) {
-            loadPlaylist(url)
+            openPlaylistSheet(url)
             return
         }
         infoText.text = getString(R.string.fetching)
@@ -2416,19 +2416,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A playlist card anywhere (a channel's Playlists tab, search results, the Music tab) opens its own page: the
-     *  playlist's videos as cards, each one playable or downloadable, plus one Download all button. */
+     *  playlist's videos as rows, each one playable or downloadable, plus Download all and an audio-only button. */
     private fun openPlaylist(item: FeedItem) {
         PlaylistPage.show(this, item.url, item.title, item.thumb,
             onDownload = { showDownloadPicker(it.url) },
             onOpen = { v -> WatchPage.show(this, v, { showDownloadPicker(it.url) }) },
-            onDownloadAll = { list -> downloadAll(list) })
+            onStartAll = { list, q ->
+                startDownloadFor(list.map { it.url }.toTypedArray(), q, false, null)
+                toast(getString(R.string.download_starting))
+            })
     }
 
-    /** Download all of a playlist: one quality for the whole list, then the videos download together. */
-    private fun downloadAll(items: List<FeedItem>) {
-        if (items.isEmpty()) return
-        QualityPicker.show(this, items.first().url, prefs) { q, sub ->
-            startDownloadFor(items.map { it.url }.toTypedArray(), q, false, sub)
+    /** The full-screen playlist download sheet, used for a pasted playlist link and for a playlist card's arrow. */
+    private fun openPlaylistSheet(url: String) {
+        PlaylistSheet.show(this, url, "", QualityPrefs.current(this)) { chosen, q ->
+            startDownloadFor(chosen.map { it.url }.toTypedArray(), q, false, null)
             toast(getString(R.string.download_starting))
         }
     }
