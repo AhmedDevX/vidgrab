@@ -522,7 +522,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var browser: BrowserPage? = null
-    private var youtubePage: FeedView? = null
+    private var youtube: YouTubePage? = null
 
     private fun setupBrowser() {
         val b = BrowserPage(
@@ -561,6 +561,8 @@ class MainActivity : AppCompatActivity() {
         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
         if (onSendOrReceive) { navBar.select(4); return }   // back to the Share hub
+        val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+        if (onYoutube && youtube?.onBack() == true) return
         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
         if (settingsSubs.isNotEmpty()) { closeSettingsSub(); return }
         super.onBackPressed()
@@ -584,8 +586,8 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------- search
 
     private fun setupSearch() {
-        // The YouTube search lives in the YouTube tab now; this old box on the main Download page is hidden.
-        findViewById<View>(R.id.searchCard)?.visibility = View.GONE
+        // The YouTube search box is back on the Download page: type, tap a result, or download it.
+        findViewById<View>(R.id.searchCard)?.visibility = View.VISIBLE
         val input = findViewById<EditText>(R.id.searchInput)
         val go = { runSearch(input.text.toString()) }
         val box = findViewById<android.widget.LinearLayout>(R.id.searchSuggest)
@@ -738,7 +740,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         browser?.destroy()
-        youtubePage?.destroy()
+        youtube?.destroy()
         offerDialog?.dismiss()
         offerDialog = null
         nsd?.close()
@@ -838,10 +840,24 @@ class MainActivity : AppCompatActivity() {
             0 -> showOnly(tabPages[0], 0, !fromPager)
             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
             2 -> { showOnly(tabPages[2], 2, !fromPager); afterSlide(fromPager) { playerHub?.refresh() } }
-            3 -> { showOnly(tabPages[3], 3, !fromPager); afterSlide(fromPager) { youtubePage?.ensureLoaded() } }
+            3 -> { showOnly(tabPages[3], 3, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
             4 -> showOnly(tabPages[4], 4, !fromPager)
             else -> showOnly(tabPages[5], 5, !fromPager)
         }
+    }
+
+    /** First open: explain the sign-in, then load YouTube Home. */
+    private fun openYoutubeTab() {
+        val yt = youtube ?: return
+        if (prefs.getBoolean("yt_notice_shown", false)) {
+            yt.ensureLoaded()
+            return
+        }
+        GlassDialog.build(this, getString(R.string.yt_notice_title), getString(R.string.yt_notice_body),
+            getString(R.string.yt_notice_ok), {
+                prefs.edit().putBoolean("yt_notice_shown", true).apply()
+                yt.ensureLoaded()
+            }, getString(R.string.playlist_cancel), null, positiveIcon = R.drawable.ic_check).dialog.show()
     }
 
     /** Heavy tab work (list rebuilds, web page set-up) waits for the slide to finish so the motion stays smooth. */
@@ -890,15 +906,10 @@ class MainActivity : AppCompatActivity() {
             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
         // Bottom-bar order: Download (paste a link), Downloads, Player, YouTube, Share, Settings.
         tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageYoutube, pageShare, pageSettings)
-        // YouTube is its own bottom tab again: search bar at the top, the home feed under it, and the video,
-        // channel and playlist pages open on top of it. The Download page is only the link box now.
-        val yt = FeedView(this, 0,
-            { item -> showDownloadPicker(item.url) },
-            { item -> openPlaylist(item) },
-            { signInYoutube() },
-            { item -> WatchPage.show(this, item, { showDownloadPicker(it.url) }) },
-        )
-        youtubePage = yt
+        // YouTube is its own bottom tab again and it is the old page: the normal YouTube site inside the app,
+        // with Home and Subscriptions on top and a download button on the video page and on the thumbnails.
+        val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
+        youtube = yt
         (pageYoutube as android.widget.FrameLayout).addView(yt.root)
         val lib = LibraryPage(this).also { it.build() }
         lib.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
@@ -930,7 +941,7 @@ class MainActivity : AppCompatActivity() {
         // normal entry through the bottom bar so highlight and page logic stay in one place.
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
-            host.innerHandles = { idx, p -> idx == 2 && playerHub?.hubHasNeighbor(p) == true }
+            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 3 && youtube?.webCanScroll(p) == true) }
             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
         }
         buildMiniBar()
@@ -1906,11 +1917,11 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<android.widget.CompoundButton>(R.id.personalFeedsSwitch).apply {
             isChecked = YtAuth.enabled(this@MainActivity)
-            setOnCheckedChangeListener { _, on -> YtAuth.setEnabled(this@MainActivity, on); youtubePage?.let { it.reset(); it.ensureLoaded() } }
+            setOnCheckedChangeListener { _, on -> YtAuth.setEnabled(this@MainActivity, on); youtube?.ensureLoaded() }
         }
         findViewById<Button>(R.id.ytSignInButton).setOnClickListener {
             if (YtAuth.signedIn()) {
-                YtAuth.signOut(); FeedSource.clearPersonal(this); updateYtSettingsRow(); youtubePage?.let { it.reset(); it.ensureLoaded() }
+                YtAuth.signOut(); FeedSource.clearPersonal(this); updateYtSettingsRow(); youtube?.ensureLoaded()
             } else signInYoutube()
         }
         updateYtSettingsRow()
@@ -2445,7 +2456,7 @@ class MainActivity : AppCompatActivity() {
     private fun signInYoutube() {
         YtAuth.showSignIn(this) { ok ->
             updateYtSettingsRow()
-            youtubePage?.let { it.reset(); it.ensureLoaded() }
+            youtube?.ensureLoaded()
             if (ok) toast(getString(R.string.yt_signed_in_toast))
         }
     }

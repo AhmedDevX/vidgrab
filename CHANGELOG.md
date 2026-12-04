@@ -2,6 +2,17 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.53
+
+(Includes v1.5.52 and everything before it.)
+
+- The YouTube tab is the old page again: the normal YouTube site inside the app, with Home and Subscriptions on top, a Download button at the bottom of a video page, and a small round download button on video thumbnails in the lists (best effort - YouTube can change its page and break them).
+- The YouTube search box is back on the Download page, with the suggestions and the results list as before.
+- Inside the YouTube page a sideways swipe moves between Home and Subscriptions, sliding the page with the finger; it only fires when the page itself is not scrolling sideways.
+- First open explains that the tab is the real site, that WAGHA never sees the password, and that sign-in inside an app may be refused.
+- Unchanged and still reachable: the playlist download sheet from a pasted playlist link, and the channel page from the channel name on a read link.
+- Not reachable any more, because they were opened from the feed cards that the site page replaces: the video page inside the app (with the 403 chain), the playlist page with its inline player, the native YouTube search page, and the channel and playlist pages from a feed card. The code is still in the app and nothing else depends on it.
+
 ## v1.5.52
 
 (Includes v1.5.51 and everything before it.)
