@@ -2,6 +2,15 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.68
+
+- The glass controls come back when they should: a tap on the picture brings them back after they fade out, and they return by themselves when the app's own player is used again after the embedded YouTube player took the box.
+
+## v1.5.67
+
+- Fix: videos play again from the playlist and watch pages. The glass controls added in 1.5.66 sat above the embedded YouTube player that takes over when a stream cannot be read, and its full-size tap catcher swallowed every touch meant for that player.
+- Fix: the dhikr reminder shows again as a normal notification, which stays in the shade. The media card could play the channel sound without ever drawing on the phone, so it is now off by default and remains an option in Reminders > Look.
+
 ## v1.5.66
 
 - The in-app video player has its own glass controls: a gold play button, glass circles for 10 seconds back and forward, and a glass bar with the times and the seek bar. They hide by themselves while the video plays, and a tap on the video brings them back.

@@ -15,7 +15,7 @@ import androidx.core.app.NotificationManagerCompat
  * Dhikr and ayah reminders: a heads-up notification every N minutes, also while WAGHA is closed.
  *
  * What Android allows, honestly: a Dynamic Island is an iPhone feature and does not exist here, so the reminder is an
- * ordinary notification that shows on top for about ten seconds (setTimeoutAfter) and then stays in the shade. A
+ * ordinary notification that shows on top and then stays in the shade until it is dismissed. A
  * heads-up needs notifications allowed (Android 13+) and a high-importance channel. When the phone sleeps (Doze) or
  * Honor's battery manager holds apps back, an alarm can arrive late; the exact-alarm permission makes it on time, and
  * without it WAGHA still schedules the reminder, just less exactly.
@@ -25,7 +25,9 @@ object DhikrReminder {
     const val KEY_ON = "on"
     const val KEY_MINUTES = "minutes"
     const val KEY_CONTENT = "content"      // azkar | ayat | both
-    /** Show the reminder in the system's media card (Honor draws its capsule for media sessions). On by default. */
+    /** Show the reminder in the system's media card (Honor draws its capsule for media sessions). Off by default: on the
+     *  phone this was reported as sound with no visible reminder, so the normal notification is what a fresh install gets
+     *  and the card stays an option in Reminders. */
     const val KEY_CARD = "media_card"
     private const val CHANNEL = "dhikr_reminders"
     private const val REQ = 7107
@@ -60,7 +62,7 @@ object DhikrReminder {
     fun enabled(ctx: Context) = p(ctx).getBoolean(KEY_ON, false)
     fun minutes(ctx: Context) = p(ctx).getInt(KEY_MINUTES, 15)
     fun content(ctx: Context) = p(ctx).getString(KEY_CONTENT, "both") ?: "both"
-    fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, true)
+    fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, false)
 
     private fun pick(ctx: Context): String {
         val pool = when (content(ctx)) {
@@ -197,7 +199,7 @@ object DhikrReminder {
         }, 15_000L)
     }
 
-    /** Show one reminder now. It pops on top for about ten seconds, then stays in the notification shade. */
+    /** Show one reminder now: a heads-up on top that stays in the notification shade until it is tapped or swiped away. */
     fun notifyNow(ctx: Context) {
         ensureChannel(ctx)
         val text = pick(ctx)
@@ -219,7 +221,6 @@ object DhikrReminder {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setTimeoutAfter(10_000L)
             .addAction(R.drawable.ic_deeny, ctx.getString(R.string.dhikr_action_next), actionPI(ctx))
             .apply { if (tap != null) setContentIntent(tap) }
             .build()

@@ -292,6 +292,7 @@ object WatchPage {
         stage.addView(controls.view, 1, FrameLayout.LayoutParams(-1, -1))
         fun fail(why: String?) {
             spin.visibility = View.GONE
+            try { controls.hideNow() } catch (_: Exception) {}
             msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(400))
             msg.visibility = View.VISIBLE
         }
@@ -361,6 +362,8 @@ object WatchPage {
             try { player?.release() } catch (_: Exception) {}
             player = null; pv.player = null
             spin.visibility = View.GONE; msg.visibility = View.GONE; pv.visibility = View.GONE
+            // Our overlay must come off: it is above the embedded player and its tap catcher would block it.
+            try { controls.hideNow() } catch (_: Exception) {}
             val w = WatchPage.embedWeb(ctx, item)
             webView = w
             stage.addView(w, 0, FrameLayout.LayoutParams(-1, -1))

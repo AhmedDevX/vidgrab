@@ -1,0 +1,278 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 03a282e..a8987ae 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,15 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.68
++
++- The glass controls come back when they should: a tap on the picture brings them back after they fade out, and they return by themselves when the app's own player is used again after the embedded YouTube player took the box.
++
++## v1.5.67
++
++- Fix: videos play again from the playlist and watch pages. The glass controls added in 1.5.66 sat above the embedded YouTube player that takes over when a stream cannot be read, and its full-size tap catcher swallowed every touch meant for that player.
++- Fix: the dhikr reminder shows again as a normal notification, which stays in the shade. The media card could play the channel sound without ever drawing on the phone, so it is now off by default and remains an option in Reminders > Look.
++
+ ## v1.5.66
+ 
+ - The in-app video player has its own glass controls: a gold play button, glass circles for 10 seconds back and forward, and a glass bar with the times and the seek bar. They hide by themselves while the video plays, and a tap on the video brings them back.
+diff --git a/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt b/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt
+index 2972d27..41a84aa 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt
+@@ -15,7 +15,7 @@ import androidx.core.app.NotificationManagerCompat
+  * Dhikr and ayah reminders: a heads-up notification every N minutes, also while WAGHA is closed.
+  *
+  * What Android allows, honestly: a Dynamic Island is an iPhone feature and does not exist here, so the reminder is an
+- * ordinary notification that shows on top for about ten seconds (setTimeoutAfter) and then stays in the shade. A
++ * ordinary notification that shows on top and then stays in the shade until it is dismissed. A
+  * heads-up needs notifications allowed (Android 13+) and a high-importance channel. When the phone sleeps (Doze) or
+  * Honor's battery manager holds apps back, an alarm can arrive late; the exact-alarm permission makes it on time, and
+  * without it WAGHA still schedules the reminder, just less exactly.
+@@ -25,7 +25,9 @@ object DhikrReminder {
+     const val KEY_ON = "on"
+     const val KEY_MINUTES = "minutes"
+     const val KEY_CONTENT = "content"      // azkar | ayat | both
+-    /** Show the reminder in the system's media card (Honor draws its capsule for media sessions). On by default. */
++    /** Show the reminder in the system's media card (Honor draws its capsule for media sessions). Off by default: on the
++     *  phone this was reported as sound with no visible reminder, so the normal notification is what a fresh install gets
++     *  and the card stays an option in Reminders. */
+     const val KEY_CARD = "media_card"
+     private const val CHANNEL = "dhikr_reminders"
+     private const val REQ = 7107
+@@ -60,7 +62,7 @@ object DhikrReminder {
+     fun enabled(ctx: Context) = p(ctx).getBoolean(KEY_ON, false)
+     fun minutes(ctx: Context) = p(ctx).getInt(KEY_MINUTES, 15)
+     fun content(ctx: Context) = p(ctx).getString(KEY_CONTENT, "both") ?: "both"
+-    fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, true)
++    fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, false)
+ 
+     private fun pick(ctx: Context): String {
+         val pool = when (content(ctx)) {
+@@ -197,7 +199,7 @@ object DhikrReminder {
+         }, 15_000L)
+     }
+ 
+-    /** Show one reminder now. It pops on top for about ten seconds, then stays in the notification shade. */
++    /** Show one reminder now: a heads-up on top that stays in the notification shade until it is tapped or swiped away. */
+     fun notifyNow(ctx: Context) {
+         ensureChannel(ctx)
+         val text = pick(ctx)
+@@ -219,7 +221,6 @@ object DhikrReminder {
+             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+             .setAutoCancel(true)
+-            .setTimeoutAfter(10_000L)
+             .addAction(R.drawable.ic_deeny, ctx.getString(R.string.dhikr_action_next), actionPI(ctx))
+             .apply { if (tap != null) setContentIntent(tap) }
+             .build()
+diff --git a/android/app/src/main/java/com/vidgrab/app/GlassControls.kt b/android/app/src/main/java/com/vidgrab/app/GlassControls.kt
+index e2bb76d..325a301 100644
+--- a/android/app/src/main/java/com/vidgrab/app/GlassControls.kt
++++ b/android/app/src/main/java/com/vidgrab/app/GlassControls.kt
+@@ -34,6 +34,10 @@ class GlassControls(
+     private var dragging = false
+     private var shown = true
+     private var released = false
++    /** True while something else (the embedded YouTube player) owns the box, so the overlay must stay away. */
++    private var detached = false
++    private lateinit var center: LinearLayout
++    private lateinit var bottom: LinearLayout
+ 
+     private fun circle(fill: Int, stroke: Int, size: Int): GradientDrawable = GradientDrawable().apply {
+         shape = GradientDrawable.OVAL
+@@ -85,13 +89,13 @@ class GlassControls(
+             marginStart = px(12); marginEnd = px(12)
+         }
+ 
+-        val center = LinearLayout(ctx).apply {
++        center = LinearLayout(ctx).apply {
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER
+             addView(rewind); addView(playBtn); addView(forward)
+         }
+ 
+-        val bottom = LinearLayout(ctx).apply {
++        bottom = LinearLayout(ctx).apply {
+             orientation = LinearLayout.VERTICAL
+             background = roundRect(0x66101418, 20, 0x33FFFFFF)
+             setPadding(px(14), px(8), px(14), px(8))
+@@ -122,7 +126,10 @@ class GlassControls(
+ 
+         // Tapping the picture shows or hides the controls; playing hides them by itself after a few seconds.
+         scrim.isClickable = true
+-        scrim.setOnClickListener { if (shown) hide() else show(auto = true) }
++        scrim.setOnClickListener {
++            if (playerProvider() == null) return@setOnClickListener
++            if (shown) hide() else show(auto = true)
++        }
+ 
+         playBtn.setOnClickListener {
+             val p = playerProvider() ?: return@setOnClickListener
+@@ -161,6 +168,9 @@ class GlassControls(
+     private fun tick() {
+         if (released) return
+         val p = playerProvider()
++        // No player (for example the YouTube page's own player has taken the box): the overlay must not sit on top
++        // of it, because its full-size tap catcher would swallow every touch meant for that player.
++        if (p == null) { if (view.visibility == View.VISIBLE) hideNow() } else if (detached) show(auto = true)
+         if (p != null) {
+             val playing = p.isPlaying
+             playBtn.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+@@ -176,8 +186,9 @@ class GlassControls(
+     }
+ 
+     fun show(auto: Boolean = false) {
+-        shown = true
++        shown = true; detached = false
+         view.visibility = View.VISIBLE
++        center.visibility = View.VISIBLE; bottom.visibility = View.VISIBLE
+         view.animate().alpha(1f).setDuration(140).start()
+         view.isClickable = true
+         main.removeCallbacks(hideRun)
+@@ -189,11 +200,21 @@ class GlassControls(
+     fun hide() {
+         shown = false
+         main.removeCallbacks(hideRun)
+-        // GONE at the end of the fade, so the invisible buttons cannot take a tap meant for the picture.
++        // Fade out, then take the buttons off the screen so they cannot eat a tap meant for the picture. The overlay
++        // itself stays in place, invisible, so a tap on the picture still brings the controls back.
+         view.animate().alpha(0f).setDuration(180).withEndAction {
+-            if (!shown) view.visibility = View.GONE
++            if (!shown) { center.visibility = View.INVISIBLE; bottom.visibility = View.INVISIBLE }
+         }.start()
+-        view.isClickable = false
++    }
++
++    /** Take the overlay off screen at once, without a fade: used when something else (an embedded player) owns the box. */
++    fun hideNow() {
++        shown = false; detached = true
++        main.removeCallbacks(hideRun)
++        view.animate().cancel()
++        view.alpha = 0f
++        view.visibility = View.GONE
++        center.visibility = View.INVISIBLE; bottom.visibility = View.INVISIBLE
+     }
+ 
+     fun release() {
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt b/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
+index b460311..6938233 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
+@@ -118,9 +118,11 @@ object PlaylistPage {
+         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
+         val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+         var webView: android.webkit.WebView? = null
++        var controls: GlassControls? = null
+         fun dropWeb() {
+             webView?.let { try { playerBox.removeView(it); it.destroy() } catch (_: Exception) {} }
+             webView = null; pv.visibility = View.VISIBLE
++            try { controls?.show() } catch (_: Exception) {}
+         }
+         val ytPill = TextView(ctx).apply {
+             text = ctx.getString(R.string.watch_open_yt); textSize = 12.5f
+@@ -151,13 +153,16 @@ object PlaylistPage {
+             val cur = current
+             if (cur != null && webView == null) {
+                 pv.visibility = View.GONE
++                // The overlay would sit on top of the embedded player and eat its taps, so it goes away with ours.
++                try { controls?.hideNow() } catch (_: Exception) {}
+                 val w = WatchPage.embedWeb(ctx, cur); webView = w
+                 playerBox.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
+             }
+         }
+         playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
+-        val controls = GlassControls(ctx) { pv.player }
+-        playerBox.addView(controls.view, FrameLayout.LayoutParams(-1, -1))
++        val glass = GlassControls(ctx) { pv.player }
++        controls = glass
++        playerBox.addView(glass.view, FrameLayout.LayoutParams(-1, -1))
+         playerBox.addView(pillRow, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.BOTTOM).apply { setMargins(px(10), 0, 0, px(10)) })
+         playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
+         playerBox.addView(ImageView(ctx).apply {
+@@ -290,7 +295,7 @@ object PlaylistPage {
+         }
+         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+         dlg.setContentView(page)
+-        dlg.setOnDismissListener { scope.cancel(); try { controls.release() } catch (_: Exception) {}; try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
++        dlg.setOnDismissListener { scope.cancel(); try { controls?.release() } catch (_: Exception) {}; try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
+         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+         dlg.show()
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/WatchPage.kt b/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
+index 216a2ed..9a51a2a 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
+@@ -292,6 +292,7 @@ object WatchPage {
+         stage.addView(controls.view, 1, FrameLayout.LayoutParams(-1, -1))
+         fun fail(why: String?) {
+             spin.visibility = View.GONE
++            try { controls.hideNow() } catch (_: Exception) {}
+             msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(400))
+             msg.visibility = View.VISIBLE
+         }
+@@ -361,6 +362,8 @@ object WatchPage {
+             try { player?.release() } catch (_: Exception) {}
+             player = null; pv.player = null
+             spin.visibility = View.GONE; msg.visibility = View.GONE; pv.visibility = View.GONE
++            // Our overlay must come off: it is above the embedded player and its tap catcher would block it.
++            try { controls.hideNow() } catch (_: Exception) {}
+             val w = WatchPage.embedWeb(ctx, item)
+             webView = w
+             stage.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 3de392f..9b695c3 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.67", listOf(R.string.wn_1567_1)),
+         Entry("1.5.66", listOf(R.string.wn_1566_1)),
+         Entry("1.5.65", listOf(R.string.wn_1565_1)),
+         Entry("1.5.64", listOf(R.string.wn_1564_1, R.string.wn_1564_2)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 1dba2cd..007f823 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -1136,7 +1136,7 @@
+     <string name="wn_1560_4">الودجت بشكل الزجاج افتراضياً، بألوان وشفافية وحجم تختارهم انت.</string>
+     <string name="wn_1560_5">الفيديوهات اللي مكانتش بتشتغل بقت تشتغل بمشغّل يوتيوب نفسه جوه التطبيق.</string>
+     <string name="wn_1560_6">اختصارات: اضغط أيقونة التطبيق مطولاً للمشغّل وديني وتعليمي.</string>
+-    <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.\n\nالشريط السفلي\nالشريط اللي تحت الشاشة فيه خمس أماكن: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد بيفتح شيت زجاج فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بتبان كاملة بدل ما تتقص.\n\nفيديو بيفضل يحمّل\nلو الفيديو ماشتغلش في خلال حوالي ١٢ ثانية، التطبيق بيسيب المحاولة وبيحوّل نفس المكان لمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» تحت شمال الفيديو لو ده كمان اتمنع.\n\nتذكير (تاب ديني)\nاضغط «تذكير» في تاب ديني. «التذكير» بيفتحه ويقفله، و«كل» بتختار المدة (٥ أو ١٠ أو ١٥ أو ٣٠ أو ٦٠ أو ١٢٠ دقيقة)، و«المحتوى» تختار أذكار أو آيات أو الاتنين، و«اعرض واحد دلوقتي» بيبعت واحد على طول تشوفه. التذكير إشعار عادي بيظهر فوق حوالي ١٠ ثواني وبعدها بيفضل في شريط الإشعارات؛ الـ Dynamic Island حاجة في الآيفون ومش موجودة هنا. محتاج إذن الإشعارات، وفي هونر إعدادات البطارية ممكن تعطّله: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية. وأندرويد ممكن يوصّله متأخر شوية والتليفون نايم.\n\nالتذكير نفسه\nالتذكير بيظهر بصورة واللون الذهبي، وWAGHA تحت الذكر، وفيه زر «ذكر تاني» بيجيب اللي بعده من غير ما تفتح التطبيق. وصف «الشكل» بيبدّل بين كارت الميديا والإشعار العادي؛ كارت الميديا بيسجّل جلسة ميديا حوالي ١٥ ثانية، ومن غير ما يطلب تركيز الصوت ومش بيأثر على اللي شغال، ومش مضمون إن هونر هتعرضه في الكبسولة. شكل الكارت الأسود بالشريط اللي بيظهر في المشغّل خاص بإشعارات الميديا بس، والتذكير مش ميديا.\n\nأزرار المشغّل المشغّل في تاب Player وصفحة المشاهدة بقى بيرسم أزراره بنفسه بشكل الجلاس: دوس على الفيديو يطلع زر تشغيل دهبي في النص، ومعه دايرتين جلاس ترجّع 10 ثواني وتقدّم 10 ثواني، وشريط جلاس تحته فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. وهو شغّال بيختفوا لوحدهم بعد حوالي 4 ثواني؛ دوس على الفيديو تاني ترجّعهم. والقائمة (التلات نقط) لسه فيها السرعة والترجمة والجودة.</string>
++    <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.\n\nالشريط السفلي\nالشريط اللي تحت الشاشة فيه خمس أماكن: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد بيفتح شيت زجاج فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بتبان كاملة بدل ما تتقص.\n\nفيديو بيفضل يحمّل\nلو الفيديو ماشتغلش في خلال حوالي ١٢ ثانية، التطبيق بيسيب المحاولة وبيحوّل نفس المكان لمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» تحت شمال الفيديو لو ده كمان اتمنع.\n\nتذكير (تاب ديني)\nاضغط «تذكير» في تاب ديني. «التذكير» بيفتحه ويقفله، و«كل» بتختار المدة (٥ أو ١٠ أو ١٥ أو ٣٠ أو ٦٠ أو ١٢٠ دقيقة)، و«المحتوى» تختار أذكار أو آيات أو الاتنين، و«اعرض واحد دلوقتي» بيبعت واحد على طول تشوفه. التذكير إشعار عادي بيظهر فوق حوالي ١٠ ثواني وبعدها بيفضل في شريط الإشعارات؛ الـ Dynamic Island حاجة في الآيفون ومش موجودة هنا. محتاج إذن الإشعارات، وفي هونر إعدادات البطارية ممكن تعطّله: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية. وأندرويد ممكن يوصّله متأخر شوية والتليفون نايم.\n\nالتذكير نفسه\nالتذكير بيظهر بصورة واللون الذهبي، وWAGHA تحت الذكر، وفيه زر «ذكر تاني» بيجيب اللي بعده من غير ما تفتح التطبيق. وصف «الشكل» بيبدّل بين كارت الميديا والإشعار العادي؛ كارت الميديا بيسجّل جلسة ميديا حوالي ١٥ ثانية، ومن غير ما يطلب تركيز الصوت ومش بيأثر على اللي شغال، ومش مضمون إن هونر هتعرضه في الكبسولة. شكل الكارت الأسود بالشريط اللي بيظهر في المشغّل خاص بإشعارات الميديا بس، والتذكير مش ميديا.\n\nأزرار المشغّل المشغّل في تاب Player وصفحة المشاهدة بقى بيرسم أزراره بنفسه بشكل الجلاس: دوس على الفيديو يطلع زر تشغيل دهبي في النص، ومعه دايرتين جلاس ترجّع 10 ثواني وتقدّم 10 ثواني، وشريط جلاس تحته فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. وهو شغّال بيختفوا لوحدهم بعد حوالي 4 ثواني؛ دوس على الفيديو تاني ترجّعهم. والقائمة (التلات نقط) لسه فيها السرعة والترجمة والجودة.\n\nلو الفيديو مش شغّال الصندوق بيجرّب الأول يشغّل الفيديو في مشغّل التطبيق. لما يوتيوب يرفض اللينك، نفس الصندوق بيحوّل لمشغّل يوتيوب نفسه، وهناك بتدوس على الفيديو وتشغّله جوه المشغّل ده: أزرار الجلاس بتاعت WAGHA بتتنحّى وترجع لما مشغّل التطبيق يرجع. ولو مشغّل يوتيوب نفسه اترفض، استخدم زر «شغّله جوه WAGHA» يفتح الفيديو في تاب يوتيوب بتاع التطبيق، أو «افتح على يوتيوب».</string>
+     <string name="tab_more">المزيد</string>
+     <string name="wn_1561_1">الفيديو اللي يفضل يحمّل بقى بيسيب المحاولة بعد حوالي ١٢ ثانية ويشتغل بمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» على الفيديو.</string>
+     <string name="wn_1561_2">الشريط السفلي بقى خمس تابات واضحة: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بقت تبان كاملة.</string>
+@@ -1171,6 +1171,7 @@
+     <string name="dhikr_look_banner">إشعار عادي</string>
+     <string name="wn_1564_2">مفتاح في التذكير: يظهر ككارت ميديا (نفس كارت المشغّل) أو كإشعار عادي.</string>
+     <string name="watch_in_app">شغّله جوه WAGHA</string>
++    <string name="wn_1567_1">تصليحين. الفيديوهات رجعت تشتغل من صفحات البلاي ليست وصفحة المشاهدة: أزرار الجلاس الجديدة كانت قاعدة فوق مشغّل يوتيوب اللي بيشتغل لما الفيديو ميتشغّلش وبتاخد اللمسات بتاعته. والتذكير رجع يظهر كإشعار عادي؛ كارت الميديا كان بيعمل الصوت بس على بعض التليفونات، فبقى اختيار في التذكيرات > الشكل بدل ما يكون هو الافتراضي.</string>
+     <string name="wn_1566_1">أزرار المشغّل بقت بشكل الجلاس: زر تشغيل دهبي في النص، ودايرتين جلاس ترجّع وتقدّم 10 ثواني، وشريط جلاس فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. دوس على الفيديو يظهرهم أو يخفيهم، وبيختفوا لوحدهم بعد حوالي 4 ثواني وهو شغّال.</string>
+     <string name="wn_1565_1">لو فيديو مش عارف يشتغل في المشغّل، بقى فيه زر «شغّله جوه WAGHA» بيفتح نفس الفيديو في تاب يوتيوب بتاع التطبيق، جوه التطبيق. وزر «افتح على يوتيوب» فضل زي ما هو كآخر اختيار.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 27f04be..8e9da88 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1136,7 +1136,7 @@
+     <string name="wn_1560_4">Widgets: glass look by default, with colours, opacity and size you choose.</string>
+     <string name="wn_1560_5">Videos that failed to load now play in YouTube\'s own player inside the app.</string>
+     <string name="wn_1560_6">Launcher shortcuts: long press the app icon for Player, Deeny and Learn.</string>
+-    <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.\n\nBOTTOM BAR\nThe bar under the screen has five places: Download, Downloads, Player, Deeny and More. More opens a glass sheet with Educational, YouTube, Share and Settings, so every label shows in full instead of being cut short.\n\nA VIDEO THAT STAYS LOADING\nIf a video does not start playing within about 12 seconds, WAGHA stops trying and switches the same box to YouTube\'s own player. An Open on YouTube button sits at the bottom left of the video in case even that is refused.\n\nREMINDERS (DEENY TAB)\nTap Reminders in the Deeny tab. Reminder switches it on, Every picks the interval (5, 10, 15, 30, 60 or 120 minutes), Content picks azkar, ayat or both, and Show one now sends one at once so you can see it. The reminder is a normal notification that shows on top for about 10 seconds and then stays in the notification shade; a Dynamic Island is an iPhone feature and phones here do not have one. It needs notifications allowed, and on Honor the battery settings can hold it back: allow notifications and let WAGHA run in the background. Android may deliver it a little late while the phone is asleep.\n\nTHE REMINDER ITSELF\nThe reminder shows with a picture and the gold colour, WAGHA under the dhikr, and a button for another dhikr that swaps in the next one without opening WAGHA. The Look row switches between the media card and a normal notification; the media card registers a media session for about 15 seconds, asks for no audio focus and does not touch what is playing, and Honor may or may not draw it in its capsule. Its shape is decided by Android: the black pill with a progress bar that the player shows belongs to media notifications only, and a reminder is not media.\n\nPLAYER CONTROLS The player in the Player tab and the watch page now draws its own glass controls: tap the video and a gold play button appears in the middle, with two glass circles for 10 seconds back and 10 seconds forward, and a glass bar underneath with the elapsed time, the total time and the seek bar. While the video plays they hide by themselves after about four seconds; tap the video again to bring them back. The three dots still hold the speed, captions and quality options.</string>
++    <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.\n\nBOTTOM BAR\nThe bar under the screen has five places: Download, Downloads, Player, Deeny and More. More opens a glass sheet with Educational, YouTube, Share and Settings, so every label shows in full instead of being cut short.\n\nA VIDEO THAT STAYS LOADING\nIf a video does not start playing within about 12 seconds, WAGHA stops trying and switches the same box to YouTube\'s own player. An Open on YouTube button sits at the bottom left of the video in case even that is refused.\n\nREMINDERS (DEENY TAB)\nTap Reminders in the Deeny tab. Reminder switches it on, Every picks the interval (5, 10, 15, 30, 60 or 120 minutes), Content picks azkar, ayat or both, and Show one now sends one at once so you can see it. The reminder is a normal notification that shows on top for about 10 seconds and then stays in the notification shade; a Dynamic Island is an iPhone feature and phones here do not have one. It needs notifications allowed, and on Honor the battery settings can hold it back: allow notifications and let WAGHA run in the background. Android may deliver it a little late while the phone is asleep.\n\nTHE REMINDER ITSELF\nThe reminder shows with a picture and the gold colour, WAGHA under the dhikr, and a button for another dhikr that swaps in the next one without opening WAGHA. The Look row switches between the media card and a normal notification; the media card registers a media session for about 15 seconds, asks for no audio focus and does not touch what is playing, and Honor may or may not draw it in its capsule. Its shape is decided by Android: the black pill with a progress bar that the player shows belongs to media notifications only, and a reminder is not media.\n\nPLAYER CONTROLS The player in the Player tab and the watch page now draws its own glass controls: tap the video and a gold play button appears in the middle, with two glass circles for 10 seconds back and 10 seconds forward, and a glass bar underneath with the elapsed time, the total time and the seek bar. While the video plays they hide by themselves after about four seconds; tap the video again to bring them back. The three dots still hold the speed, captions and quality options.\n\nIF A VIDEO DOES NOT PLAY The box first tries to stream the video in the app\'s own player. When YouTube refuses the stream, the same box switches to YouTube\'s own player, and there the video is tapped and played inside that player: WAGHA\'s glass controls step out of the way and come back when the app\'s own player is used again. If even YouTube\'s player is refused, use the Watch in WAGHA button to open the video in the app\'s own YouTube tab, or Open on YouTube.</string>
+     <string name="tab_more">More</string>
+     <string name="wn_1561_1">A video that stays loading now gives up after about 12 seconds and plays in YouTube\'s own player, with an Open on YouTube button on the video.</string>
+     <string name="wn_1561_2">The bottom bar has five clear tabs: Download, Downloads, Player, Deeny and More. More holds Educational, YouTube, Share and Settings, so every label fits.</string>
+@@ -1171,6 +1171,7 @@
+     <string name="dhikr_look_banner">Normal notification</string>
+     <string name="wn_1564_2">A switch in Reminders: show the reminder in the media card (the same card the player gets), or as a normal notification.</string>
+     <string name="watch_in_app">Watch in WAGHA</string>
++    <string name="wn_1567_1">Two fixes. Videos play again from the playlist and watch pages: the new glass controls were sitting on top of the YouTube player that takes over when a video cannot be streamed, and swallowing its taps. And the dhikr reminder shows again as a normal notification; the media card only made the sound on some phones, so it is now an option in Reminders > Look instead of the default.</string>
+     <string name="wn_1566_1">The player\'s controls are now WAGHA\'s own glass controls: a gold play button in the middle, two glass circles for 10 seconds back and forward, and a glass bar with the elapsed time, the total time and the seek bar. Tap the video to show or hide them, and they hide by themselves after about four seconds while it plays.</string>
+     <string name="wn_1565_1">If a video cannot play in the player, WAGHA now offers Watch in WAGHA: the same video opens in the app\'s own YouTube tab, inside the app. Open on YouTube stays as the last option.</string>
+ </resources>

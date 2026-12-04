@@ -118,9 +118,11 @@ object PlaylistPage {
         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
         val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         var webView: android.webkit.WebView? = null
+        var controls: GlassControls? = null
         fun dropWeb() {
             webView?.let { try { playerBox.removeView(it); it.destroy() } catch (_: Exception) {} }
             webView = null; pv.visibility = View.VISIBLE
+            try { controls?.show() } catch (_: Exception) {}
         }
         val ytPill = TextView(ctx).apply {
             text = ctx.getString(R.string.watch_open_yt); textSize = 12.5f
@@ -151,13 +153,16 @@ object PlaylistPage {
             val cur = current
             if (cur != null && webView == null) {
                 pv.visibility = View.GONE
+                // The overlay would sit on top of the embedded player and eat its taps, so it goes away with ours.
+                try { controls?.hideNow() } catch (_: Exception) {}
                 val w = WatchPage.embedWeb(ctx, cur); webView = w
                 playerBox.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
             }
         }
         playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
-        val controls = GlassControls(ctx) { pv.player }
-        playerBox.addView(controls.view, FrameLayout.LayoutParams(-1, -1))
+        val glass = GlassControls(ctx) { pv.player }
+        controls = glass
+        playerBox.addView(glass.view, FrameLayout.LayoutParams(-1, -1))
         playerBox.addView(pillRow, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.BOTTOM).apply { setMargins(px(10), 0, 0, px(10)) })
         playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
         playerBox.addView(ImageView(ctx).apply {
@@ -290,7 +295,7 @@ object PlaylistPage {
         }
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         dlg.setContentView(page)
-        dlg.setOnDismissListener { scope.cancel(); try { controls.release() } catch (_: Exception) {}; try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
+        dlg.setOnDismissListener { scope.cancel(); try { controls?.release() } catch (_: Exception) {}; try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         dlg.show()
 

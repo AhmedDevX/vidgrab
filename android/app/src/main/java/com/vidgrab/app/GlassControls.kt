@@ -34,6 +34,10 @@ class GlassControls(
     private var dragging = false
     private var shown = true
     private var released = false
+    /** True while something else (the embedded YouTube player) owns the box, so the overlay must stay away. */
+    private var detached = false
+    private lateinit var center: LinearLayout
+    private lateinit var bottom: LinearLayout
 
     private fun circle(fill: Int, stroke: Int, size: Int): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
@@ -85,13 +89,13 @@ class GlassControls(
             marginStart = px(12); marginEnd = px(12)
         }
 
-        val center = LinearLayout(ctx).apply {
+        center = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             addView(rewind); addView(playBtn); addView(forward)
         }
 
-        val bottom = LinearLayout(ctx).apply {
+        bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundRect(0x66101418, 20, 0x33FFFFFF)
             setPadding(px(14), px(8), px(14), px(8))
@@ -122,7 +126,10 @@ class GlassControls(
 
         // Tapping the picture shows or hides the controls; playing hides them by itself after a few seconds.
         scrim.isClickable = true
-        scrim.setOnClickListener { if (shown) hide() else show(auto = true) }
+        scrim.setOnClickListener {
+            if (playerProvider() == null) return@setOnClickListener
+            if (shown) hide() else show(auto = true)
+        }
 
         playBtn.setOnClickListener {
             val p = playerProvider() ?: return@setOnClickListener
@@ -161,6 +168,9 @@ class GlassControls(
     private fun tick() {
         if (released) return
         val p = playerProvider()
+        // No player (for example the YouTube page's own player has taken the box): the overlay must not sit on top
+        // of it, because its full-size tap catcher would swallow every touch meant for that player.
+        if (p == null) { if (view.visibility == View.VISIBLE) hideNow() } else if (detached) show(auto = true)
         if (p != null) {
             val playing = p.isPlaying
             playBtn.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
@@ -176,8 +186,9 @@ class GlassControls(
     }
 
     fun show(auto: Boolean = false) {
-        shown = true
+        shown = true; detached = false
         view.visibility = View.VISIBLE
+        center.visibility = View.VISIBLE; bottom.visibility = View.VISIBLE
         view.animate().alpha(1f).setDuration(140).start()
         view.isClickable = true
         main.removeCallbacks(hideRun)
@@ -189,11 +200,21 @@ class GlassControls(
     fun hide() {
         shown = false
         main.removeCallbacks(hideRun)
-        // GONE at the end of the fade, so the invisible buttons cannot take a tap meant for the picture.
+        // Fade out, then take the buttons off the screen so they cannot eat a tap meant for the picture. The overlay
+        // itself stays in place, invisible, so a tap on the picture still brings the controls back.
         view.animate().alpha(0f).setDuration(180).withEndAction {
-            if (!shown) view.visibility = View.GONE
+            if (!shown) { center.visibility = View.INVISIBLE; bottom.visibility = View.INVISIBLE }
         }.start()
-        view.isClickable = false
+    }
+
+    /** Take the overlay off screen at once, without a fade: used when something else (an embedded player) owns the box. */
+    fun hideNow() {
+        shown = false; detached = true
+        main.removeCallbacks(hideRun)
+        view.animate().cancel()
+        view.alpha = 0f
+        view.visibility = View.GONE
+        center.visibility = View.INVISIBLE; bottom.visibility = View.INVISIBLE
     }
 
     fun release() {
