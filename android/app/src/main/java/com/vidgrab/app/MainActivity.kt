@@ -547,6 +547,7 @@ class MainActivity : AppCompatActivity() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onStart() {
         super.onStart()
+        try { PrayerWidget.refreshLocation(this); PrayerWidget.refreshAll(this) } catch (_: Throwable) {}
         AppLock.onStart(this)
     }
 
@@ -958,8 +959,12 @@ class MainActivity : AppCompatActivity() {
         hubPage?.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
         findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage?.root ?: failedPage())
         val deeny: DeenyPage? = try {
-            DeenyPage(this, prefs, { shaarawyOnline() }, { shaarawyDownload() }).also { it.build() }
+            DeenyPage(this, prefs, { url, title, mode -> deenyPlaylist(url, title, mode) },
+                { id, name, mode -> deenyChannel(id, name, mode) }, { importMushaf.launch(arrayOf("application/pdf")) },
+                { urls, names -> downloadDirectMp3(urls, names) })
+                .also { it.build() }
         } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
+        deenyPage = deeny
         findViewById<android.widget.FrameLayout>(R.id.pageDeeny).addView(deeny?.root ?: failedPage())
         // Seven tabs: Deeny sits next to the Player, YouTube keeps its place after it.
         navBar = NavBar(this, listOf(
@@ -2162,7 +2167,7 @@ class MainActivity : AppCompatActivity() {
         val parts = GlassDialog.build(this, getString(R.string.help_title), null,
             getString(R.string.help_close), null, null, null, badge = R.drawable.ic_compass, positiveIcon = R.drawable.ic_check)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (block in getString(R.string.help_body).split("\n\n")) {
+        for (block in (getString(R.string.help_body) + "\n\n" + getString(R.string.help_body_2)).split("\n\n")) {
             val head = block.substringBefore('\n').trim()
             val text = block.substringAfter('\n', "").trim()
             if (head.isEmpty()) continue
@@ -2480,22 +2485,46 @@ class MainActivity : AppCompatActivity() {
             })
     }
 
-    /** Sheikh Al-Shaarawy's official channel (youtube.com/@alsharawiofficial): watching streams from YouTube. */
-    private fun shaarawyOnline() {
-        ChannelPage.show(this, DeenyPage.SHAARAWY_CHANNEL_ID, getString(R.string.deeny_shaarawy), null,
-            onDownload = { showDownloadPicker(it.url) }, onPlaylist = { openPlaylist(it) })
+    private var deenyPage: DeenyPage? = null
+
+    /** Direct MP3 links (Quran recitations) through the normal download queue, with names the Deeny tab chose. */
+    private fun downloadDirectMp3(urls: List<String>, names: List<String>) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        startService(Intent(this, DownloadService::class.java)
+            .putExtra(DownloadService.EXTRA_URL, urls[0])
+            .putExtra(DownloadService.EXTRA_URLS, urls.toTypedArray())
+            .putExtra(DownloadService.EXTRA_NAMES, names.toTypedArray())
+            .putExtra(DownloadService.EXTRA_DIRECT, true))
+        toast(getString(R.string.download_starting))
+    }
+    private val importMushaf =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) deenyPage?.onPdfPicked(uri)
+        }
+
+    /** A playlist from the Deeny tab: online opens its page (watch, per-video download), download opens the pick-and-download sheet. */
+    private fun deenyPlaylist(url: String, title: String, mode: String) {
+        if (mode == "download") { openPlaylistSheet(url); return }
+        PlaylistPage.show(this, url, title, null,
+            onDownload = { showDownloadPicker(it.url) },
+            onOpen = { v -> WatchPage.show(this, v, { showDownloadPicker(it.url) }) },
+            onStartAll = { list, q ->
+                startDownloadFor(list.map { it.url }.toTypedArray(), q, false, null)
+                toast(getString(R.string.download_starting))
+            })
     }
 
-    /** Same channel, download side: its videos (the first 200 the engine lists) with a quality choice, or one playlist at a time. */
-    private fun shaarawyDownload() {
-        GlassDialog.build(this, getString(R.string.deeny_dl_title), getString(R.string.deeny_dl_body),
-            getString(R.string.deeny_dl_all), {
-                openPlaylistSheet("https://www.youtube.com/channel/${DeenyPage.SHAARAWY_CHANNEL_ID}/videos")
-            }, getString(R.string.deeny_dl_pick), {
-                ChannelPage.show(this, DeenyPage.SHAARAWY_CHANNEL_ID, getString(R.string.deeny_shaarawy), null,
-                    onDownload = { showDownloadPicker(it.url) }, onPlaylist = { openPlaylistSheet(it.url) },
-                    onPlaylistDownload = { openPlaylistSheet(it.url) })
-            }, positiveIcon = R.drawable.ic_download, negativeIcon = R.drawable.ic_folder).dialog.show()
+    /** A channel from the Deeny tab (Shaarawy's lists, the kids' channels). In download mode a tapped playlist opens the download sheet. */
+    private fun deenyChannel(id: String, name: String, mode: String) {
+        if (mode == "download") {
+            ChannelPage.show(this, id, name, null, onDownload = { showDownloadPicker(it.url) },
+                onPlaylist = { openPlaylistSheet(it.url) }, onPlaylistDownload = { openPlaylistSheet(it.url) })
+        } else {
+            ChannelPage.show(this, id, name, null, onDownload = { showDownloadPicker(it.url) }, onPlaylist = { openPlaylist(it) },
+                onPlaylistDownload = { openPlaylistSheet(it.url) })
+        }
     }
 
     /** The full-screen playlist download sheet, used for a pasted playlist link and for a playlist card's arrow. */

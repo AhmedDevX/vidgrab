@@ -2,6 +2,29 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.58
+
+- Mushaf PDF mode now uses the 640-page King Fahd Complex Madinah PDF (Hafs): the 604 mushaf pages with the standard numbering, no cropping needed. All 114 surah start pages were checked against the page images. Replaces the 569-page edition support.
+
+## v1.5.57
+
+- Quran recitation plays through the shared player and its foreground service: it keeps going with the screen off or the app in the background, with notification controls.
+- Prayer-times widget: "use my location" is the default (coarse location permission asked on adding the widget) and the place follows the phone; the 28-city list is the fallback.
+
+## v1.5.56
+
+(Includes v1.5.55 and everything before it.)
+
+- Azkar as a tasbih: one azkar at a time, a ring under it fills one part per tap, and the next azkar opens when the ring is full.
+- Quran as pages: 604 pages with the Madinah mushaf page breaks, swipe to turn the page (text laid out to fit the screen). Optional: use page images from the user's own mushaf PDF (rendered on the phone, nothing bundled).
+- Sheikh Al-Shaarawy: official hadith playlists (the Prophet's counsels, lectures about the Prophet, Hadith Al-Shaarawy) with real counts, plus all the official channel's playlists; download or online asked once.
+- New Kids stories button: two Arabic educational channels, download or online.
+- Channel page tabs are written out in full (Home, Videos, Shorts, Live, Playlists; Arabic: الرئيسية، الفيديوهات، الشورتس، البث المباشر، قوائم التشغيل).
+- Quran recitation: reciter list from the mp3quran.net API (searchable), listen to a surah online, download one surah or the whole recitation (direct MP3 links through the normal download queue, with proper file names).
+- Kids stories now has three channels (Learn with Zakaria, Omar & Hana Arabic, BabyBus Arabic); Shaarawy has hadith, counsel and supplication playlists plus more official lists.
+- Arabic guide text is split in two strings so neither goes over the resource size limit.
+- Two home-screen widgets: Tasbih, and Prayer times (next prayer, live countdown, place, offline calculation with the Egyptian General Authority method; location from the phone or a city list).
+
 ## v1.5.55
 
 (Includes v1.5.54 and everything before it: crash log, lazy YouTube WebView, guarded page start-up.)

@@ -1,0 +1,57 @@
+package com.vidgrab.app
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+
+/** Home-screen tasbih: tap the widget to count, the small buttons switch the phrase or start again. */
+class TasbihWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        ids.forEach { mgr.updateAppWidget(it, views(context)) }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        when (intent.action) {
+            ACT_TAP -> p.edit().putInt("count", p.getInt("count", 0) + 1).apply()
+            ACT_NEXT -> p.edit().putInt("idx", (p.getInt("idx", 0) + 1) % PHRASES.size).putInt("count", 0).apply()
+            ACT_RESET -> p.edit().putInt("count", 0).apply()
+            else -> return
+        }
+        val mgr = AppWidgetManager.getInstance(context)
+        val ids = mgr.getAppWidgetIds(ComponentName(context, TasbihWidget::class.java))
+        ids.forEach { mgr.updateAppWidget(it, views(context)) }
+    }
+
+    private fun views(ctx: Context): RemoteViews {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val rv = RemoteViews(ctx.packageName, R.layout.widget_tasbih)
+        rv.setTextViewText(R.id.tw_phrase, PHRASES[p.getInt("idx", 0).coerceIn(0, PHRASES.size - 1)])
+        rv.setTextViewText(R.id.tw_count, p.getInt("count", 0).toString())
+        rv.setOnClickPendingIntent(R.id.tw_root, pi(ctx, ACT_TAP, 1))
+        rv.setOnClickPendingIntent(R.id.tw_next, pi(ctx, ACT_NEXT, 2))
+        rv.setOnClickPendingIntent(R.id.tw_reset, pi(ctx, ACT_RESET, 3))
+        return rv
+    }
+
+    private fun pi(ctx: Context, action: String, code: Int): PendingIntent =
+        PendingIntent.getBroadcast(ctx, code, Intent(ctx, TasbihWidget::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    companion object {
+        const val PREFS = "wagha_tasbih"
+        const val ACT_TAP = "com.vidgrab.app.TASBIH_TAP"
+        const val ACT_NEXT = "com.vidgrab.app.TASBIH_NEXT"
+        const val ACT_RESET = "com.vidgrab.app.TASBIH_RESET"
+        val PHRASES = listOf(
+            "سُبْحَانَ اللَّهِ", "الْحَمْدُ لِلَّهِ", "لَا إِلَٰهَ إِلَّا اللَّهُ", "اللَّهُ أَكْبَرُ",
+            "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ", "أَسْتَغْفِرُ اللَّهَ", "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ",
+            "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَىٰ نَبِيِّنَا مُحَمَّدٍ",
+        )
+    }
+}

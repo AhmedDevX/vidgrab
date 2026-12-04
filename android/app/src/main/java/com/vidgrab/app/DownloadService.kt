@@ -33,6 +33,8 @@ class DownloadService : Service() {
         const val EXTRA_USER_AGENT = "userAgent"
         const val EXTRA_COOKIE = "cookie"
         const val EXTRA_REFERER = "referer"
+        /** Optional file names for a direct download, one per link (same order as EXTRA_URLS). */
+        const val EXTRA_NAMES = "names"
         const val EXTRA_SUB_KIND = "subKind"
         const val EXTRA_SUB_LANG = "subLang"
         const val EXTRA_SUB_SAVE = "subSave"   // 0 embed in the video, 1 separate .srt file, 2 both
@@ -55,6 +57,7 @@ class DownloadService : Service() {
         val userAgent: String?, val cookie: String?, val referer: String?,
     ) {
         @Volatile var batchLabel = ""
+        @Volatile var forcedName: String? = null
         @Volatile var nightlyTried = false
         @Volatile var subsNote = ""
         @Volatile var curPhase = 0
@@ -174,9 +177,10 @@ class DownloadService : Service() {
         val ua = intent.getStringExtra(EXTRA_USER_AGENT)
         val cookie = intent.getStringExtra(EXTRA_COOKIE)
         val referer = intent.getStringExtra(EXTRA_REFERER)
+        val names = intent.getStringArrayExtra(EXTRA_NAMES)
         val jobs = urls.mapIndexed { i, u ->
             Job(nextId.getAndIncrement(), gen, listOf(u), u, format, audioOnly, audioFmt, subs, subSave, direct, ua, cookie, referer)
-                .also { j -> if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] " }
+                .also { j -> if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] "; if (direct) j.forcedName = names?.getOrNull(i) }
         }
         synchronized(lock) { pending.addAll(jobs) }
         if (!fgStarted) {
@@ -323,7 +327,7 @@ class DownloadService : Service() {
                 throw IllegalStateException("Not a direct file link")
             }
             val total = conn.contentLengthLong
-            val name = DirectFetch.fileName(
+            val name = job.forcedName ?: DirectFetch.fileName(
                 conn.headerFields["Content-Disposition"]?.firstOrNull(),
                 conn.url.toString())
             val out = SaveTarget.open(this, name, guessMime(name))
