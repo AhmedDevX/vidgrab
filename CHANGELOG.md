@@ -2,6 +2,23 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.55
+
+(Includes v1.5.54 and everything before it: crash log, lazy YouTube WebView, guarded page start-up.)
+
+- New Deeny tab next to the Player, in the same glass bar, with three big buttons: Azkar, Quran and Sheikh Al-Shaarawy videos.
+- Azkar: all the Hisn al-Muslim categories, bundled in the app, with a tap-to-count number under each azkar. Works offline.
+- Quran: index of the 114 surahs, then the verses of the chosen surah, text size A-/A+. The Uthmani text of the Tanzil Project (CC BY 3.0) is bundled unchanged, so it works offline. It is text only: no page images and no audio yet.
+- Sheikh Al-Shaarawy videos: the first time it asks whether to download or watch online. Online opens his official YouTube channel (youtube.com/@alsharawiofficial) in the app. Download lists up to 200 videos with a quality choice, or one playlist at a time, using the normal download queue.
+
+## v1.5.54
+
+(Includes v1.5.53 and everything before it.)
+
+- Startup is more forgiving: the YouTube page and its WebView are built the first time that tab opens, and the Downloads, Player and browser pages are built inside a guard. If one of them cannot be built on a phone, that page shows a short message and the rest of the app still opens instead of the app closing on launch.
+- Crash log: an uncaught crash now writes the reason, the Android version, the device, the ABI and the WebView version to Download/VidGrab/wagha-crash.txt (and inside the app). Nothing is uploaded; the file is only read when it is sent.
+- The certificate check writes its own note to the same file when it refuses to run, so a repackaged copy is easy to tell apart from a real crash.
+
 ## v1.5.53
 
 (Includes v1.5.52 and everything before it.)

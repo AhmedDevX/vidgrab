@@ -4,6 +4,7 @@
     <item name="nav_youtube" type="id" />
     <item name="nav_library" type="id" />
     <item name="nav_player" type="id" />
+    <item name="nav_deeny" type="id" />
     <item name="nav_browse" type="id" />
     <item name="nav_send" type="id" />
     <item name="nav_receive" type="id" />

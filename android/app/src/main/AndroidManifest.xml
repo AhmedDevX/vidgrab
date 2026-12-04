@@ -40,6 +40,7 @@
     </queries>
 
     <application
+        android:name=".WaghaApp"
         android:label="@string/app_name"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"

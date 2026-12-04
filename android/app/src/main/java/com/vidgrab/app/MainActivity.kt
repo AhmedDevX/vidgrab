@@ -363,7 +363,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)
-        if (CertCheck.repackaged(this)) { blockedCopy = true; CertCheck.showAndClose(this); return }   // unofficial repackaged copy
+        if (CertCheck.repackaged(this)) {
+            blockedCopy = true
+            CrashLog.note(this, "certificate check: the installed APK is signed with a key this build does not expect")
+            CertCheck.showAndClose(this); return   // unofficial repackaged copy
+        }
         setContentView(R.layout.activity_main)
         // Start the download engine in the background now, so the first download does not wait for it (it unpacks on first use).
         Thread { try { Engine.ensureInit(applicationContext) } catch (_: Exception) {} }.apply { isDaemon = true; start() }
@@ -525,18 +529,19 @@ class MainActivity : AppCompatActivity() {
     private var youtube: YouTubePage? = null
 
     private fun setupBrowser() {
-        val b = BrowserPage(
-            this,
-            onDownloadPage = { url ->
-                urlInput.setText(url)
-                navBar.select(0)
-                fetchInfo()
-            },
-            onFileDownload = { req -> startFileDownload(req) },
-        )
-        b.build()
-        findViewById<android.widget.FrameLayout>(R.id.pageBrowse).addView(b.root)
+        val b = try {
+            BrowserPage(
+                this,
+                onDownloadPage = { url ->
+                    urlInput.setText(url)
+                    navBar.select(0)
+                    fetchInfo()
+                },
+                onFileDownload = { req -> startFileDownload(req) },
+            ).also { it.build() }
+        } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
         browser = b
+        findViewById<android.widget.FrameLayout>(R.id.pageBrowse).addView(b?.root ?: failedPage())
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -560,7 +565,7 @@ class MainActivity : AppCompatActivity() {
         }
         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
-        if (onSendOrReceive) { navBar.select(4); return }   // back to the Share hub
+        if (onSendOrReceive) { navBar.select(5); return }   // back to the Share hub
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
@@ -840,15 +845,41 @@ class MainActivity : AppCompatActivity() {
             0 -> showOnly(tabPages[0], 0, !fromPager)
             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
             2 -> { showOnly(tabPages[2], 2, !fromPager); afterSlide(fromPager) { playerHub?.refresh() } }
-            3 -> { showOnly(tabPages[3], 3, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
-            4 -> showOnly(tabPages[4], 4, !fromPager)
-            else -> showOnly(tabPages[5], 5, !fromPager)
+            3 -> showOnly(tabPages[3], 3, !fromPager)
+            4 -> { showOnly(tabPages[4], 4, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
+            5 -> showOnly(tabPages[5], 5, !fromPager)
+            else -> showOnly(tabPages[6], 6, !fromPager)
         }
+    }
+
+    /** The YouTube page, built on first use. A phone with a broken or disabled WebView still opens the app. */
+    private fun youtubePage(): YouTubePage? {
+        youtube?.let { return it }
+        return try {
+            val yt = YouTubePage(this) { url -> showDownloadPicker(url) }
+            yt.build()
+            findViewById<android.widget.FrameLayout>(R.id.pageYoutube).addView(yt.root)
+            youtube = yt
+            yt
+        } catch (e: Throwable) {
+            CrashLog.write(this, Thread.currentThread(), e)
+            toast(getString(R.string.yt_unavailable))
+            null
+        }
+    }
+
+    /** A page that could not be built still leaves the rest of the app usable. */
+    private fun failedPage(): View = TextView(this).apply {
+        text = getString(R.string.page_failed)
+        textSize = 15f
+        gravity = android.view.Gravity.CENTER
+        setTextColor(Ui.secondaryText(this@MainActivity))
+        setPadding(32, 32, 32, 32)
     }
 
     /** First open: explain the sign-in, then load YouTube Home. */
     private fun openYoutubeTab() {
-        val yt = youtube ?: return
+        val yt = youtubePage() ?: return
         if (prefs.getBoolean("yt_notice_shown", false)) {
             yt.ensureLoaded()
             return
@@ -902,35 +933,40 @@ class MainActivity : AppCompatActivity() {
         val pageSettings = findViewById<View>(R.id.pageSettings)
         val pagePlayer = findViewById<View>(R.id.pagePlayer)
         val pageYoutube = findViewById<View>(R.id.pageYoutube)
-        allPages = listOf(pageDownload, pageLibrary, pagePlayer, pageYoutube, findViewById(R.id.pageBrowse),
+        val pageDeeny = findViewById<View>(R.id.pageDeeny)
+        allPages = listOf(pageDownload, pageLibrary, pagePlayer, pageDeeny, pageYoutube, findViewById(R.id.pageBrowse),
             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
-        // Bottom-bar order: Download (paste a link), Downloads, Player, YouTube, Share, Settings.
-        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageYoutube, pageShare, pageSettings)
-        // YouTube is its own bottom tab again and it is the old page: the normal YouTube site inside the app,
-        // with Home and Subscriptions on top and a download button on the video page and on the thumbnails.
-        val yt = YouTubePage(this) { url -> showDownloadPicker(url) }.also { it.build() }
-        youtube = yt
-        (pageYoutube as android.widget.FrameLayout).addView(yt.root)
-        val lib = LibraryPage(this).also { it.build() }
-        lib.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
+        // Bottom-bar order: Download (paste a link), Downloads, Player, Deeny, YouTube, Share, Settings.
+        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageDeeny, pageYoutube, pageShare, pageSettings)
+        // The YouTube page is built the first time its tab opens (see youtubePage): creating a WebView while the
+        // app starts would let a broken or disabled WebView close the app before anything is on screen.
+        val lib = try { LibraryPage(this).also { it.build() } } catch (e: Throwable) {
+            CrashLog.write(this, Thread.currentThread(), e); null
+        }
+        lib?.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
         library = lib
-        findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib.root)
-        val hubPage = LibraryPage(this, hub = true).also {
+        findViewById<android.widget.FrameLayout>(R.id.pageLibrary).addView(lib?.root ?: failedPage())
+        val hubPage: LibraryPage? = try { LibraryPage(this, hub = true).also {
             it.onImportVideo = { importVideo.launch(arrayOf("video/*")) }
             it.onImportAudio = { importAudio.launch(arrayOf("audio/*")) }
             it.onExportItems = { chosen -> startExport(chosen) }
             it.onCancelOp = { opCancel.set(true) }
             it.onImportPlaylist = { importPlaylist.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
             it.build()
-        }
+        } } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
         playerHub = hubPage
-        hubPage.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
-        findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage.root)
-        // Six tabs, YouTube back in the bar where it was before the inner-tab design.
+        hubPage?.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
+        findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage?.root ?: failedPage())
+        val deeny: DeenyPage? = try {
+            DeenyPage(this, prefs, { shaarawyOnline() }, { shaarawyDownload() }).also { it.build() }
+        } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
+        findViewById<android.widget.FrameLayout>(R.id.pageDeeny).addView(deeny?.root ?: failedPage())
+        // Seven tabs: Deeny sits next to the Player, YouTube keeps its place after it.
         navBar = NavBar(this, listOf(
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
             NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
+            NavBar.Item(R.id.nav_deeny, R.drawable.ic_deeny, R.string.tab_deeny),
             NavBar.Item(R.id.nav_youtube, R.drawable.ic_youtube, R.string.dl_tab_youtube),
             NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
@@ -941,7 +977,7 @@ class MainActivity : AppCompatActivity() {
         // normal entry through the bottom bar so highlight and page logic stay in one place.
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
-            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 3 && youtube?.webCanScroll(p) == true) }
+            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 4 && youtube?.webCanScroll(p) == true) }
             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
         }
         buildMiniBar()
@@ -2161,7 +2197,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWelcome() {
         GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
             getString(R.string.welcome_open_help), {
-                navBar.select(5)   // Settings tab, where the Help card lives
+                navBar.select(6)   // Settings tab, where the Help card lives
                 showHelp()
             }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
     }
@@ -2442,6 +2478,24 @@ class MainActivity : AppCompatActivity() {
                 startDownloadFor(list.map { it.url }.toTypedArray(), q, false, null)
                 toast(getString(R.string.download_starting))
             })
+    }
+
+    /** Sheikh Al-Shaarawy's official channel (youtube.com/@alsharawiofficial): watching streams from YouTube. */
+    private fun shaarawyOnline() {
+        ChannelPage.show(this, DeenyPage.SHAARAWY_CHANNEL_ID, getString(R.string.deeny_shaarawy), null,
+            onDownload = { showDownloadPicker(it.url) }, onPlaylist = { openPlaylist(it) })
+    }
+
+    /** Same channel, download side: its videos (the first 200 the engine lists) with a quality choice, or one playlist at a time. */
+    private fun shaarawyDownload() {
+        GlassDialog.build(this, getString(R.string.deeny_dl_title), getString(R.string.deeny_dl_body),
+            getString(R.string.deeny_dl_all), {
+                openPlaylistSheet("https://www.youtube.com/channel/${DeenyPage.SHAARAWY_CHANNEL_ID}/videos")
+            }, getString(R.string.deeny_dl_pick), {
+                ChannelPage.show(this, DeenyPage.SHAARAWY_CHANNEL_ID, getString(R.string.deeny_shaarawy), null,
+                    onDownload = { showDownloadPicker(it.url) }, onPlaylist = { openPlaylistSheet(it.url) },
+                    onPlaylistDownload = { openPlaylistSheet(it.url) })
+            }, positiveIcon = R.drawable.ic_download, negativeIcon = R.drawable.ic_folder).dialog.show()
     }
 
     /** The full-screen playlist download sheet, used for a pasted playlist link and for a playlist card's arrow. */
