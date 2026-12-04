@@ -108,6 +108,17 @@ class NavBar(
 
     fun select(index: Int) {
         if (index == selected) { onSelect(index); return }   // re-tap or programmatic return shows the page again
+        paint(index)
+        onSelect(index)
+    }
+
+    /** Mark a place as selected without running its action: used when a page was opened another way. */
+    fun highlight(index: Int) {
+        if (index == selected) return
+        paint(index)
+    }
+
+    private fun paint(index: Int) {
         selected = index
         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
         val inactive = 0xFF8E8A86.toInt()
@@ -120,6 +131,5 @@ class NavBar(
             label.setTextColor(if (on) primary else inactive)
             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
         }
-        onSelect(index)
     }
 }

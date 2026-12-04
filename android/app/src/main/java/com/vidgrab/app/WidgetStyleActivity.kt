@@ -1,6 +1,7 @@
 package com.vidgrab.app
 
 import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -15,6 +16,8 @@ class WidgetStyleActivity : AppCompatActivity() {
     private var kind = WidgetStyle.KIND_TASBIH
     private lateinit var look: WidgetStyle.Look
     private var bg = 0; private var alpha = 0; private var text = 0; private var accent = 0; private var scale = 100
+    /** Repaints the live preview at the top after every change. */
+    private var previewUpdate: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +38,50 @@ class WidgetStyleActivity : AppCompatActivity() {
             text = getString(R.string.ws_hint); textSize = 13f
             setTextColor(Ui.secondaryText(this@WidgetStyleActivity)); setPadding(px(4), 0, px(4), px(4))
         })
+        // ---- live preview: a small copy of the widget that follows every change on this screen
+        val previewBg = GradientDrawable().apply { cornerRadius = px(24).toFloat() }
+        val pvName = TextView(this).apply {
+            text = getString(if (kind == WidgetStyle.KIND_TASBIH) R.string.ws_pv_tasbih else R.string.ws_pv_prayer)
+            paint.isFakeBoldText = true; gravity = Gravity.CENTER
+        }
+        val pvChip = TextView(this).apply {
+            text = getString(if (kind == WidgetStyle.KIND_TASBIH) R.string.ws_pv_count else R.string.ws_pv_time)
+            paint.isFakeBoldText = true; gravity = Gravity.CENTER
+            setPadding(px(14), px(6), px(14), px(6))
+        }
+        val pvHint = TextView(this).apply { text = getString(R.string.ws_pv_hint); gravity = Gravity.CENTER }
+        val preview = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = previewBg
+            setPadding(px(18), px(16), px(18), px(16))
+            addView(pvName, LinearLayout.LayoutParams(-1, -2))
+            addView(pvChip, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(8) })
+            addView(pvHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        }
+        fun paintPreview() {
+            previewBg.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(bg or 0xFF000000.toInt(), alpha.coerceIn(0, 255)))
+            previewBg.setStroke(px(1).coerceAtLeast(1), 0x33FFFFFF)
+            pvName.setTextColor(text)
+            pvHint.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xCC))
+            pvChip.setTextColor(accent)
+            pvChip.background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat()
+                setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 0x2E))
+                setStroke(px(1).coerceAtLeast(1), androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 0x99))
+            }
+            val f = scale / 100f
+            pvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * f)
+            pvChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f * f)
+            pvHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * f)
+        }
+        previewUpdate = { paintPreview() }
+        body.addView(TextView(this).apply {
+            text = getString(R.string.ws_preview); textSize = 13f; paint.isFakeBoldText = true
+            setTextColor(Ui.secondaryText(this@WidgetStyleActivity)); setPadding(px(4), px(12), px(4), px(6))
+        })
+        body.addView(preview, LinearLayout.LayoutParams(-1, -2))
+        paintPreview()
+
         fun swatches(colors: IntArray, current: () -> Int, onPick: (Int) -> Unit): LinearLayout {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val views = ArrayList<View>()
@@ -99,7 +146,9 @@ class WidgetStyleActivity : AppCompatActivity() {
     }
 
     private fun apply() {
-        WidgetStyle.save(this, kind, WidgetStyle.Look(bg, alpha, text, accent, scale)); refresh()
+        WidgetStyle.save(this, kind, WidgetStyle.Look(bg, alpha, text, accent, scale))
+        previewUpdate?.invoke()
+        refresh()
     }
 
     private fun refresh() {

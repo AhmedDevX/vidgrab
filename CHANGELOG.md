@@ -2,6 +2,19 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.63
+
+- Reminders in the Deeny tab: a dhikr or an ayah as a heads-up notification every N minutes (5 to 120), even with the app closed. It shows on top for about 10 seconds, then waits in the notification shade. Azkar, ayat or both, switchable, with a "show one now" button. Uses an alarm that survives a restart; Android and Honor battery settings can still delay it, and a Dynamic Island does not exist on Android.
+
+## v1.5.62
+
+- Widget style screen: a live preview of the widget at the top, which follows the background, text and accent colours, the opacity and the size as they are picked.
+
+## v1.5.61
+
+- Video playback: a player that stays buffering is now timed (about 12 seconds) and the same box switches to YouTube's own embedded player, with an Open on YouTube button on the video.
+- Bottom bar: five places (Download, Downloads, Player, Deeny, More). More opens Educational, YouTube, Share and Settings in a glass sheet, so every label shows in full.
+
 ## v1.5.60
 
 - New Learn tab (تعليمي) next to Deeny: languages (English, French, Spanish, German, Italian), programming (C, C++, C#, Python, HTML, CSS, JavaScript, SQL), tajweed, UCMAS for kids, plus Excel and chess. Each one opens a YouTube playlist, online or downloaded.

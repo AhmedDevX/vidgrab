@@ -10,4 +10,5 @@
     <item name="nav_send" type="id" />
     <item name="nav_receive" type="id" />
     <item name="nav_settings" type="id" />
+    <item name="nav_more" type="id" />
 </resources>

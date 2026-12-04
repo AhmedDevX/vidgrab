@@ -71,6 +71,7 @@ class DeenyPage(
         col.addView(big(R.string.deeny_quran) { showSurahList() }, lp())
         col.addView(big(R.string.deeny_shaarawy) { askMode(SHAARAWY_MODE, R.string.deeny_shaarawy) { showHadithList(it) } }, lp())
         col.addView(big(R.string.deeny_kids) { askMode(KIDS_MODE, R.string.deeny_kids) { showKidsChannels(it) } }, lp())
+        col.addView(big(R.string.deeny_reminder) { showReminderSettings() }, lp())
         val change = TextView(ctx).apply {
             text = ctx.getString(R.string.deeny_change_mode); textSize = 13f
             setTextColor(Ui.secondaryText(ctx)); gravity = Gravity.CENTER
@@ -82,6 +83,101 @@ class DeenyPage(
         }
         col.addView(change, LinearLayout.LayoutParams(-1, -2))
         root = ScrollView(ctx).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }
+    }
+
+
+    // ------------------------------------------------------------- dhikr and ayah reminders
+    /** On/off, how often, and what to show. The reminder itself is a normal notification (see DhikrReminder). */
+    private fun showReminderSettings() {
+        val p = ctx.getSharedPreferences(DhikrReminder.PREFS, Context.MODE_PRIVATE)
+        val dlg = Dialog(ctx)
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(20), px(18), px(20), px(16))
+            background = glassBg(26)
+        }
+        col.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.deeny_reminder); textSize = 19f; paint.isFakeBoldText = true
+            setTextColor(Ui.primaryText(ctx)); setPadding(0, 0, 0, px(6))
+        })
+        col.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.dhikr_note); textSize = 12.5f; setTextColor(Ui.secondaryText(ctx))
+            setPadding(0, 0, 0, px(12))
+        })
+        val onValue = TextView(ctx)
+        val minValue = TextView(ctx)
+        val kindValue = TextView(ctx)
+        fun refreshValues() {
+            onValue.text = ctx.getString(if (p.getBoolean(DhikrReminder.KEY_ON, false)) R.string.dhikr_on else R.string.dhikr_off)
+            minValue.text = ctx.getString(R.string.dhikr_minutes_value, DhikrReminder.minutes(ctx))
+            kindValue.text = ctx.getString(when (DhikrReminder.content(ctx)) {
+                "azkar" -> R.string.dhikr_azkar
+                "ayat" -> R.string.dhikr_ayat
+                else -> R.string.dhikr_both
+            })
+        }
+        fun line(label: String, value: TextView, go: () -> Unit) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(14), px(14), px(14), px(14)); isClickable = true
+                background = GradientDrawable().apply {
+                    cornerRadius = px(16).toFloat(); setColor(0x14FFFFFF); setStroke(px(1), 0x2EFFFFFF)
+                }
+                setOnClickListener { go(); refreshValues() }
+            }
+            row.addView(TextView(ctx).apply {
+                text = label; textSize = 15f; setTextColor(Ui.primaryText(ctx))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            value.apply { textSize = 15f; paint.isFakeBoldText = true; setTextColor(Ui.gold(ctx)) }
+            row.addView(value, LinearLayout.LayoutParams(-2, -2))
+            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+        }
+        line(ctx.getString(R.string.dhikr_state), onValue) {
+            val on = !p.getBoolean(DhikrReminder.KEY_ON, false)
+            p.edit().putBoolean(DhikrReminder.KEY_ON, on).apply()
+            if (on) { askNotifyPermission(); DhikrReminder.scheduleNext(ctx) } else DhikrReminder.cancel(ctx)
+        }
+        line(ctx.getString(R.string.dhikr_interval), minValue) {
+            val list = DhikrReminder.INTERVALS
+            val i = list.indexOf(DhikrReminder.minutes(ctx)).coerceAtLeast(0)
+            p.edit().putInt(DhikrReminder.KEY_MINUTES, list[(i + 1) % list.size]).apply()
+            if (p.getBoolean(DhikrReminder.KEY_ON, false)) DhikrReminder.scheduleNext(ctx)
+        }
+        line(ctx.getString(R.string.dhikr_content), kindValue) {
+            val next = when (DhikrReminder.content(ctx)) {
+                "azkar" -> "ayat"
+                "ayat" -> "both"
+                else -> "azkar"
+            }
+            p.edit().putString(DhikrReminder.KEY_CONTENT, next).apply()
+        }
+        refreshValues()
+        col.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.dhikr_try); textSize = 13.5f; gravity = Gravity.CENTER
+            setTextColor(Ui.gold(ctx)); paint.isFakeBoldText = true
+            setPadding(px(10), px(14), px(10), px(14)); isClickable = true
+            setOnClickListener { DhikrReminder.notifyNow(ctx) }
+        }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.dhikr_done); textSize = 16f; gravity = Gravity.CENTER
+            setTextColor(android.graphics.Color.BLACK); paint.isFakeBoldText = true
+            background = GradientDrawable().apply { cornerRadius = px(22).toFloat(); setColor(Ui.gold(ctx)) }
+            setPadding(px(16), px(12), px(16), px(12)); setOnClickListener { dlg.dismiss() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        dlg.setContentView(ScrollView(ctx).apply { addView(col) })
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+    }
+
+    /** Notifications are what the reminder is; Android 13+ asks the user the first time. */
+    private fun askNotifyPermission() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                val act = ctx as? android.app.Activity ?: return
+                if (act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf("android.permission.POST_NOTIFICATIONS"), 4121)
+            }
+        } catch (_: Throwable) { }
     }
 
     // ------------------------------------------------------------- download or online, asked once per button

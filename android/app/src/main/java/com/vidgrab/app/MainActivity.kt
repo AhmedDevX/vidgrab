@@ -569,11 +569,11 @@ class MainActivity : AppCompatActivity() {
         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
         if (onBrowse) {
             if (browser?.onBack() == true) return
-            navBar.select(0); return      // leave Browse, back to the Download page
+            selectPage(0); return      // leave Browse, back to the Download page
         }
         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
-        if (onSendOrReceive) { navBar.select(6); return }   // back to the Share hub
+        if (onSendOrReceive) { selectPage(6); return }   // back to the Share hub
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
@@ -846,6 +846,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** One entry point for the six main tabs, used by the bottom bar and by a finished page swipe. */
+    /** Which place in the bottom bar stands for a page: the last one covers everything from Educational on. */
+    private fun barIndex(page: Int) = if (page <= 3) page else 4
+
+    /** Open a page and light up the bar place that owns it, without running that place's own action again. */
+    private fun selectPage(page: Int) {
+        navBar.highlight(barIndex(page))
+        openTab(page)
+    }
+
+    /** The More place: the pages that no longer have their own spot in the bar, as glass rows. */
+    private fun showMoreSheet() {
+        navBar.highlight(4)
+        GlassMenu.show(this, getString(R.string.tab_more), listOf(
+            GlassMenu.Entry(R.drawable.ic_edu, getString(R.string.tab_edu)) { selectPage(4) },
+            GlassMenu.Entry(R.drawable.ic_youtube, getString(R.string.dl_tab_youtube)) { selectPage(5) },
+            GlassMenu.Entry(R.drawable.ic_share, getString(R.string.tab_share)) { selectPage(6) },
+            GlassMenu.Entry(R.drawable.ic_gear, getString(R.string.tab_settings)) { selectPage(7) },
+        ))
+    }
+
     private fun openTab(idx: Int, fromPager: Boolean = false) {
         pagerHost?.current = idx
         miniBarView?.post { updateMiniBar() }
@@ -980,17 +1000,15 @@ class MainActivity : AppCompatActivity() {
             EduPage(this, prefs, { url, title, mode -> deenyPlaylist(url, title, mode) }).also { it.build() }
         } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
         findViewById<android.widget.FrameLayout>(R.id.pageEdu).addView(edu?.root ?: failedPage())
-        // Eight tabs: Deeny sits next to the Player, Educational next to Deeny, YouTube keeps its place after them.
+        // Five places in the bar, so every label fits: Download, Downloads, Player, Deeny, More. More opens the rest
+        // (Educational, YouTube, Share, Settings) in a glass sheet, so nothing is more than one tap away.
         navBar = NavBar(this, listOf(
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
             NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
             NavBar.Item(R.id.nav_deeny, R.drawable.ic_deeny, R.string.tab_deeny),
-            NavBar.Item(R.id.nav_edu, R.drawable.ic_edu, R.string.tab_edu),
-            NavBar.Item(R.id.nav_youtube, R.drawable.ic_youtube, R.string.dl_tab_youtube),
-            NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
-            NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
-        )) { idx -> openTab(idx, fromPager = pagerSettling) }
+            NavBar.Item(R.id.nav_more, R.drawable.ic_more, R.string.tab_more),
+        )) { idx -> if (idx == 4) showMoreSheet() else openTab(idx, fromPager = pagerSettling) }
         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
         navBar.select(0)
         // Finger-following swipe between the six main pages; a finished swipe lands on the tab's
@@ -998,7 +1016,7 @@ class MainActivity : AppCompatActivity() {
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
             host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 5 && youtube?.webCanScroll(p) == true) }
-            host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
+            host.onSettle = { target -> pagerSettling = true; navBar.highlight(barIndex(target)); openTab(target, fromPager = true); pagerSettling = false }
         }
         buildMiniBar()
     }
@@ -2217,7 +2235,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWelcome() {
         GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
             getString(R.string.welcome_open_help), {
-                navBar.select(7)   // Settings tab, where the Help card lives
+                selectPage(7)   // Settings tab, where the Help card lives
                 showHelp()
             }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
     }
@@ -2228,7 +2246,7 @@ class MainActivity : AppCompatActivity() {
         // A launcher shortcut (long press the app icon): open the tab it names.
         if (intent?.action == OPEN_TAB_ACTION) {
             val tab = intent.getIntExtra(OPEN_TAB_EXTRA, -1)
-            if (tab in 0..7 && ::navBar.isInitialized) android.os.Handler(android.os.Looper.getMainLooper()).post { navBar.select(tab) }
+            if (tab in 0..7 && ::navBar.isInitialized) android.os.Handler(android.os.Looper.getMainLooper()).post { selectPage(tab) }
             return
         }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {

@@ -182,16 +182,35 @@ object WatchPage {
         private var busy = false
         private var url: String? = null
         private var t0 = 0L
+        private var started = false
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private var watch: Runnable? = null
+
+        /** Nothing played within this time: the YouTube page's own player takes the box instead of a spinner that never ends. */
+        private fun armWatch() {
+            watch?.let { main.removeCallbacks(it) }
+            val r = Runnable {
+                if (started) return@Runnable
+                try { player?.release() } catch (_: Exception) {}
+                player = null; pv.player = null
+                onFail(lastErr.ifBlank { "timeout" })
+            }
+            watch = r
+            main.postDelayed(r, 12_000L)
+        }
+
+        private fun disarm() { watch?.let { main.removeCallbacks(it) }; watch = null }
 
         fun play(target: String) {
             url = target; t0 = System.currentTimeMillis(); wayIdx = 0; cands = emptyList(); busy = false; lastErr = ""
+            started = false; armWatch()
             resolve()
         }
 
         private fun resolve() {
             val target = url ?: return
             if (busy) return
-            val way = (if (System.currentTimeMillis() - t0 > 45_000L) null else WAYS.getOrNull(wayIdx)) ?: run { onFail(lastErr); return }
+            val way = (if (System.currentTimeMillis() - t0 > 12_000L) null else WAYS.getOrNull(wayIdx)) ?: run { onFail(lastErr); return }
             busy = true
             scope.launch {
                 var err: String? = null
@@ -222,7 +241,10 @@ object WatchPage {
             val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
             player = p; pv.player = p
             p.addListener(object : androidx.media3.common.Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) = onState(state)
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == androidx.media3.common.Player.STATE_READY) { started = true; disarm() }
+                    onState(state)
+                }
                 override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
                     val code = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
                     lastErr = st.label + ": " + e.errorCodeName + (if (code != null) " (HTTP $code)" else "")
@@ -233,7 +255,7 @@ object WatchPage {
         }
 
         fun release() {
-            scope.cancel()
+            scope.cancel(); disarm()
             try { player?.release() } catch (_: Exception) {}
             player = null; pv.player = null
         }
@@ -318,6 +340,8 @@ object WatchPage {
         var t0 = System.currentTimeMillis()
         var webView: android.webkit.WebView? = null
         lateinit var openYt: TextView
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        var watch: Runnable? = null
         fun webPlay() {
             // No stream link could be read or played: the YouTube page's own player takes over inside the same box.
             try { player?.release() } catch (_: Exception) {}
@@ -329,15 +353,26 @@ object WatchPage {
             openYt.visibility = View.VISIBLE
         }
 
+        /** A player that stays stuck buffering is not an error the player reports, so it is timed here too. */
+        fun armWatch() {
+            watch?.let { main.removeCallbacks(it) }
+            val r = Runnable {
+                val p = player
+                if (p == null || (p.playbackState != androidx.media3.common.Player.STATE_READY && !p.isPlaying)) webPlay()
+            }
+            watch = r
+            main.postDelayed(r, 12_000L)
+        }
+
         nextWay = {
             wayIdx++
             // Every client is tried only for a short time; after about 45 seconds, or when all failed, the YouTube page's own player is used.
-            if (wayIdx < WAYS.size && System.currentTimeMillis() - t0 < 45_000L) load() else webPlay()
+            if (wayIdx < WAYS.size && System.currentTimeMillis() - t0 < 12_000L) load() else webPlay()
         }
 
         load = load@{
             if (busy) return@load
-            busy = true
+            busy = true; armWatch()
             msg.visibility = View.GONE; spin.visibility = View.VISIBLE
             val way = WAYS[wayIdx]
             scope.launch {
