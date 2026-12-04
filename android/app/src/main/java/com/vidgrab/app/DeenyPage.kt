@@ -107,6 +107,7 @@ class DeenyPage(
         val onValue = TextView(ctx)
         val minValue = TextView(ctx)
         val kindValue = TextView(ctx)
+        val lookValue = TextView(ctx)
         fun refreshValues() {
             onValue.text = ctx.getString(if (p.getBoolean(DhikrReminder.KEY_ON, false)) R.string.dhikr_on else R.string.dhikr_off)
             minValue.text = ctx.getString(R.string.dhikr_minutes_value, DhikrReminder.minutes(ctx))
@@ -115,6 +116,7 @@ class DeenyPage(
                 "ayat" -> R.string.dhikr_ayat
                 else -> R.string.dhikr_both
             })
+            lookValue.text = ctx.getString(if (DhikrReminder.card(ctx)) R.string.dhikr_look_card else R.string.dhikr_look_banner)
         }
         fun line(label: String, value: TextView, go: () -> Unit) {
             val row = LinearLayout(ctx).apply {
@@ -150,6 +152,9 @@ class DeenyPage(
                 else -> "azkar"
             }
             p.edit().putString(DhikrReminder.KEY_CONTENT, next).apply()
+        }
+        line(ctx.getString(R.string.dhikr_look), lookValue) {
+            p.edit().putBoolean(DhikrReminder.KEY_CARD, !DhikrReminder.card(ctx)).apply()
         }
         refreshValues()
         col.addView(TextView(ctx).apply {

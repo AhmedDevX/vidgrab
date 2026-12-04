@@ -129,12 +129,25 @@ object PlaylistPage {
             setPadding(px(12), px(6), px(12), px(6)); visibility = View.GONE
             setOnClickListener { current?.let { WatchPage.openOnYoutube(ctx, it) } }
         }
+        val inAppPill = TextView(ctx).apply {
+            text = ctx.getString(R.string.watch_in_app); textSize = 12.5f
+            setTextColor(android.graphics.Color.BLACK); gravity = Gravity.CENTER
+            paint.isFakeBoldText = true
+            background = round(Ui.gold(ctx), px(16))
+            setPadding(px(12), px(6), px(12), px(6))
+            setOnClickListener { current?.let { WatchPage.openInApp(ctx, it) } }
+        }
+        val pillRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
+            addView(inAppPill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
+            addView(ytPill, LinearLayout.LayoutParams(-2, -2))
+        }
         val inline = WatchPage.Inline(ctx, pv, { state ->
             spin.visibility = if (state == androidx.media3.common.Player.STATE_BUFFERING) View.VISIBLE else View.GONE
         }) { _ ->
             // No stream link played: the YouTube page's own player takes over in the same box instead of a spinner that never ends.
             spin.visibility = View.GONE
-            ytPill.visibility = View.VISIBLE
+            pillRow.visibility = View.VISIBLE
             val cur = current
             if (cur != null && webView == null) {
                 pv.visibility = View.GONE
@@ -143,7 +156,7 @@ object PlaylistPage {
             }
         }
         playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
-        playerBox.addView(ytPill, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.BOTTOM).apply { setMargins(px(10), 0, 0, px(10)) })
+        playerBox.addView(pillRow, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.BOTTOM).apply { setMargins(px(10), 0, 0, px(10)) })
         playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
         playerBox.addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_back); setColorFilter(0xFFFFFFFF.toInt())
@@ -166,7 +179,7 @@ object PlaylistPage {
 
         playInline = { item ->
             current = item
-            dropWeb(); ytPill.visibility = View.GONE
+            dropWeb(); pillRow.visibility = View.GONE
             rows.setPlaying(item.url)
             spin.visibility = View.VISIBLE
             PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }

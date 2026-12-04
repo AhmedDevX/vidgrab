@@ -25,10 +25,15 @@ object DhikrReminder {
     const val KEY_ON = "on"
     const val KEY_MINUTES = "minutes"
     const val KEY_CONTENT = "content"      // azkar | ayat | both
+    /** Show the reminder in the system's media card (Honor draws its capsule for media sessions). On by default. */
+    const val KEY_CARD = "media_card"
     private const val CHANNEL = "dhikr_reminders"
     private const val REQ = 7107
 
     val INTERVALS = intArrayOf(5, 10, 15, 30, 60, 120)
+
+    private var session: android.support.v4.media.session.MediaSessionCompat? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val AZKAR = arrayOf(
         "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
@@ -55,6 +60,7 @@ object DhikrReminder {
     fun enabled(ctx: Context) = p(ctx).getBoolean(KEY_ON, false)
     fun minutes(ctx: Context) = p(ctx).getInt(KEY_MINUTES, 15)
     fun content(ctx: Context) = p(ctx).getString(KEY_CONTENT, "both") ?: "both"
+    fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, true)
 
     private fun pick(ctx: Context): String {
         val pool = when (content(ctx)) {
@@ -102,10 +108,63 @@ object DhikrReminder {
         nm.createNotificationChannel(ch)
     }
 
-    /** Show one reminder now. It pops on top for about ten seconds, then stays in the notification shade. */
-    fun notifyNow(ctx: Context) {
-        ensureChannel(ctx)
-        val text = pick(ctx)
+    /** The picture on the reminder: a dark glass tile with a gold ring and the word ذكر. Drawn once and kept. */
+    private var artCache: android.graphics.Bitmap? = null
+    private fun artwork(): android.graphics.Bitmap {
+        artCache?.let { return it }
+        val size = 512
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                intArrayOf(0xFF14171C.toInt(), 0xFF2B2216.toInt(), 0xFF14171C.toInt()), null,
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        c.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), 96f, 96f, bg)
+        val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE; strokeWidth = 9f; color = 0xFFD9BC90.toInt()
+        }
+        c.drawCircle(size / 2f, size / 2f, 170f, ring)
+        val txt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFD9BC90.toInt(); textSize = 168f; textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD)
+        }
+        val fm = txt.fontMetrics
+        c.drawText("ذِكْر", size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, txt)
+        artCache = bmp
+        return bmp
+    }
+
+    private fun actionPI(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
+        ctx, REQ + 2, Intent(ctx, DhikrActionReceiver::class.java).setAction(DhikrActionReceiver.ACTION_NEXT),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    /**
+     * The reminder drawn as a media card: a MediaStyle notification backed by a MediaSession, which is the shape Honor's
+     * Magic Capsule picks up (its settings list only system services, and Media playback is the one a third-party app can
+     * reach). The session lives only while the card is on screen, asks for no audio focus, and holds no player, so the
+     * music that is already playing is not interrupted. Hypothesis, not verified: that MagicOS draws the capsule for it.
+     */
+    private fun showAsCard(ctx: Context, text: String) {
+        val s = android.support.v4.media.session.MediaSessionCompat(ctx, "wagha_dhikr").apply {
+            setFlags(android.support.v4.media.session.MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS)
+            setMetadata(android.support.v4.media.MediaMetadataCompat.Builder()
+                .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE, text)
+                .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ARTIST, ctx.getString(R.string.app_name))
+                .putBitmap(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork())
+                .build())
+            setPlaybackState(android.support.v4.media.session.PlaybackStateCompat.Builder()
+                .setActions(android.support.v4.media.session.PlaybackStateCompat.ACTION_STOP)
+                .setState(android.support.v4.media.session.PlaybackStateCompat.STATE_PAUSED, 0L, 0f)
+                .build())
+            isActive = true
+        }
+        val old = session
+        session = s
+        try { old?.release() } catch (_: Throwable) { }
         val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         val tap = open?.let {
             PendingIntent.getActivity(ctx, REQ + 1, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -113,13 +172,55 @@ object DhikrReminder {
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_vidgrab)
             .setColor(Ui.goldDeep(ctx))
+            .setColorized(true)
+            .setLargeIcon(artwork())
+            .setContentTitle(text)
+            .setContentText(ctx.getString(R.string.dhikr_notif_title))
+            .setSubText(ctx.getString(R.string.app_name))
+            .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
+                .setMediaSession(s.sessionToken)
+                .setShowActionsInCompactView(0))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setTimeoutAfter(10_000L)
+            .addAction(R.drawable.ic_deeny, ctx.getString(R.string.dhikr_action_next), actionPI(ctx))
+            .apply { if (tap != null) setContentIntent(tap) }
+            .build()
+        try { NotificationManagerCompat.from(ctx).notify(REQ, n) } catch (_: Throwable) { }
+        // Short lived: once the card is gone the session goes with it, so nothing lingers in the media controls.
+        main.postDelayed({
+            if (session === s) {
+                try { s.release() } catch (_: Throwable) { }
+                session = null
+            }
+        }, 15_000L)
+    }
+
+    /** Show one reminder now. It pops on top for about ten seconds, then stays in the notification shade. */
+    fun notifyNow(ctx: Context) {
+        ensureChannel(ctx)
+        val text = pick(ctx)
+        if (card(ctx)) { showAsCard(ctx, text); return }
+        val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        val tap = open?.let {
+            PendingIntent.getActivity(ctx, REQ + 1, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_vidgrab)
+            .setColor(Ui.goldDeep(ctx))
+            .setColorized(true)
+            .setLargeIcon(artwork())
             .setContentTitle(ctx.getString(R.string.dhikr_notif_title))
             .setContentText(text)
+            .setSubText(ctx.getString(R.string.app_name))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setTimeoutAfter(10_000L)
+            .addAction(R.drawable.ic_deeny, ctx.getString(R.string.dhikr_action_next), actionPI(ctx))
             .apply { if (tap != null) setContentIntent(tap) }
             .build()
         try { NotificationManagerCompat.from(ctx).notify(REQ, n) } catch (_: Throwable) { }
@@ -132,6 +233,14 @@ class DhikrAlarmReceiver : BroadcastReceiver() {
         DhikrReminder.notifyNow(context)
         DhikrReminder.scheduleNext(context)
     }
+}
+
+/** The "another dhikr" button on the reminder itself: shows the next one without opening the app. */
+class DhikrActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == ACTION_NEXT) DhikrReminder.notifyNow(context)
+    }
+    companion object { const val ACTION_NEXT = "com.vidgrab.app.DHIKR_NEXT" }
 }
 
 /** Android forgets alarms when the phone restarts; this puts the reminder back if it is switched on. */

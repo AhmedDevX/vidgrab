@@ -74,13 +74,67 @@ class WidgetStyleActivity : AppCompatActivity() {
             pvChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f * f)
             pvHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * f)
         }
-        previewUpdate = { paintPreview() }
+        // The prayer preview is the real widget layout, filled the same way the home-screen widget is, so it looks identical.
+        var prayerPreview: (() -> Unit)? = null
+        val prayerView: android.view.View? = if (kind == WidgetStyle.KIND_PRAYER) {
+            val wv = layoutInflater.inflate(R.layout.widget_prayer, null)
+            val bgv = wv.findViewById<android.widget.ImageView>(R.id.pw_bg)
+            val placeV = wv.findViewById<TextView>(R.id.pw_place)
+            val clockV = wv.findViewById<TextView>(R.id.pw_clock)
+            val nextV = wv.findViewById<TextView>(R.id.pw_next)
+            val leftV = wv.findViewById<android.widget.Chronometer>(R.id.pw_left)
+            val leftLabel = wv.findViewById<TextView>(R.id.pw_left_label)
+            val gearV = wv.findViewById<android.widget.ImageView>(R.id.pw_gear)
+            val nameIds = intArrayOf(R.id.pw_n0, R.id.pw_n1, R.id.pw_n2, R.id.pw_n3, R.id.pw_n4)
+            val timeIds = intArrayOf(R.id.pw_t0, R.id.pw_t1, R.id.pw_t2, R.id.pw_t3, R.id.pw_t4)
+            val info = try { PrayerWidget.nextInfo(this) } catch (_: Throwable) { null }
+            val fmt = java.text.SimpleDateFormat("h:mm", java.util.Locale.getDefault())
+            placeV.text = try { PrayerWidget.place(this).name } catch (_: Throwable) { "" }
+            if (info != null) {
+                nextV.text = getString(R.string.pr_next, getString(PrayerWidget.prayerNameId(info.second)))
+                leftV.isCountDown = true
+                leftV.base = android.os.SystemClock.elapsedRealtime() + (info.third - System.currentTimeMillis())
+                leftV.start()
+                for (i in 0 until 5) {
+                    wv.findViewById<TextView>(nameIds[i]).text = getString(PrayerWidget.prayerNameId(i))
+                    wv.findViewById<TextView>(timeIds[i]).text = fmt.format(java.util.Date(info.first[i]))
+                }
+            }
+            leftLabel.text = getString(R.string.pr_left)
+            prayerPreview = {
+                bgv.setColorFilter(bg or 0xFF000000.toInt())
+                bgv.imageAlpha = alpha.coerceIn(0, 255)
+                val f = scale / 100f
+                fun sz(v: TextView, base: Float) = v.setTextSize(TypedValue.COMPLEX_UNIT_SP, base * f)
+                placeV.setTextColor(text); sz(placeV, 13f)
+                clockV.setTextColor(text); sz(clockV, 13f)
+                nextV.setTextColor(accent); sz(nextV, 20f)
+                leftV.setTextColor(text); sz(leftV, 26f)
+                leftLabel.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xB3)); sz(leftLabel, 11f)
+                for (i in 0 until 5) {
+                    val nv: TextView = wv.findViewById(nameIds[i])
+                    val tv: TextView = wv.findViewById(timeIds[i])
+                    nv.setTextColor(accent); sz(nv, 11f)
+                    tv.setTextColor(text); sz(tv, 12f)
+                }
+                gearV.setColorFilter(accent)
+            }
+            wv
+        } else null
+
+        previewUpdate = { paintPreview(); prayerPreview?.invoke() }
         body.addView(TextView(this).apply {
             text = getString(R.string.ws_preview); textSize = 13f; paint.isFakeBoldText = true
             setTextColor(Ui.secondaryText(this@WidgetStyleActivity)); setPadding(px(4), px(12), px(4), px(6))
         })
-        body.addView(preview, LinearLayout.LayoutParams(-1, -2))
+        if (prayerView != null) {
+            // Same proportions as the home-screen widget (roughly 250 x 140 dp), so what he sees is what he gets.
+            body.addView(prayerView, LinearLayout.LayoutParams(-1, px(150)))
+        } else {
+            body.addView(preview, LinearLayout.LayoutParams(-1, -2))
+        }
         paintPreview()
+        prayerPreview?.invoke()
 
         fun swatches(colors: IntArray, current: () -> Int, onPick: (Int) -> Unit): LinearLayout {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }

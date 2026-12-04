@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.65
+
+- When a video cannot play in the player, a new button opens the same video in WAGHA's own YouTube tab, so it still plays inside the app. The "Open on YouTube" button stays as the last option.
+
+## v1.5.64
+
+- The dhikr reminder notification is richer: a drawn artwork tile, gold colour, WAGHA under the text, and an "another dhikr" action that shows the next one without opening the app.
+- Widget style screen for the prayer widget: the preview is now the real widget layout (place, clock, next prayer with a live countdown, and today's five times), filled the same way the home-screen widget is, instead of a single sample line.
+- New switch in Reminders: show the reminder in the media card (a MediaStyle notification with a short-lived MediaSession, which is the shape Honor's Magic Capsule picks up), or as a normal notification. The session requests no audio focus and is released after about 15 seconds, so playing music is not interrupted.
+
 ## v1.5.63
 
 - Reminders in the Deeny tab: a dhikr or an ayah as a heads-up notification every N minutes (5 to 120), even with the app closed. It shows on top for about 10 seconds, then waits in the notification shade. Azkar, ayat or both, switchable, with a "show one now" button. Uses an alarm that survives a restart; Android and Honor battery settings can still delay it, and a Dynamic Island does not exist on Android.

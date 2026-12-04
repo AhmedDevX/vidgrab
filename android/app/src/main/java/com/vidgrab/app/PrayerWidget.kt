@@ -83,6 +83,23 @@ class PrayerWidget : AppWidgetProvider() {
             return LongArray(5) { mid + (hours[IDX[it]] * 3600000.0).toLong() }
         }
 
+        /** Today's five times, the index of the next prayer and when it is, for the style screen's preview. */
+        fun nextInfo(ctx: Context): Triple<LongArray, Int, Long> {
+            val pl = place(ctx)
+            val now = System.currentTimeMillis()
+            val cal = Calendar.getInstance(TimeZone.getDefault()).apply { timeInMillis = now }
+            val today = dayTimes(pl, cal)
+            var next = today.indexOfFirst { it > now }
+            var nextAt: Long
+            if (next >= 0) nextAt = today[next] else {
+                val tomorrow = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }
+                next = 0; nextAt = dayTimes(pl, tomorrow)[0]
+            }
+            return Triple(today, next, nextAt)
+        }
+
+        fun prayerNameId(i: Int) = NAMES[i]
+
         fun refreshAll(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, PrayerWidget::class.java))

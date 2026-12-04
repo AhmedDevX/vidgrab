@@ -57,6 +57,7 @@
              must never leave this device via cloud/device-transfer backup. -->
 
         <receiver android:name=".DhikrAlarmReceiver" android:exported="false" />
+        <receiver android:name=".DhikrActionReceiver" android:exported="false" />
         <receiver android:name=".DhikrBootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

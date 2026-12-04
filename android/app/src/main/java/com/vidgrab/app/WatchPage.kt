@@ -2,6 +2,7 @@ package com.vidgrab.app
 
 import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.view.Gravity
@@ -160,6 +161,16 @@ object WatchPage {
             "allow='autoplay; encrypted-media; picture-in-picture; fullscreen' allowfullscreen></iframe></body></html>"
         web.loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
         return web
+    }
+
+    /** The same video opened in WAGHA's own YouTube tab, which is a full YouTube page inside the app. */
+    fun openInApp(ctx: Context, item: FeedItem) {
+        try {
+            ctx.startActivity(Intent(ctx, MainActivity::class.java)
+                .setAction(MainActivity.OPEN_YT_ACTION)
+                .putExtra(MainActivity.OPEN_YT_EXTRA, item.url)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        } catch (_: Exception) { }
     }
 
     /** The video's watch page opened in the YouTube app or the browser. */
@@ -340,6 +351,7 @@ object WatchPage {
         var t0 = System.currentTimeMillis()
         var webView: android.webkit.WebView? = null
         lateinit var openYt: TextView
+        lateinit var inApp: TextView
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         var watch: Runnable? = null
         fun webPlay() {
@@ -350,7 +362,7 @@ object WatchPage {
             val w = WatchPage.embedWeb(ctx, item)
             webView = w
             stage.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
-            openYt.visibility = View.VISIBLE
+            openYt.visibility = View.VISIBLE; inApp.visibility = View.VISIBLE
         }
 
         /** A player that stays stuck buffering is not an error the player reports, so it is timed here too. */
@@ -410,10 +422,12 @@ object WatchPage {
             isClickable = true; setOnClickListener { go() }
         }
         openYt = btn(ctx.getString(R.string.watch_open_yt), false) { openOnYoutube(ctx, item) }.also { it.visibility = View.GONE }
+        inApp = btn(ctx.getString(R.string.watch_in_app), true) { openInApp(ctx, item) }.also { it.visibility = View.GONE }
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(btn(ctx.getString(R.string.watch_download), true) { onDownload(item) }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
-            addView(openYt, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
+            addView(inApp, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
+            addView(openYt, LinearLayout.LayoutParams(0, px(48), 1f))
             addView(btn(ctx.getString(R.string.watch_close), false) { dlg.dismiss() }, LinearLayout.LayoutParams(0, px(48), 1f))
         }
         val col = LinearLayout(ctx).apply {

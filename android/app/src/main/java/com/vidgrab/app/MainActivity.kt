@@ -45,7 +45,10 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** Launcher shortcuts send this action with the tab index in [OPEN_TAB_EXTRA]. */
         const val OPEN_TAB_ACTION = "com.vidgrab.app.OPEN_TAB"
+        /** Open a YouTube page inside the app's own YouTube tab (used when a video cannot play in the player). */
+        const val OPEN_YT_ACTION = "com.vidgrab.app.OPEN_YT"
         const val OPEN_TAB_EXTRA = "tab"
+        const val OPEN_YT_EXTRA = "url"
 
         private const val GITHUB_URL = "https://github.com/AhmedDevX"
         private const val FACEBOOK_URL = "https://www.facebook.com/share/1Bf8gwKPaJ/"
@@ -2244,6 +2247,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIntent(intent: Intent?) {
         // A launcher shortcut (long press the app icon): open the tab it names.
+        if (intent?.action == OPEN_YT_ACTION) {
+            val page = intent.getStringExtra(OPEN_YT_EXTRA)
+            if (page != null) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { selectPage(5); youtubePage()?.openUrl(page) } catch (_: Throwable) { }
+            }, 350L)
+            return
+        }
         if (intent?.action == OPEN_TAB_ACTION) {
             val tab = intent.getIntExtra(OPEN_TAB_EXTRA, -1)
             if (tab in 0..7 && ::navBar.isInitialized) android.os.Handler(android.os.Looper.getMainLooper()).post { selectPage(tab) }

@@ -1,0 +1,999 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 054a03a..6a98c0b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,25 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.64
++
++- The dhikr reminder notification is richer: a drawn artwork tile, gold colour, WAGHA under the text, and an "another dhikr" action that shows the next one without opening the app.
++- Widget style screen for the prayer widget: the preview is now the real widget layout (place, clock, next prayer with a live countdown, and today's five times), filled the same way the home-screen widget is, instead of a single sample line.
++- New switch in Reminders: show the reminder in the media card (a MediaStyle notification with a short-lived MediaSession, which is the shape Honor's Magic Capsule picks up), or as a normal notification. The session requests no audio focus and is released after about 15 seconds, so playing music is not interrupted.
++
++## v1.5.63
++
++- Reminders in the Deeny tab: a dhikr or an ayah as a heads-up notification every N minutes (5 to 120), even with the app closed. It shows on top for about 10 seconds, then waits in the notification shade. Azkar, ayat or both, switchable, with a "show one now" button. Uses an alarm that survives a restart; Android and Honor battery settings can still delay it, and a Dynamic Island does not exist on Android.
++
++## v1.5.62
++
++- Widget style screen: a live preview of the widget at the top, which follows the background, text and accent colours, the opacity and the size as they are picked.
++
++## v1.5.61
++
++- Video playback: a player that stays buffering is now timed (about 12 seconds) and the same box switches to YouTube's own embedded player, with an Open on YouTube button on the video.
++- Bottom bar: five places (Download, Downloads, Player, Deeny, More). More opens Educational, YouTube, Share and Settings in a glass sheet, so every label shows in full.
++
+ ## v1.5.60
+ 
+ - New Learn tab (تعليمي) next to Deeny: languages (English, French, Spanish, German, Italian), programming (C, C++, C#, Python, HTML, CSS, JavaScript, SQL), tajweed, UCMAS for kids, plus Excel and chess. Each one opens a YouTube playlist, online or downloaded.
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 590301a..928d96f 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -9,6 +9,8 @@
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+     <uses-permission android:name="android.permission.VIBRATE" />
+@@ -54,6 +56,14 @@
+         <!-- allowBackup=false: the device identity key and fingerprint pins
+              must never leave this device via cloud/device-transfer backup. -->
+ 
++        <receiver android:name=".DhikrAlarmReceiver" android:exported="false" />
++        <receiver android:name=".DhikrActionReceiver" android:exported="false" />
++        <receiver android:name=".DhikrBootReceiver" android:exported="false">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
++            </intent-filter>
++        </receiver>
+         <receiver android:name=".TasbihWidget" android:exported="false">
+             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tasbih_info" />
+diff --git a/android/app/src/main/java/com/vidgrab/app/DeenyPage.kt b/android/app/src/main/java/com/vidgrab/app/DeenyPage.kt
+index 41a338a..e01b765 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DeenyPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DeenyPage.kt
+@@ -71,6 +71,7 @@ class DeenyPage(
+         col.addView(big(R.string.deeny_quran) { showSurahList() }, lp())
+         col.addView(big(R.string.deeny_shaarawy) { askMode(SHAARAWY_MODE, R.string.deeny_shaarawy) { showHadithList(it) } }, lp())
+         col.addView(big(R.string.deeny_kids) { askMode(KIDS_MODE, R.string.deeny_kids) { showKidsChannels(it) } }, lp())
++        col.addView(big(R.string.deeny_reminder) { showReminderSettings() }, lp())
+         val change = TextView(ctx).apply {
+             text = ctx.getString(R.string.deeny_change_mode); textSize = 13f
+             setTextColor(Ui.secondaryText(ctx)); gravity = Gravity.CENTER
+@@ -84,6 +85,106 @@ class DeenyPage(
+         root = ScrollView(ctx).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }
+     }
+ 
++
++    // ------------------------------------------------------------- dhikr and ayah reminders
++    /** On/off, how often, and what to show. The reminder itself is a normal notification (see DhikrReminder). */
++    private fun showReminderSettings() {
++        val p = ctx.getSharedPreferences(DhikrReminder.PREFS, Context.MODE_PRIVATE)
++        val dlg = Dialog(ctx)
++        val col = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(px(20), px(18), px(20), px(16))
++            background = glassBg(26)
++        }
++        col.addView(TextView(ctx).apply {
++            text = ctx.getString(R.string.deeny_reminder); textSize = 19f; paint.isFakeBoldText = true
++            setTextColor(Ui.primaryText(ctx)); setPadding(0, 0, 0, px(6))
++        })
++        col.addView(TextView(ctx).apply {
++            text = ctx.getString(R.string.dhikr_note); textSize = 12.5f; setTextColor(Ui.secondaryText(ctx))
++            setPadding(0, 0, 0, px(12))
++        })
++        val onValue = TextView(ctx)
++        val minValue = TextView(ctx)
++        val kindValue = TextView(ctx)
++        val lookValue = TextView(ctx)
++        fun refreshValues() {
++            onValue.text = ctx.getString(if (p.getBoolean(DhikrReminder.KEY_ON, false)) R.string.dhikr_on else R.string.dhikr_off)
++            minValue.text = ctx.getString(R.string.dhikr_minutes_value, DhikrReminder.minutes(ctx))
++            kindValue.text = ctx.getString(when (DhikrReminder.content(ctx)) {
++                "azkar" -> R.string.dhikr_azkar
++                "ayat" -> R.string.dhikr_ayat
++                else -> R.string.dhikr_both
++            })
++            lookValue.text = ctx.getString(if (DhikrReminder.card(ctx)) R.string.dhikr_look_card else R.string.dhikr_look_banner)
++        }
++        fun line(label: String, value: TextView, go: () -> Unit) {
++            val row = LinearLayout(ctx).apply {
++                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
++                setPadding(px(14), px(14), px(14), px(14)); isClickable = true
++                background = GradientDrawable().apply {
++                    cornerRadius = px(16).toFloat(); setColor(0x14FFFFFF); setStroke(px(1), 0x2EFFFFFF)
++                }
++                setOnClickListener { go(); refreshValues() }
++            }
++            row.addView(TextView(ctx).apply {
++                text = label; textSize = 15f; setTextColor(Ui.primaryText(ctx))
++            }, LinearLayout.LayoutParams(0, -2, 1f))
++            value.apply { textSize = 15f; paint.isFakeBoldText = true; setTextColor(Ui.gold(ctx)) }
++            row.addView(value, LinearLayout.LayoutParams(-2, -2))
++            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
++        }
++        line(ctx.getString(R.string.dhikr_state), onValue) {
++            val on = !p.getBoolean(DhikrReminder.KEY_ON, false)
++            p.edit().putBoolean(DhikrReminder.KEY_ON, on).apply()
++            if (on) { askNotifyPermission(); DhikrReminder.scheduleNext(ctx) } else DhikrReminder.cancel(ctx)
++        }
++        line(ctx.getString(R.string.dhikr_interval), minValue) {
++            val list = DhikrReminder.INTERVALS
++            val i = list.indexOf(DhikrReminder.minutes(ctx)).coerceAtLeast(0)
++            p.edit().putInt(DhikrReminder.KEY_MINUTES, list[(i + 1) % list.size]).apply()
++            if (p.getBoolean(DhikrReminder.KEY_ON, false)) DhikrReminder.scheduleNext(ctx)
++        }
++        line(ctx.getString(R.string.dhikr_content), kindValue) {
++            val next = when (DhikrReminder.content(ctx)) {
++                "azkar" -> "ayat"
++                "ayat" -> "both"
++                else -> "azkar"
++            }
++            p.edit().putString(DhikrReminder.KEY_CONTENT, next).apply()
++        }
++        line(ctx.getString(R.string.dhikr_look), lookValue) {
++            p.edit().putBoolean(DhikrReminder.KEY_CARD, !DhikrReminder.card(ctx)).apply()
++        }
++        refreshValues()
++        col.addView(TextView(ctx).apply {
++            text = ctx.getString(R.string.dhikr_try); textSize = 13.5f; gravity = Gravity.CENTER
++            setTextColor(Ui.gold(ctx)); paint.isFakeBoldText = true
++            setPadding(px(10), px(14), px(10), px(14)); isClickable = true
++            setOnClickListener { DhikrReminder.notifyNow(ctx) }
++        }, LinearLayout.LayoutParams(-1, -2))
++        col.addView(TextView(ctx).apply {
++            text = ctx.getString(R.string.dhikr_done); textSize = 16f; gravity = Gravity.CENTER
++            setTextColor(android.graphics.Color.BLACK); paint.isFakeBoldText = true
++            background = GradientDrawable().apply { cornerRadius = px(22).toFloat(); setColor(Ui.gold(ctx)) }
++            setPadding(px(16), px(12), px(16), px(12)); setOnClickListener { dlg.dismiss() }
++        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
++        dlg.setContentView(ScrollView(ctx).apply { addView(col) })
++        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
++        dlg.show()
++    }
++
++    /** Notifications are what the reminder is; Android 13+ asks the user the first time. */
++    private fun askNotifyPermission() {
++        try {
++            if (android.os.Build.VERSION.SDK_INT >= 33) {
++                val act = ctx as? android.app.Activity ?: return
++                if (act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED)
++                    androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf("android.permission.POST_NOTIFICATIONS"), 4121)
++            }
++        } catch (_: Throwable) { }
++    }
++
+     // ------------------------------------------------------------- download or online, asked once per button
+     private fun askMode(key: String, title: Int, then: (String) -> Unit) {
+         val m = prefs.getString(key, null)
+diff --git a/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt b/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt
+new file mode 100644
+index 0000000..2972d27
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/DhikrReminder.kt
+@@ -0,0 +1,252 @@
++package com.vidgrab.app
++
++import android.app.AlarmManager
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.os.Build
++import androidx.core.app.NotificationCompat
++import androidx.core.app.NotificationManagerCompat
++
++/**
++ * Dhikr and ayah reminders: a heads-up notification every N minutes, also while WAGHA is closed.
++ *
++ * What Android allows, honestly: a Dynamic Island is an iPhone feature and does not exist here, so the reminder is an
++ * ordinary notification that shows on top for about ten seconds (setTimeoutAfter) and then stays in the shade. A
++ * heads-up needs notifications allowed (Android 13+) and a high-importance channel. When the phone sleeps (Doze) or
++ * Honor's battery manager holds apps back, an alarm can arrive late; the exact-alarm permission makes it on time, and
++ * without it WAGHA still schedules the reminder, just less exactly.
++ */
++object DhikrReminder {
++    const val PREFS = "dhikr_reminders"
++    const val KEY_ON = "on"
++    const val KEY_MINUTES = "minutes"
++    const val KEY_CONTENT = "content"      // azkar | ayat | both
++    /** Show the reminder in the system's media card (Honor draws its capsule for media sessions). On by default. */
++    const val KEY_CARD = "media_card"
++    private const val CHANNEL = "dhikr_reminders"
++    private const val REQ = 7107
++
++    val INTERVALS = intArrayOf(5, 10, 15, 30, 60, 120)
++
++    private var session: android.support.v4.media.session.MediaSessionCompat? = null
++    private val main = android.os.Handler(android.os.Looper.getMainLooper())
++
++    private val AZKAR = arrayOf(
++        "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
++        "لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ",
++        "أَسْتَغْفِرُ اللَّهَ وَأَتُوبُ إِلَيْهِ",
++        "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ",
++        "سُبْحَانَ اللَّهِ وَالْحَمْدُ لِلَّهِ وَلَا إِلَهَ إِلَّا اللَّهُ وَاللَّهُ أَكْبَرُ",
++        "حَسْبِيَ اللَّهُ وَنِعْمَ الْوَكِيلُ",
++        "اللَّهُمَّ أَعِنِّي عَلَى ذِكْرِكَ وَشُكْرِكَ وَحُسْنِ عِبَادَتِكَ"
++    )
++
++    private val AYAT = arrayOf(
++        "أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ  (الرعد ٢٨)",
++        "وَاذْكُر رَّبَّكَ إِذَا نَسِيتَ  (الكهف ٢٤)",
++        "إِنَّ مَعَ الْعُسْرِ يُسْرًا  (الشرح ٦)",
++        "وَمَن يَتَوَكَّلْ عَلَى اللَّهِ فَهُوَ حَسْبُهُ  (الطلاق ٣)",
++        "رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً  (البقرة ٢٠١)",
++        "فَاذْكُرُونِي أَذْكُرْكُمْ  (البقرة ١٥٢)",
++        "وَقُل رَّبِّ زِدْنِي عِلْمًا  (طه ١١٤)"
++    )
++
++    private fun p(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++
++    fun enabled(ctx: Context) = p(ctx).getBoolean(KEY_ON, false)
++    fun minutes(ctx: Context) = p(ctx).getInt(KEY_MINUTES, 15)
++    fun content(ctx: Context) = p(ctx).getString(KEY_CONTENT, "both") ?: "both"
++    fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, true)
++
++    private fun pick(ctx: Context): String {
++        val pool = when (content(ctx)) {
++            "azkar" -> AZKAR
++            "ayat" -> AYAT
++            else -> AZKAR + AYAT
++        }
++        return pool[kotlin.random.Random.nextInt(pool.size)]
++    }
++
++    private fun pending(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
++        ctx, REQ, Intent(ctx, DhikrAlarmReceiver::class.java),
++        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++    )
++
++    /** Arm the next reminder. Called when the setting is turned on, after every reminder, and after a restart. */
++    fun scheduleNext(ctx: Context) {
++        if (!enabled(ctx)) { cancel(ctx); return }
++        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
++        val at = System.currentTimeMillis() + minutes(ctx) * 60_000L
++        val pi = pending(ctx)
++        try {
++            if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms())
++                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
++            else
++                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
++        } catch (_: Throwable) {
++            try { am.set(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Throwable) { }
++        }
++    }
++
++    fun cancel(ctx: Context) {
++        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
++        try { am.cancel(pending(ctx)) } catch (_: Throwable) { }
++    }
++
++    private fun ensureChannel(ctx: Context) {
++        if (Build.VERSION.SDK_INT < 26) return
++        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
++        if (nm.getNotificationChannel(CHANNEL) != null) return
++        val ch = NotificationChannel(CHANNEL, ctx.getString(R.string.dhikr_channel), NotificationManager.IMPORTANCE_HIGH)
++        ch.description = ctx.getString(R.string.dhikr_channel_desc)
++        ch.enableVibration(true)
++        ch.lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
++        nm.createNotificationChannel(ch)
++    }
++
++    /** The picture on the reminder: a dark glass tile with a gold ring and the word ذكر. Drawn once and kept. */
++    private var artCache: android.graphics.Bitmap? = null
++    private fun artwork(): android.graphics.Bitmap {
++        artCache?.let { return it }
++        val size = 512
++        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
++        val c = android.graphics.Canvas(bmp)
++        val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
++            shader = android.graphics.LinearGradient(
++                0f, 0f, size.toFloat(), size.toFloat(),
++                intArrayOf(0xFF14171C.toInt(), 0xFF2B2216.toInt(), 0xFF14171C.toInt()), null,
++                android.graphics.Shader.TileMode.CLAMP
++            )
++        }
++        c.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), 96f, 96f, bg)
++        val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
++            style = android.graphics.Paint.Style.STROKE; strokeWidth = 9f; color = 0xFFD9BC90.toInt()
++        }
++        c.drawCircle(size / 2f, size / 2f, 170f, ring)
++        val txt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
++            color = 0xFFD9BC90.toInt(); textSize = 168f; textAlign = android.graphics.Paint.Align.CENTER
++            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD)
++        }
++        val fm = txt.fontMetrics
++        c.drawText("ذِكْر", size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, txt)
++        artCache = bmp
++        return bmp
++    }
++
++    private fun actionPI(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
++        ctx, REQ + 2, Intent(ctx, DhikrActionReceiver::class.java).setAction(DhikrActionReceiver.ACTION_NEXT),
++        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++    )
++
++    /**
++     * The reminder drawn as a media card: a MediaStyle notification backed by a MediaSession, which is the shape Honor's
++     * Magic Capsule picks up (its settings list only system services, and Media playback is the one a third-party app can
++     * reach). The session lives only while the card is on screen, asks for no audio focus, and holds no player, so the
++     * music that is already playing is not interrupted. Hypothesis, not verified: that MagicOS draws the capsule for it.
++     */
++    private fun showAsCard(ctx: Context, text: String) {
++        val s = android.support.v4.media.session.MediaSessionCompat(ctx, "wagha_dhikr").apply {
++            setFlags(android.support.v4.media.session.MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS)
++            setMetadata(android.support.v4.media.MediaMetadataCompat.Builder()
++                .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE, text)
++                .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ARTIST, ctx.getString(R.string.app_name))
++                .putBitmap(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork())
++                .build())
++            setPlaybackState(android.support.v4.media.session.PlaybackStateCompat.Builder()
++                .setActions(android.support.v4.media.session.PlaybackStateCompat.ACTION_STOP)
++                .setState(android.support.v4.media.session.PlaybackStateCompat.STATE_PAUSED, 0L, 0f)
++                .build())
++            isActive = true
++        }
++        val old = session
++        session = s
++        try { old?.release() } catch (_: Throwable) { }
++        val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
++        val tap = open?.let {
++            PendingIntent.getActivity(ctx, REQ + 1, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++        }
++        val n = NotificationCompat.Builder(ctx, CHANNEL)
++            .setSmallIcon(R.drawable.ic_stat_vidgrab)
++            .setColor(Ui.goldDeep(ctx))
++            .setColorized(true)
++            .setLargeIcon(artwork())
++            .setContentTitle(text)
++            .setContentText(ctx.getString(R.string.dhikr_notif_title))
++            .setSubText(ctx.getString(R.string.app_name))
++            .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
++                .setMediaSession(s.sessionToken)
++                .setShowActionsInCompactView(0))
++            .setPriority(NotificationCompat.PRIORITY_HIGH)
++            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
++            .setAutoCancel(true)
++            .setTimeoutAfter(10_000L)
++            .addAction(R.drawable.ic_deeny, ctx.getString(R.string.dhikr_action_next), actionPI(ctx))
++            .apply { if (tap != null) setContentIntent(tap) }
++            .build()
++        try { NotificationManagerCompat.from(ctx).notify(REQ, n) } catch (_: Throwable) { }
++        // Short lived: once the card is gone the session goes with it, so nothing lingers in the media controls.
++        main.postDelayed({
++            if (session === s) {
++                try { s.release() } catch (_: Throwable) { }
++                session = null
++            }
++        }, 15_000L)
++    }
++
++    /** Show one reminder now. It pops on top for about ten seconds, then stays in the notification shade. */
++    fun notifyNow(ctx: Context) {
++        ensureChannel(ctx)
++        val text = pick(ctx)
++        if (card(ctx)) { showAsCard(ctx, text); return }
++        val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
++        val tap = open?.let {
++            PendingIntent.getActivity(ctx, REQ + 1, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++        }
++        val n = NotificationCompat.Builder(ctx, CHANNEL)
++            .setSmallIcon(R.drawable.ic_stat_vidgrab)
++            .setColor(Ui.goldDeep(ctx))
++            .setColorized(true)
++            .setLargeIcon(artwork())
++            .setContentTitle(ctx.getString(R.string.dhikr_notif_title))
++            .setContentText(text)
++            .setSubText(ctx.getString(R.string.app_name))
++            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
++            .setPriority(NotificationCompat.PRIORITY_HIGH)
++            .setCategory(NotificationCompat.CATEGORY_REMINDER)
++            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
++            .setAutoCancel(true)
++            .setTimeoutAfter(10_000L)
++            .addAction(R.drawable.ic_deeny, ctx.getString(R.string.dhikr_action_next), actionPI(ctx))
++            .apply { if (tap != null) setContentIntent(tap) }
++            .build()
++        try { NotificationManagerCompat.from(ctx).notify(REQ, n) } catch (_: Throwable) { }
++    }
++}
++
++/** Fires at the reminder time: shows the notification, then arms the next one. */
++class DhikrAlarmReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent?) {
++        DhikrReminder.notifyNow(context)
++        DhikrReminder.scheduleNext(context)
++    }
++}
++
++/** The "another dhikr" button on the reminder itself: shows the next one without opening the app. */
++class DhikrActionReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent?) {
++        if (intent?.action == ACTION_NEXT) DhikrReminder.notifyNow(context)
++    }
++    companion object { const val ACTION_NEXT = "com.vidgrab.app.DHIKR_NEXT" }
++}
++
++/** Android forgets alarms when the phone restarts; this puts the reminder back if it is switched on. */
++class DhikrBootReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent?) {
++        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == "android.intent.action.QUICKBOOT_POWERON")
++            DhikrReminder.scheduleNext(context)
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index 15ba613..353fc61 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -569,11 +569,11 @@ class MainActivity : AppCompatActivity() {
+         val onBrowse = findViewById<View>(R.id.pageBrowse).visibility == View.VISIBLE
+         if (onBrowse) {
+             if (browser?.onBack() == true) return
+-            navBar.select(0); return      // leave Browse, back to the Download page
++            selectPage(0); return      // leave Browse, back to the Download page
+         }
+         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
+             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
+-        if (onSendOrReceive) { navBar.select(6); return }   // back to the Share hub
++        if (onSendOrReceive) { selectPage(6); return }   // back to the Share hub
+         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
+         if (onYoutube && youtube?.onBack() == true) return
+         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
+@@ -846,6 +846,26 @@ class MainActivity : AppCompatActivity() {
+     }
+ 
+     /** One entry point for the six main tabs, used by the bottom bar and by a finished page swipe. */
++    /** Which place in the bottom bar stands for a page: the last one covers everything from Educational on. */
++    private fun barIndex(page: Int) = if (page <= 3) page else 4
++
++    /** Open a page and light up the bar place that owns it, without running that place's own action again. */
++    private fun selectPage(page: Int) {
++        navBar.highlight(barIndex(page))
++        openTab(page)
++    }
++
++    /** The More place: the pages that no longer have their own spot in the bar, as glass rows. */
++    private fun showMoreSheet() {
++        navBar.highlight(4)
++        GlassMenu.show(this, getString(R.string.tab_more), listOf(
++            GlassMenu.Entry(R.drawable.ic_edu, getString(R.string.tab_edu)) { selectPage(4) },
++            GlassMenu.Entry(R.drawable.ic_youtube, getString(R.string.dl_tab_youtube)) { selectPage(5) },
++            GlassMenu.Entry(R.drawable.ic_share, getString(R.string.tab_share)) { selectPage(6) },
++            GlassMenu.Entry(R.drawable.ic_gear, getString(R.string.tab_settings)) { selectPage(7) },
++        ))
++    }
++
+     private fun openTab(idx: Int, fromPager: Boolean = false) {
+         pagerHost?.current = idx
+         miniBarView?.post { updateMiniBar() }
+@@ -980,17 +1000,15 @@ class MainActivity : AppCompatActivity() {
+             EduPage(this, prefs, { url, title, mode -> deenyPlaylist(url, title, mode) }).also { it.build() }
+         } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
+         findViewById<android.widget.FrameLayout>(R.id.pageEdu).addView(edu?.root ?: failedPage())
+-        // Eight tabs: Deeny sits next to the Player, Educational next to Deeny, YouTube keeps its place after them.
++        // Five places in the bar, so every label fits: Download, Downloads, Player, Deeny, More. More opens the rest
++        // (Educational, YouTube, Share, Settings) in a glass sheet, so nothing is more than one tap away.
+         navBar = NavBar(this, listOf(
+             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
+             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
+             NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
+             NavBar.Item(R.id.nav_deeny, R.drawable.ic_deeny, R.string.tab_deeny),
+-            NavBar.Item(R.id.nav_edu, R.drawable.ic_edu, R.string.tab_edu),
+-            NavBar.Item(R.id.nav_youtube, R.drawable.ic_youtube, R.string.dl_tab_youtube),
+-            NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
+-            NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
+-        )) { idx -> openTab(idx, fromPager = pagerSettling) }
++            NavBar.Item(R.id.nav_more, R.drawable.ic_more, R.string.tab_more),
++        )) { idx -> if (idx == 4) showMoreSheet() else openTab(idx, fromPager = pagerSettling) }
+         findViewById<android.widget.FrameLayout>(R.id.navHost).addView(navBar.view)
+         navBar.select(0)
+         // Finger-following swipe between the six main pages; a finished swipe lands on the tab's
+@@ -998,7 +1016,7 @@ class MainActivity : AppCompatActivity() {
+         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
+             host.pages = tabPages
+             host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 5 && youtube?.webCanScroll(p) == true) }
+-            host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
++            host.onSettle = { target -> pagerSettling = true; navBar.highlight(barIndex(target)); openTab(target, fromPager = true); pagerSettling = false }
+         }
+         buildMiniBar()
+     }
+@@ -2217,7 +2235,7 @@ class MainActivity : AppCompatActivity() {
+     private fun showWelcome() {
+         GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
+             getString(R.string.welcome_open_help), {
+-                navBar.select(7)   // Settings tab, where the Help card lives
++                selectPage(7)   // Settings tab, where the Help card lives
+                 showHelp()
+             }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
+     }
+@@ -2228,7 +2246,7 @@ class MainActivity : AppCompatActivity() {
+         // A launcher shortcut (long press the app icon): open the tab it names.
+         if (intent?.action == OPEN_TAB_ACTION) {
+             val tab = intent.getIntExtra(OPEN_TAB_EXTRA, -1)
+-            if (tab in 0..7 && ::navBar.isInitialized) android.os.Handler(android.os.Looper.getMainLooper()).post { navBar.select(tab) }
++            if (tab in 0..7 && ::navBar.isInitialized) android.os.Handler(android.os.Looper.getMainLooper()).post { selectPage(tab) }
+             return
+         }
+         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+diff --git a/android/app/src/main/java/com/vidgrab/app/NavBar.kt b/android/app/src/main/java/com/vidgrab/app/NavBar.kt
+index 82bcaaf..03b0f49 100644
+--- a/android/app/src/main/java/com/vidgrab/app/NavBar.kt
++++ b/android/app/src/main/java/com/vidgrab/app/NavBar.kt
+@@ -108,6 +108,17 @@ class NavBar(
+ 
+     fun select(index: Int) {
+         if (index == selected) { onSelect(index); return }   // re-tap or programmatic return shows the page again
++        paint(index)
++        onSelect(index)
++    }
++
++    /** Mark a place as selected without running its action: used when a page was opened another way. */
++    fun highlight(index: Int) {
++        if (index == selected) return
++        paint(index)
++    }
++
++    private fun paint(index: Int) {
+         selected = index
+         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
+         val inactive = 0xFF8E8A86.toInt()
+@@ -120,6 +131,5 @@ class NavBar(
+             label.setTextColor(if (on) primary else inactive)
+             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
+         }
+-        onSelect(index)
+     }
+ }
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt b/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
+index ccec9d2..c28059d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
+@@ -122,11 +122,19 @@ object PlaylistPage {
+             webView?.let { try { playerBox.removeView(it); it.destroy() } catch (_: Exception) {} }
+             webView = null; pv.visibility = View.VISIBLE
+         }
++        val ytPill = TextView(ctx).apply {
++            text = ctx.getString(R.string.watch_open_yt); textSize = 12.5f
++            setTextColor(android.graphics.Color.WHITE); gravity = Gravity.CENTER
++            background = round(0xCC000000.toInt(), px(16))
++            setPadding(px(12), px(6), px(12), px(6)); visibility = View.GONE
++            setOnClickListener { current?.let { WatchPage.openOnYoutube(ctx, it) } }
++        }
+         val inline = WatchPage.Inline(ctx, pv, { state ->
+             spin.visibility = if (state == androidx.media3.common.Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+         }) { _ ->
+             // No stream link played: the YouTube page's own player takes over in the same box instead of a spinner that never ends.
+             spin.visibility = View.GONE
++            ytPill.visibility = View.VISIBLE
+             val cur = current
+             if (cur != null && webView == null) {
+                 pv.visibility = View.GONE
+@@ -135,6 +143,7 @@ object PlaylistPage {
+             }
+         }
+         playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
++        playerBox.addView(ytPill, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.BOTTOM).apply { setMargins(px(10), 0, 0, px(10)) })
+         playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
+         playerBox.addView(ImageView(ctx).apply {
+             setImageResource(R.drawable.ic_back); setColorFilter(0xFFFFFFFF.toInt())
+@@ -157,7 +166,7 @@ object PlaylistPage {
+ 
+         playInline = { item ->
+             current = item
+-            dropWeb()
++            dropWeb(); ytPill.visibility = View.GONE
+             rows.setPlaying(item.url)
+             spin.visibility = View.VISIBLE
+             PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }
+diff --git a/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt b/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt
+index 6b71679..98d5e73 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt
+@@ -83,6 +83,23 @@ class PrayerWidget : AppWidgetProvider() {
+             return LongArray(5) { mid + (hours[IDX[it]] * 3600000.0).toLong() }
+         }
+ 
++        /** Today's five times, the index of the next prayer and when it is, for the style screen's preview. */
++        fun nextInfo(ctx: Context): Triple<LongArray, Int, Long> {
++            val pl = place(ctx)
++            val now = System.currentTimeMillis()
++            val cal = Calendar.getInstance(TimeZone.getDefault()).apply { timeInMillis = now }
++            val today = dayTimes(pl, cal)
++            var next = today.indexOfFirst { it > now }
++            var nextAt: Long
++            if (next >= 0) nextAt = today[next] else {
++                val tomorrow = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }
++                next = 0; nextAt = dayTimes(pl, tomorrow)[0]
++            }
++            return Triple(today, next, nextAt)
++        }
++
++        fun prayerNameId(i: Int) = NAMES[i]
++
+         fun refreshAll(ctx: Context) {
+             val mgr = AppWidgetManager.getInstance(ctx)
+             val ids = mgr.getAppWidgetIds(ComponentName(ctx, PrayerWidget::class.java))
+diff --git a/android/app/src/main/java/com/vidgrab/app/WatchPage.kt b/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
+index 7de6aa0..b076d52 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
+@@ -182,16 +182,35 @@ object WatchPage {
+         private var busy = false
+         private var url: String? = null
+         private var t0 = 0L
++        private var started = false
++        private val main = android.os.Handler(android.os.Looper.getMainLooper())
++        private var watch: Runnable? = null
++
++        /** Nothing played within this time: the YouTube page's own player takes the box instead of a spinner that never ends. */
++        private fun armWatch() {
++            watch?.let { main.removeCallbacks(it) }
++            val r = Runnable {
++                if (started) return@Runnable
++                try { player?.release() } catch (_: Exception) {}
++                player = null; pv.player = null
++                onFail(lastErr.ifBlank { "timeout" })
++            }
++            watch = r
++            main.postDelayed(r, 12_000L)
++        }
++
++        private fun disarm() { watch?.let { main.removeCallbacks(it) }; watch = null }
+ 
+         fun play(target: String) {
+             url = target; t0 = System.currentTimeMillis(); wayIdx = 0; cands = emptyList(); busy = false; lastErr = ""
++            started = false; armWatch()
+             resolve()
+         }
+ 
+         private fun resolve() {
+             val target = url ?: return
+             if (busy) return
+-            val way = (if (System.currentTimeMillis() - t0 > 45_000L) null else WAYS.getOrNull(wayIdx)) ?: run { onFail(lastErr); return }
++            val way = (if (System.currentTimeMillis() - t0 > 12_000L) null else WAYS.getOrNull(wayIdx)) ?: run { onFail(lastErr); return }
+             busy = true
+             scope.launch {
+                 var err: String? = null
+@@ -222,7 +241,10 @@ object WatchPage {
+             val p = ExoPlayer.Builder(ctx).setHandleAudioBecomingNoisy(true).build()
+             player = p; pv.player = p
+             p.addListener(object : androidx.media3.common.Player.Listener {
+-                override fun onPlaybackStateChanged(state: Int) = onState(state)
++                override fun onPlaybackStateChanged(state: Int) {
++                    if (state == androidx.media3.common.Player.STATE_READY) { started = true; disarm() }
++                    onState(state)
++                }
+                 override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                     val code = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                     lastErr = st.label + ": " + e.errorCodeName + (if (code != null) " (HTTP $code)" else "")
+@@ -233,7 +255,7 @@ object WatchPage {
+         }
+ 
+         fun release() {
+-            scope.cancel()
++            scope.cancel(); disarm()
+             try { player?.release() } catch (_: Exception) {}
+             player = null; pv.player = null
+         }
+@@ -318,6 +340,8 @@ object WatchPage {
+         var t0 = System.currentTimeMillis()
+         var webView: android.webkit.WebView? = null
+         lateinit var openYt: TextView
++        val main = android.os.Handler(android.os.Looper.getMainLooper())
++        var watch: Runnable? = null
+         fun webPlay() {
+             // No stream link could be read or played: the YouTube page's own player takes over inside the same box.
+             try { player?.release() } catch (_: Exception) {}
+@@ -329,15 +353,26 @@ object WatchPage {
+             openYt.visibility = View.VISIBLE
+         }
+ 
++        /** A player that stays stuck buffering is not an error the player reports, so it is timed here too. */
++        fun armWatch() {
++            watch?.let { main.removeCallbacks(it) }
++            val r = Runnable {
++                val p = player
++                if (p == null || (p.playbackState != androidx.media3.common.Player.STATE_READY && !p.isPlaying)) webPlay()
++            }
++            watch = r
++            main.postDelayed(r, 12_000L)
++        }
++
+         nextWay = {
+             wayIdx++
+             // Every client is tried only for a short time; after about 45 seconds, or when all failed, the YouTube page's own player is used.
+-            if (wayIdx < WAYS.size && System.currentTimeMillis() - t0 < 45_000L) load() else webPlay()
++            if (wayIdx < WAYS.size && System.currentTimeMillis() - t0 < 12_000L) load() else webPlay()
+         }
+ 
+         load = load@{
+             if (busy) return@load
+-            busy = true
++            busy = true; armWatch()
+             msg.visibility = View.GONE; spin.visibility = View.VISIBLE
+             val way = WAYS[wayIdx]
+             scope.launch {
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 27c8f4c..f70934e 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,10 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.64", listOf(R.string.wn_1564_1, R.string.wn_1564_2)),
++        Entry("1.5.63", listOf(R.string.wn_1563_1)),
++        Entry("1.5.62", listOf(R.string.wn_1562_1)),
++        Entry("1.5.61", listOf(R.string.wn_1561_1, R.string.wn_1561_2)),
+         Entry("1.5.60", listOf(R.string.wn_1560_1, R.string.wn_1560_2, R.string.wn_1560_3, R.string.wn_1560_4, R.string.wn_1560_5, R.string.wn_1560_6)),
+         Entry("1.5.59", listOf(R.string.wn_1559_1)),
+         Entry("1.5.58", listOf(R.string.wn_1558_1, R.string.wn_1558_2)),
+diff --git a/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt b/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt
+index 3c5faa5..8dd6bc0 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt
+@@ -1,6 +1,7 @@
+ package com.vidgrab.app
+ 
+ import android.graphics.drawable.GradientDrawable
++import android.util.TypedValue
+ import android.os.Bundle
+ import android.view.Gravity
+ import android.view.View
+@@ -15,6 +16,8 @@ class WidgetStyleActivity : AppCompatActivity() {
+     private var kind = WidgetStyle.KIND_TASBIH
+     private lateinit var look: WidgetStyle.Look
+     private var bg = 0; private var alpha = 0; private var text = 0; private var accent = 0; private var scale = 100
++    /** Repaints the live preview at the top after every change. */
++    private var previewUpdate: (() -> Unit)? = null
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+@@ -35,6 +38,104 @@ class WidgetStyleActivity : AppCompatActivity() {
+             text = getString(R.string.ws_hint); textSize = 13f
+             setTextColor(Ui.secondaryText(this@WidgetStyleActivity)); setPadding(px(4), 0, px(4), px(4))
+         })
++        // ---- live preview: a small copy of the widget that follows every change on this screen
++        val previewBg = GradientDrawable().apply { cornerRadius = px(24).toFloat() }
++        val pvName = TextView(this).apply {
++            text = getString(if (kind == WidgetStyle.KIND_TASBIH) R.string.ws_pv_tasbih else R.string.ws_pv_prayer)
++            paint.isFakeBoldText = true; gravity = Gravity.CENTER
++        }
++        val pvChip = TextView(this).apply {
++            text = getString(if (kind == WidgetStyle.KIND_TASBIH) R.string.ws_pv_count else R.string.ws_pv_time)
++            paint.isFakeBoldText = true; gravity = Gravity.CENTER
++            setPadding(px(14), px(6), px(14), px(6))
++        }
++        val pvHint = TextView(this).apply { text = getString(R.string.ws_pv_hint); gravity = Gravity.CENTER }
++        val preview = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
++            background = previewBg
++            setPadding(px(18), px(16), px(18), px(16))
++            addView(pvName, LinearLayout.LayoutParams(-1, -2))
++            addView(pvChip, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(8) })
++            addView(pvHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
++        }
++        fun paintPreview() {
++            previewBg.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(bg or 0xFF000000.toInt(), alpha.coerceIn(0, 255)))
++            previewBg.setStroke(px(1).coerceAtLeast(1), 0x33FFFFFF)
++            pvName.setTextColor(text)
++            pvHint.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xCC))
++            pvChip.setTextColor(accent)
++            pvChip.background = GradientDrawable().apply {
++                cornerRadius = px(14).toFloat()
++                setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 0x2E))
++                setStroke(px(1).coerceAtLeast(1), androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 0x99))
++            }
++            val f = scale / 100f
++            pvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * f)
++            pvChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f * f)
++            pvHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * f)
++        }
++        // The prayer preview is the real widget layout, filled the same way the home-screen widget is, so it looks identical.
++        var prayerPreview: (() -> Unit)? = null
++        val prayerView: android.view.View? = if (kind == WidgetStyle.KIND_PRAYER) {
++            val wv = layoutInflater.inflate(R.layout.widget_prayer, null)
++            val bgv = wv.findViewById<android.widget.ImageView>(R.id.pw_bg)
++            val placeV = wv.findViewById<TextView>(R.id.pw_place)
++            val clockV = wv.findViewById<TextView>(R.id.pw_clock)
++            val nextV = wv.findViewById<TextView>(R.id.pw_next)
++            val leftV = wv.findViewById<android.widget.Chronometer>(R.id.pw_left)
++            val leftLabel = wv.findViewById<TextView>(R.id.pw_left_label)
++            val gearV = wv.findViewById<android.widget.ImageView>(R.id.pw_gear)
++            val nameIds = intArrayOf(R.id.pw_n0, R.id.pw_n1, R.id.pw_n2, R.id.pw_n3, R.id.pw_n4)
++            val timeIds = intArrayOf(R.id.pw_t0, R.id.pw_t1, R.id.pw_t2, R.id.pw_t3, R.id.pw_t4)
++            val info = try { PrayerWidget.nextInfo(this) } catch (_: Throwable) { null }
++            val fmt = java.text.SimpleDateFormat("h:mm", java.util.Locale.getDefault())
++            placeV.text = try { PrayerWidget.place(this).name } catch (_: Throwable) { "" }
++            if (info != null) {
++                nextV.text = getString(R.string.pr_next, getString(PrayerWidget.prayerNameId(info.second)))
++                leftV.isCountDown = true
++                leftV.base = android.os.SystemClock.elapsedRealtime() + (info.third - System.currentTimeMillis())
++                leftV.start()
++                for (i in 0 until 5) {
++                    wv.findViewById<TextView>(nameIds[i]).text = getString(PrayerWidget.prayerNameId(i))
++                    wv.findViewById<TextView>(timeIds[i]).text = fmt.format(java.util.Date(info.first[i]))
++                }
++            }
++            leftLabel.text = getString(R.string.pr_left)
++            prayerPreview = {
++                bgv.setColorFilter(bg or 0xFF000000.toInt())
++                bgv.imageAlpha = alpha.coerceIn(0, 255)
++                val f = scale / 100f
++                fun sz(v: TextView, base: Float) = v.setTextSize(TypedValue.COMPLEX_UNIT_SP, base * f)
++                placeV.setTextColor(text); sz(placeV, 13f)
++                clockV.setTextColor(text); sz(clockV, 13f)
++                nextV.setTextColor(accent); sz(nextV, 20f)
++                leftV.setTextColor(text); sz(leftV, 26f)
++                leftLabel.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xB3)); sz(leftLabel, 11f)
++                for (i in 0 until 5) {
++                    val nv: TextView = wv.findViewById(nameIds[i])
++                    val tv: TextView = wv.findViewById(timeIds[i])
++                    nv.setTextColor(accent); sz(nv, 11f)
++                    tv.setTextColor(text); sz(tv, 12f)
++                }
++                gearV.setColorFilter(accent)
++            }
++            wv
++        } else null
++
++        previewUpdate = { paintPreview(); prayerPreview?.invoke() }
++        body.addView(TextView(this).apply {
++            text = getString(R.string.ws_preview); textSize = 13f; paint.isFakeBoldText = true
++            setTextColor(Ui.secondaryText(this@WidgetStyleActivity)); setPadding(px(4), px(12), px(4), px(6))
++        })
++        if (prayerView != null) {
++            // Same proportions as the home-screen widget (roughly 250 x 140 dp), so what he sees is what he gets.
++            body.addView(prayerView, LinearLayout.LayoutParams(-1, px(150)))
++        } else {
++            body.addView(preview, LinearLayout.LayoutParams(-1, -2))
++        }
++        paintPreview()
++        prayerPreview?.invoke()
++
+         fun swatches(colors: IntArray, current: () -> Int, onPick: (Int) -> Unit): LinearLayout {
+             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+             val views = ArrayList<View>()
+@@ -99,7 +200,9 @@ class WidgetStyleActivity : AppCompatActivity() {
+     }
+ 
+     private fun apply() {
+-        WidgetStyle.save(this, kind, WidgetStyle.Look(bg, alpha, text, accent, scale)); refresh()
++        WidgetStyle.save(this, kind, WidgetStyle.Look(bg, alpha, text, accent, scale))
++        previewUpdate?.invoke()
++        refresh()
+     }
+ 
+     private fun refresh() {
+diff --git a/android/app/src/main/res/drawable/ic_more.xml b/android/app/src/main/res/drawable/ic_more.xml
+index 3fee8d0..3a2ec6f 100644
+--- a/android/app/src/main/res/drawable/ic_more.xml
++++ b/android/app/src/main/res/drawable/ic_more.xml
+@@ -1 +1,7 @@
+-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24" android:tint="?attr/colorControlNormal"><path android:fillColor="#FFFFFFFF" android:pathData="M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zm0,2c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zm0,6c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z"/></vector>
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"
++    android:tint="?attr/colorControlNormal">
++    <path android:fillColor="@android:color/white"
++        android:pathData="M4,8h4V4H4V8zM10,20h4v-4h-4V20zM4,20h4v-4H4V20zM4,14h4v-4H4V14zM10,14h4v-4h-4V14zM16,4v4h4V4H16zM10,8h4V4h-4V8zM16,14h4v-4h-4V14zM16,20h4v-4h-4V20z" />
++</vector>
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index f58e874..ad66945 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -1136,5 +1136,38 @@
+     <string name="wn_1560_4">الودجت بشكل الزجاج افتراضياً، بألوان وشفافية وحجم تختارهم انت.</string>
+     <string name="wn_1560_5">الفيديوهات اللي مكانتش بتشتغل بقت تشتغل بمشغّل يوتيوب نفسه جوه التطبيق.</string>
+     <string name="wn_1560_6">اختصارات: اضغط أيقونة التطبيق مطولاً للمشغّل وديني وتعليمي.</string>
+-    <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.</string>
++    <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.\n\nالشريط السفلي\nالشريط اللي تحت الشاشة فيه خمس أماكن: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد بيفتح شيت زجاج فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بتبان كاملة بدل ما تتقص.\n\nفيديو بيفضل يحمّل\nلو الفيديو ماشتغلش في خلال حوالي ١٢ ثانية، التطبيق بيسيب المحاولة وبيحوّل نفس المكان لمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» تحت شمال الفيديو لو ده كمان اتمنع.\n\nتذكير (تاب ديني)\nاضغط «تذكير» في تاب ديني. «التذكير» بيفتحه ويقفله، و«كل» بتختار المدة (٥ أو ١٠ أو ١٥ أو ٣٠ أو ٦٠ أو ١٢٠ دقيقة)، و«المحتوى» تختار أذكار أو آيات أو الاتنين، و«اعرض واحد دلوقتي» بيبعت واحد على طول تشوفه. التذكير إشعار عادي بيظهر فوق حوالي ١٠ ثواني وبعدها بيفضل في شريط الإشعارات؛ الـ Dynamic Island حاجة في الآيفون ومش موجودة هنا. محتاج إذن الإشعارات، وفي هونر إعدادات البطارية ممكن تعطّله: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية. وأندرويد ممكن يوصّله متأخر شوية والتليفون نايم.\n\nالتذكير نفسه\nالتذكير بيظهر بصورة واللون الذهبي، وWAGHA تحت الذكر، وفيه زر «ذكر تاني» بيجيب اللي بعده من غير ما تفتح التطبيق. وصف «الشكل» بيبدّل بين كارت الميديا والإشعار العادي؛ كارت الميديا بيسجّل جلسة ميديا حوالي ١٥ ثانية، ومن غير ما يطلب تركيز الصوت ومش بيأثر على اللي شغال، ومش مضمون إن هونر هتعرضه في الكبسولة. شكل الكارت الأسود بالشريط اللي بيظهر في المشغّل خاص بإشعارات الميديا بس، والتذكير مش ميديا.</string>
++    <string name="tab_more">المزيد</string>
++    <string name="wn_1561_1">الفيديو اللي يفضل يحمّل بقى بيسيب المحاولة بعد حوالي ١٢ ثانية ويشتغل بمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» على الفيديو.</string>
++    <string name="wn_1561_2">الشريط السفلي بقى خمس تابات واضحة: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بقت تبان كاملة.</string>
++    <string name="ws_preview">معاينة</string>
++    <string name="ws_pv_tasbih">سبحان الله</string>
++    <string name="ws_pv_count">٣٣</string>
++    <string name="ws_pv_prayer">العصر</string>
++    <string name="ws_pv_time">٣:٤٢ م</string>
++    <string name="ws_pv_hint">بعد ساعة و١٢ دقيقة</string>
++    <string name="wn_1562_1">شاشة شكل الودجت بقى فيها معاينة حيّة فوق، بتتغير معاك وانت بتختار الألوان والشفافية والحجم.</string>
++    <string name="deeny_reminder">تذكير</string>
++    <string name="dhikr_note">التذكير بيوصل كإشعار بيظهر فوق حوالي ١٠ ثواني وبعدها يستنى في شريط الإشعارات. التليفونات مفيهاش Dynamic Island، فده إشعار عادي. وأندرويد ممكن يأخّره والتليفون نايم، وإعدادات البطارية في هونر ممكن توقفه: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية.</string>
++    <string name="dhikr_state">التذكير</string>
++    <string name="dhikr_on">مفتوح</string>
++    <string name="dhikr_off">مقفول</string>
++    <string name="dhikr_interval">كل</string>
++    <string name="dhikr_minutes_value">%1$d دقيقة</string>
++    <string name="dhikr_content">المحتوى</string>
++    <string name="dhikr_azkar">أذكار</string>
++    <string name="dhikr_ayat">آيات</string>
++    <string name="dhikr_both">الاتنين</string>
++    <string name="dhikr_try">اعرض واحد دلوقتي</string>
++    <string name="dhikr_done">تم</string>
++    <string name="dhikr_notif_title">تذكير</string>
++    <string name="dhikr_channel">تذكيرات الذكر</string>
++    <string name="dhikr_channel_desc">تذكيرات الأذكار والآيات</string>
++    <string name="wn_1563_1">تذكير في تاب ديني: ذكر أو آية كل كام دقيقة، حتى والتطبيق مقفول، وبيظهر فوق حوالي ١٠ ثواني.</string>
++    <string name="dhikr_action_next">ذكر تاني</string>
++    <string name="wn_1564_1">تذكير الأذكار بقى أشيك: صورة ولون دهبي وWAGHA تحت النص، وزر «ذكر تاني» تجيب اللي بعده من غير ما تفتح التطبيق.</string>
++    <string name="dhikr_look">الشكل</string>
++    <string name="dhikr_look_card">كارت ميديا</string>
++    <string name="dhikr_look_banner">إشعار عادي</string>
++    <string name="wn_1564_2">مفتاح في التذكير: يظهر ككارت ميديا (نفس كارت المشغّل) أو كإشعار عادي.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/ids.xml b/android/app/src/main/res/values/ids.xml
+index 7a16b72..a22b4af 100644
+--- a/android/app/src/main/res/values/ids.xml
++++ b/android/app/src/main/res/values/ids.xml
+@@ -10,4 +10,5 @@
+     <item name="nav_send" type="id" />
+     <item name="nav_receive" type="id" />
+     <item name="nav_settings" type="id" />
++    <item name="nav_more" type="id" />
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f1f9db8..468c8b0 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -159,7 +159,7 @@
+     <string name="yt_notice_ok">Continue</string>
+     <string name="yt_unavailable">YouTube could not open on this phone. The rest of the app still works.</string>
+     <string name="page_failed">This page could not be built on this phone. The other pages still work.</string>
+-    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Choose download quality. WAGHA reads the link, then you pick Video or Audio and the quality. The Download button appears at the bottom after you pick, so the choice is always yours. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library. To save somewhere else, such as the SD card, go to Settings > Downloads > Folder: it lists the phone\'s storages, you pick one and a folder in it once, and downloads keep going there. If it is not available later, WAGHA uses the default folder and tells you.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list, and only files WAGHA downloaded itself: a video you filmed or a voice recording you made on the phone shows in the Player tab, never here. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video. The captions do not turn on by themselves: tap CC in the player to choose a language or turn them off again. To have them show when a video opens, turn on Settings > Subtitles > Show subtitles automatically (off by default). If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nCLEANER\nSettings > Cleaner. Large files lists the biggest files on the phone, Duplicate files groups identical copies (Auto select ticks all but one copy of each), and Phone boost clears WAGHA\'s own cache. You always see the count and total size and confirm before anything is deleted. WAGHA cannot clear other apps\' cache.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics. The lyrics view uses the whole screen under a small header, with its own font and spacing whatever the pasted text looked like. The lyrics page has a title row with an edit (pencil) button and a remove (bin) button; remove only deletes lyrics WAGHA saved, not lyrics stored inside the song file. For words without times, the Auto-scroll button at the top scrolls them along with the song. A song with no lyrics looks them up online by its name on LRCLIB, a free lyrics database (automatically on Wi-Fi only; only the song name is sent). The download button on the empty lyrics page does the same on any network. Names with the artist, like Artist - Title, match best. If nothing is found, use Search lyrics on the web or paste your own.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: the search opens inside WAGHA, and the moment you copy the words there you come straight back with them ready to paste. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.\n\nRUNNING AND COMPLETED DOWNLOADS\nThe Downloads page has two views. Running shows every active download on its own line with a live percent and speed, and a Cancel all button to stop everything. Tap a download to pause it (it turns grey and says Paused) and tap it again to resume: the partial file is kept, so a paused download continues instead of starting over, and a paused one does not use one of the \'at once\' places, so another can run. The X button on a download cancels only that one and removes its partial file. If a download fails, the message says the likely reason in plain words, and the partial file is kept for about two days: download the same link again and it continues. Merging the video and sound is the one step that cannot continue half way. Completed is the file list. The page opens on Running while downloads are active and moves to Completed by itself when the last one finishes. Tap the two pills to switch by hand. A download whose size the site does not tell shows size unknown with a moving bar instead of a fake 0 percent.\n\nSWIPING BETWEEN PAGES\nDrag the main pages sideways with your finger to move between Download, Downloads, Player, YouTube, Share and Settings: the pages follow your finger. Inside YouTube and the Player, sideways moves that belong to the page itself still work.\n\nUPDATES\nSettings > FAQ &amp; Updates > Check for updates asks GitHub for the newest WAGHA release. If it is newer than yours, tap Update: WAGHA downloads the APK for your phone and opens Android\'s install screen (the first time, Android asks you to allow WAGHA to install apps, then press Update again). If you are up to date it says so. With no internet, or when GitHub limits requests, it shows a message instead.\n\nSMALL UPDATES\nWhen the new release has a small update file made for your installed version, WAGHA downloads only that file (usually a few MB instead of the whole APK), builds the new APK on your phone from the one already installed, checks it against a fingerprint (SHA-256) and then opens Android\'s install screen. If there is no small file for your version, the installed APK is not the original release file, or the check fails, WAGHA quietly downloads the full APK instead. Before the install screen opens, WAGHA checks the new APK against the checksum (SHA-256) published with the release; a file that does not match is deleted and not installed. Otherwise nothing changes: the same install screen appears.\n\nSORTING, PREVIEW AND NEXT SONG\nSongs and Videos have a sort button at the top, next to the word Player (it shows on the Songs and Videos pages). Tap it and pick Date, Size, Length, Type (file format), Name, My order, or on Videos Mixed order. Pick the same option again to flip it: Newest/Oldest, Large/Small, Long/Short, Type A-Z/Z-A, Name A-Z/Z-A. Videos can also be shown in a mixed order. Your choice is remembered. Files whose length is not known yet go last when sorting by length. On Videos, the small play button at the corner of each picture opens a quick muted preview; tap Open in it to watch the full video. The next song is always the one after it in the list you see. Only Shuffle all (or the shuffle button of the mini player) plays in random order; tapping a song in the list switches shuffle off and plays the list in order. Playlists keep their own order, which you can arrange by hand.\n\nQUEUE AND PLAY MODES\nTo play songs next, long-press a song to select it (tap more songs to add them), then tap Add to queue: they go to the end of the queue of the song that is playing. If nothing is playing they start playing. A song\'s three-dot menu also has Add to queue. Add to playlist and Favorites are in the same selection bar. The queue shows three play modes: In order (the list\'s own order), Shuffle (mixes only the songs of this queue, never songs from outside it) and Repeat one (the same song again and again). Turning Shuffle off puts the queue back in the order of the list.\n\nMOST PLAYED AND THE SORT MENU\nThe sort menu slides up from the bottom. The active option shows an arrow (down: newest, largest, longest, most played, Z-A; up: the opposite). Most played counts every time a song or video is started, beginning with this update; older plays are not known. On Videos, the quality and length show as small chips on the picture.\n\nMY ORDER\nIn the sort button next to Player choose My order, then drag the handle of any song or video to put it where you want. The order is saved when you drop. Skipping to the next song follows this order. Files you download later appear at the top until you move them. Choose another sort at any time; your own order is kept and comes back when you choose My order again.\n\nFAVORITES\nFavorites is a button in the Player tab, right after Songs. It lists every song you added with the heart or with Favorites in the selection bar.\n\nFAQ &amp; UPDATES\nSettings > FAQ &amp; Updates keeps three things together: Open guide (this guide), What\'s new (the notes of the latest versions) and Check for updates. Every new feature of WAGHA is explained in this guide.\n\nMINI PLAYER\nThe small song player at the bottom shows only on the Downloads page and the Player page. It hides on Home, Share and Settings, and the song keeps playing.\n\nDOWNLOAD PAGE TABS\nUnder the bottom bar there are seven tabs: Download, Downloads, Player, Deeny, YouTube, Share and Settings. The Download page is the link box: paste a link (or share one to WAGHA), choose a quality and download. YouTube opens the normal YouTube site inside the app, with Home and Subscriptions on top: sign in the usual way and you see your own videos. On a video page a Download button sits at the bottom, and a small round download button shows on video thumbnails in the lists (YouTube can change its page and break those). WAGHA never sees your password; the sign-in stays on this phone. A pasted playlist link still opens the playlist download sheet, and the channel name on a read link opens that channel page. The quality sheet has Music (Fast, Classic MP3), Video (Fast 360p, High quality 720p) and More formats with the others, with the size next to each once the link is read, and remembers your last choice. While you type in the search box, suggestions show a magnifier and the part you typed in gold.\n\nFULLSCREEN VIDEO\nIn fullscreen (the rotate button) one press of Back goes back to the normal screen; press Back again to leave the video. Holding the screen plays at 2x and shows a 2x label at the very top. Double-tap the middle of the video to pause or play, the right side to skip forward 10 seconds, and the left side to go back 10 seconds (these are the physical left and right of the screen, also in Arabic). This works in normal and fullscreen mode.\n\nSONG MENU\nThe three-dots menu of a song (player screen and Downloads list) has Favorites, Add to playlist, Share and Set as ringtone. The first time, WAGHA shows a message, then opens Android\'s \"Modify system settings\" screen: turn WAGHA on, press Back, and choose Set as ringtone again. WAGHA copies the song to Ringtones/VidGrab and sets it as your phone ringtone.  In a playlist, the three-dots menu has Add songs (audio songs only) and Manage songs (reorder, remove); both list each song with its cover and title.\n\nFASTER START\nFast YouTube mode is now on by default (Settings > Speed; WAGHA retries the normal way if it fails). On Wi-Fi WAGHA also reads the first 3 videos of a list in the background (switch: Get video info ahead on Wi-Fi), so the quality sheet opens at once. Song covers and lyrics are fetched after the song is saved. The Downloading page shows a picture for each download, Queue / Preparing / Downloading / Converting / Paused, Pause or resume all, and \"Started in N s\" once the first bytes arrive (a measuring aid, not a promise: the real time depends on your network and YouTube).\n\nALREADY DOWNLOADED\nWhen you open a link you already downloaded and the file is still there, WAGHA asks before downloading it again.\n\nBACKUP\nSettings > Downloads: Back up lists and settings saves one file (playlists, favorites, play counts, topics, settings; not the PIN, sign-in or files). Restore reads it back.\n\nRINGTONE PART\nSet as ringtone now lets you pick the start and length (mp3 and aac/m4a songs). Other formats use the whole song.\n\nSTORAGE\nSettings > Cleaner lists the biggest files and duplicates and asks before deleting.\n\nICON AND THEMES\nSettings > App icon: Dark (default), Light, Glass or App colour. The launcher may take a few seconds to refresh, and the home-screen shortcut can move. Settings > Theme now has Pure black (AMOLED) next to Light, Dark and Glass.</string>
++    <string name="help_body">DOWNLOAD\nPaste a link (or share one to WAGHA) and tap Choose download quality. WAGHA reads the link, then you pick Video or Audio and the quality. The Download button appears at the bottom after you pick, so the choice is always yours. Files are saved in Downloads/VidGrab (the folder keeps the old name so your files stay put) and appear in Library. To save somewhere else, such as the SD card, go to Settings > Downloads > Folder: it lists the phone\'s storages, you pick one and a folder in it once, and downloads keep going there. If it is not available later, WAGHA uses the default folder and tells you.\n\nSEARCH\nType words and tap Search to find YouTube videos. Tap a result: the other results fold away and your choice is loaded. Tap the grey line to show all results again.\n\nQUALITY\nVideo cards (Best, 1080p, 720p ...) save video with sound. The size next to each card is only an estimate. If a quality is not offered by the site, WAGHA falls back to the closest one.\n\nAUDIO ONLY\nTwo choices: MP3 (works everywhere, converted) and M4A (MP4 audio, usually better quality at the same size, kept as is when the site offers it).\n\nPLAYLISTS\nPaste a playlist link (youtube.com/playlist?...). WAGHA shows how many videos it has and a list. Tick the ones you want (for example only the first and the last), or use All / none, then tap Use selected, choose a quality and tap Download. Videos download one after another with a counter like 3/20, and one failed video does not stop the rest. A normal video link that also has a list in it downloads just that one video. Up to 200 videos are listed.\n\nYOUTUBE TAB\nOpens the normal YouTube site. Sign in the usual way to see your Home and Subscriptions (use the two buttons at the top). Tap the round download button on a video, or the Download button at the bottom of a video page, then choose a quality or audio format. Google may refuse sign-in inside an app, and the small buttons can stop working if YouTube changes its page.\n\nLIBRARY\nYour downloaded files, with a built-in player. Open, share or delete them from there.\n\nBROWSE\nA small in-app browser with a basic ad blocker. Use Download this page to send the current page to WAGHA. The blocker is basic and will miss some ads.\n\nSEND AND RECEIVE\nSend files between two phones with the app: Nearby (Bluetooth finds the phone, Wi-Fi Direct moves the file, no shared Wi-Fi needed; needs Google Play services) or Same Wi-Fi (also works with Windows). Confirm that both screens show the same code or fingerprint before accepting. On the other device open Receive and start it.\n\nPLAYER TAB\nThe organised view of your files in six categories, each in one place: Videos, Songs, Playlists, Folders, Artists and Albums. Videos shows your videos in a random order. Artists and Albums group your songs by their saved tags, Folders sorts videos and songs into topic folders, and Playlists show as cards with cover art and a preview of their songs, with a big Add new card to make one. Tap any group to open it, and press back to return. When a song keeps playing after you leave the player, the mini-player at the bottom pauses it, shuffles, or opens it again.\n\nDOWNLOADS PAGE\nYour downloaded files as a plain list, and only files WAGHA downloaded itself: a video you filmed or a voice recording you made on the phone shows in the Player tab, never here. Search, filter by type, sort by newest, name, size or type, and open Trash (deleted files wait there until you restore or empty them). Tap a file to play it. The three-dot button on each file lets you rename it, add it to Favorites or a playlist, share it, or set audio as a ringtone. Hold a file to select several, then use the bar at the bottom: add to a playlist, add to Favorites, share or delete (inside a playlist it also has Remove from this playlist).\n\nFOLDERS\nOpen the Player tab and tap Folders. WAGHA sorts your videos and songs into topic folders itself: each folder is a card, tap it to see its files. It matches words from the title, so a file with none of the words stays in Other. Edit the words in Settings > Downloads > Topic words.\n\nSORTING\nDownloads can be sorted by newest, name, size or type. The Player tab groups audio by Artist and Album using the tags saved with audio downloads.\n\nDOWNLOAD SETTINGS\nSettings > Downloads: choose the download folder, how many downloads run at once on Wi-Fi and on mobile data, a speed limit, and whether mobile data may be used.\n\nSUBTITLES AND CAPTIONS\nNew downloads save the video\'s own captions automatically when the site has them (Settings > Downloads > Subtitles > Captions with every download, on by default). To choose a language yourself, tap the subtitles row before downloading. A .srt file is saved next to the video. The captions do not turn on by themselves: tap CC in the player to choose a language or turn them off again. To have them show when a video opens, turn on Settings > Subtitles > Show subtitles automatically (off by default). If a video has no saved captions, tap CC, then Fetch captions: WAGHA uses the download\'s remembered link to get them (internet is needed once per video). Arabic videos get their Arabic captions at once, English videos ask English or Arabic, and other languages get a chooser. To get another language at any time, tap CC, then Captions in another language: WAGHA translates the saved captions on your phone. Settings > Downloads > Subtitles > offline translation keeps chosen languages on the phone (about 30 MB each, downloaded once) so translating works without the internet; language packs cannot be shipped inside the app. After a download a short message says if the subtitles were saved or why not. Turning speech into text is not available.\n\nCLEANER\nSettings > Cleaner. Large files lists the biggest files on the phone, Duplicate files groups identical copies (Auto select ticks all but one copy of each), and Phone boost clears WAGHA\'s own cache. You always see the count and total size and confirm before anything is deleted. WAGHA cannot clear other apps\' cache.\n\nPLAYER\nPrevious and Next buttons, hold the screen to play at 2x, double-tap the sides to skip 10 seconds, and the note button plays sound only. Videos play on after you leave the app when audio only is on. While something plays, a media notification shows the cover, the progress and controls for previous, play or pause, next and stop; Android draws it, so its exact look depends on your phone.\n\nLYRICS\nOpen a song, tap Lyrics, then Add lyrics (or Edit lyrics when it already has some, even if they came with the song) and paste the words. They show in the player while the song plays. Lines starting with a time like [1:23] appear in sync with the song. Clear the box and save to remove the lyrics. The lyrics view uses the whole screen under a small header, with its own font and spacing whatever the pasted text looked like. The lyrics page has a title row with an edit (pencil) button and a remove (bin) button; remove only deletes lyrics WAGHA saved, not lyrics stored inside the song file. For words without times, the Auto-scroll button at the top scrolls them along with the song. A song with no lyrics looks them up online by its name on LRCLIB, a free lyrics database (automatically on Wi-Fi only; only the song name is sent). The download button on the empty lyrics page does the same on any network. Names with the artist, like Artist - Title, match best. If nothing is found, use Search lyrics on the web or paste your own.\n\nSHARING PLAYLISTS\nInside one of your playlists tap Share: WAGHA packs the playlist and its songs into one file you can send any way you like. The other person opens Player > Playlists, taps Import a playlist, picks the file, and gets the playlist with its songs.\n\nWHATSAPP STATUSES\nSettings > WhatsApp statuses: see the statuses you viewed in WhatsApp and save the ones you want. Pick WhatsApp\'s .Statuses folder once, because Android keeps it private.\n\nSHORT FILE NAMES\nNew downloads get a short, readable name: hashtags, emojis and calls like subscribe are removed and the name is cut to about 50 characters. Files you already downloaded keep their names.\n\nWHAT\'S NEW\nAfter an update, WAGHA shows what was added once, the first time you open it.\n\nSUPPORT\nThe Support card in Settings has a button to star WAGHA on GitHub, and InstaPay and mobile wallet buttons that copy the address or number for you.\n\nSETTINGS\nTheme (Light, Dark, Glass), language (English or Arabic), and Auto-paste of copied links. Update yt-dlp fixes most download problems when a site changes.\n\nGOOD TO KNOW\nSupport depends on yt-dlp, so not every site works. Protected (DRM) videos are not supported. You are responsible for having the right to save what you download.\n\nNOW PLAYING (SONGS AND VIDEOS)\nThe song screen shows the cover, the title, a heart (favorite) and a three-dot menu with favorite, add to playlist and share. Under the progress bar are Previous, Play/Pause and Next. Below them: the Lyrics button and, at the right, the Queue button. The Queue sheet shows what plays next: tap a song to play it, drag the handle to reorder, swipe left to remove, or hold a row for play next, move to end and remove. Its bottom buttons are Repeat one, Repeat all and Shuffle: tap one to turn it on (it turns gold and a message confirms), tap it again to go back to normal order. If a song has no lyrics, tap Lyrics, then Add lyrics (type or paste) or Search lyrics on the web: the search opens inside WAGHA, and the moment you copy the words there you come straight back with them ready to paste. Volume bar: while the player screen is open the volume keys show WAGHA\'s own bar in your theme colour instead of the system one. It slides smoothly both up and down, every press gives it a small bump, and it vibrates lightly when it reaches 100 and at each step above it. Past 100 there are up to 3 extra steps (167, 233 and 300; about +9.5 dB at most); volume down lowers the boost first. It starts at zero every time the player opens, and very loud sound can hurt your ears and speakers. In videos, swipe up or down on the left half for brightness, on the right half for volume, and sideways to seek; the PiP button shrinks the video into a small window.\n\nPLAYLIST PAGE\nOpen a playlist to see its cover and name. Play starts it in order, Shuffle starts it in random order. Sort (the button at the top, next to the name): name A to Z, size, or My order (the order you arranged). The three-dot menu has Add songs, Manage songs (drag the handle to reorder, tap the cross to remove a song), Share and Delete playlist.\n\nVIDEOS PAGE\nVideos show as thumbnails, two per line, with the title and quality and length under each. Tap a picture to play, hold to select, or use the small three-dot button on the picture.\n\nSONGS PAGE\nSongs show as a flat list with the cover, the title and the artist. The song that is playing is gold. Shuffle all at the top plays every song in random order. The bar at the bottom is the mini-player.\n\nRUNNING AND COMPLETED DOWNLOADS\nThe Downloads page has two views. Running shows every active download on its own line with a live percent and speed, and a Cancel all button to stop everything. Tap a download to pause it (it turns grey and says Paused) and tap it again to resume: the partial file is kept, so a paused download continues instead of starting over, and a paused one does not use one of the \'at once\' places, so another can run. The X button on a download cancels only that one and removes its partial file. If a download fails, the message says the likely reason in plain words, and the partial file is kept for about two days: download the same link again and it continues. Merging the video and sound is the one step that cannot continue half way. Completed is the file list. The page opens on Running while downloads are active and moves to Completed by itself when the last one finishes. Tap the two pills to switch by hand. A download whose size the site does not tell shows size unknown with a moving bar instead of a fake 0 percent.\n\nSWIPING BETWEEN PAGES\nDrag the main pages sideways with your finger to move between Download, Downloads, Player, YouTube, Share and Settings: the pages follow your finger. Inside YouTube and the Player, sideways moves that belong to the page itself still work.\n\nUPDATES\nSettings > FAQ &amp; Updates > Check for updates asks GitHub for the newest WAGHA release. If it is newer than yours, tap Update: WAGHA downloads the APK for your phone and opens Android\'s install screen (the first time, Android asks you to allow WAGHA to install apps, then press Update again). If you are up to date it says so. With no internet, or when GitHub limits requests, it shows a message instead.\n\nSMALL UPDATES\nWhen the new release has a small update file made for your installed version, WAGHA downloads only that file (usually a few MB instead of the whole APK), builds the new APK on your phone from the one already installed, checks it against a fingerprint (SHA-256) and then opens Android\'s install screen. If there is no small file for your version, the installed APK is not the original release file, or the check fails, WAGHA quietly downloads the full APK instead. Before the install screen opens, WAGHA checks the new APK against the checksum (SHA-256) published with the release; a file that does not match is deleted and not installed. Otherwise nothing changes: the same install screen appears.\n\nSORTING, PREVIEW AND NEXT SONG\nSongs and Videos have a sort button at the top, next to the word Player (it shows on the Songs and Videos pages). Tap it and pick Date, Size, Length, Type (file format), Name, My order, or on Videos Mixed order. Pick the same option again to flip it: Newest/Oldest, Large/Small, Long/Short, Type A-Z/Z-A, Name A-Z/Z-A. Videos can also be shown in a mixed order. Your choice is remembered. Files whose length is not known yet go last when sorting by length. On Videos, the small play button at the corner of each picture opens a quick muted preview; tap Open in it to watch the full video. The next song is always the one after it in the list you see. Only Shuffle all (or the shuffle button of the mini player) plays in random order; tapping a song in the list switches shuffle off and plays the list in order. Playlists keep their own order, which you can arrange by hand.\n\nQUEUE AND PLAY MODES\nTo play songs next, long-press a song to select it (tap more songs to add them), then tap Add to queue: they go to the end of the queue of the song that is playing. If nothing is playing they start playing. A song\'s three-dot menu also has Add to queue. Add to playlist and Favorites are in the same selection bar. The queue shows three play modes: In order (the list\'s own order), Shuffle (mixes only the songs of this queue, never songs from outside it) and Repeat one (the same song again and again). Turning Shuffle off puts the queue back in the order of the list.\n\nMOST PLAYED AND THE SORT MENU\nThe sort menu slides up from the bottom. The active option shows an arrow (down: newest, largest, longest, most played, Z-A; up: the opposite). Most played counts every time a song or video is started, beginning with this update; older plays are not known. On Videos, the quality and length show as small chips on the picture.\n\nMY ORDER\nIn the sort button next to Player choose My order, then drag the handle of any song or video to put it where you want. The order is saved when you drop. Skipping to the next song follows this order. Files you download later appear at the top until you move them. Choose another sort at any time; your own order is kept and comes back when you choose My order again.\n\nFAVORITES\nFavorites is a button in the Player tab, right after Songs. It lists every song you added with the heart or with Favorites in the selection bar.\n\nFAQ &amp; UPDATES\nSettings > FAQ &amp; Updates keeps three things together: Open guide (this guide), What\'s new (the notes of the latest versions) and Check for updates. Every new feature of WAGHA is explained in this guide.\n\nMINI PLAYER\nThe small song player at the bottom shows only on the Downloads page and the Player page. It hides on Home, Share and Settings, and the song keeps playing.\n\nDOWNLOAD PAGE TABS\nUnder the bottom bar there are five tabs: Download, Downloads, Player, Deeny and More. More opens Educational, YouTube, Share and Settings in a glass sheet. The Download page is the link box: paste a link (or share one to WAGHA), choose a quality and download. YouTube opens the normal YouTube site inside the app, with Home and Subscriptions on top: sign in the usual way and you see your own videos. On a video page a Download button sits at the bottom, and a small round download button shows on video thumbnails in the lists (YouTube can change its page and break those). WAGHA never sees your password; the sign-in stays on this phone. A pasted playlist link still opens the playlist download sheet, and the channel name on a read link opens that channel page. The quality sheet has Music (Fast, Classic MP3), Video (Fast 360p, High quality 720p) and More formats with the others, with the size next to each once the link is read, and remembers your last choice. While you type in the search box, suggestions show a magnifier and the part you typed in gold.\n\nFULLSCREEN VIDEO\nIn fullscreen (the rotate button) one press of Back goes back to the normal screen; press Back again to leave the video. Holding the screen plays at 2x and shows a 2x label at the very top. Double-tap the middle of the video to pause or play, the right side to skip forward 10 seconds, and the left side to go back 10 seconds (these are the physical left and right of the screen, also in Arabic). This works in normal and fullscreen mode.\n\nSONG MENU\nThe three-dots menu of a song (player screen and Downloads list) has Favorites, Add to playlist, Share and Set as ringtone. The first time, WAGHA shows a message, then opens Android\'s \"Modify system settings\" screen: turn WAGHA on, press Back, and choose Set as ringtone again. WAGHA copies the song to Ringtones/VidGrab and sets it as your phone ringtone.  In a playlist, the three-dots menu has Add songs (audio songs only) and Manage songs (reorder, remove); both list each song with its cover and title.\n\nFASTER START\nFast YouTube mode is now on by default (Settings > Speed; WAGHA retries the normal way if it fails). On Wi-Fi WAGHA also reads the first 3 videos of a list in the background (switch: Get video info ahead on Wi-Fi), so the quality sheet opens at once. Song covers and lyrics are fetched after the song is saved. The Downloading page shows a picture for each download, Queue / Preparing / Downloading / Converting / Paused, Pause or resume all, and \"Started in N s\" once the first bytes arrive (a measuring aid, not a promise: the real time depends on your network and YouTube).\n\nALREADY DOWNLOADED\nWhen you open a link you already downloaded and the file is still there, WAGHA asks before downloading it again.\n\nBACKUP\nSettings > Downloads: Back up lists and settings saves one file (playlists, favorites, play counts, topics, settings; not the PIN, sign-in or files). Restore reads it back.\n\nRINGTONE PART\nSet as ringtone now lets you pick the start and length (mp3 and aac/m4a songs). Other formats use the whole song.\n\nSTORAGE\nSettings > Cleaner lists the biggest files and duplicates and asks before deleting.\n\nICON AND THEMES\nSettings > App icon: Dark (default), Light, Glass or App colour. The launcher may take a few seconds to refresh, and the home-screen shortcut can move. Settings > Theme now has Pure black (AMOLED) next to Light, Dark and Glass.</string>
+     <string name="help_body_2">YOUTUBE SEARCH AND CHANNELS\nThe YouTube tab has a search bar at the top. Tap it, type, and tap a result: the video plays inside WAGHA (the stream link is read with yt-dlp, so it needs the internet and may fail for some videos). Under the video, Download opens the quality sheet, Close goes back. Tap a channel picture or name on a video to open the channel page with Videos, Shorts and Playlists. The old search box on the Download page is hidden; paste links there as before.\n\nRINGTONE PREVIEW\nIn Set as ringtone, Play this part plays the chosen start and length so you can listen before you save; moving a slider stops it.\n\nSIZES\nA size next to a quality is shown only when it is worked out from that quality\'s own stream; otherwise it is hidden or marked with ~.\n\nPAUSE AND RESUME\nEvery running download has a Pause / Resume button. Pause stops the transfer and keeps the partial file; nothing is saved to your library until you tap Resume and it finishes. The X cancels and deletes the partial file, and asks first.\n\nPLAYLIST SHUFFLE\nIn a playlist, Shuffle plays a random song first and puts the rest in random order in the queue. Play keeps the playlist order.\n\nALREADY DOWNLOADED (MAIN PAGE)\nTapping Download for a link you already downloaded (and whose file is still there) shows a message with Download again or Cancel.\n\nSETTINGS LAYOUT\nSettings has these entries: Share, FAQ &amp; Updates (guide, What\'s new, Check for updates), Made by Ahmed, Support, then Look and language, Downloads (folder, speed, subtitles, auto-paste, personal YouTube lists, topic words), Player and notifications, App lock, Cleaner and WhatsApp statuses. Support has its own entry and updates are not under it.\n\nVIDEO PAGE AND CHANNEL PAGE\nTap a video in the YouTube tab, in search or on a channel page to open the video page and watch it. The round download icon on a card opens the quality sheet instead, and you stay on the same page afterwards. If a video does not play, the page tries other stream options and then shows the exact error. On a channel page swipe sideways between Videos, Shorts and Playlists.\n\nPLAYLIST PAGE (CHANNEL AND SEARCH)\nTap a playlist in a channel\'s Playlists tab, in search results or in the Music albums and its own page opens: its cover, its name, how many videos it holds, a Download all button, and the videos as cards. Tap a video to watch it on the video page, or its download icon to choose a quality for that one video. Download all asks for one quality, then downloads the videos together (up to the number of downloads at once in Settings), and each one still gets its own line in the Downloads page.\n\nVIDEO PAGE PLAYBACK\nWhen YouTube refuses a stream (an error with HTTP 403), the page reads the video again with another client (ios, tv, mweb or web) and plays it with that client\'s own user-agent and headers. If none of them works, WAGHA saves the video on the phone and plays the saved file, which takes a little longer to start. That saved copy is only for watching and is removed later.\n\nCHANNEL AND PLAYLIST PAGES\nA channel page has back and the name, then tabs you can tap or swipe between: Home (one big video and a For You list), Videos, Shorts, Live and Playlists. The videos are rows: tap one to watch it, tap its download arrow for the quality sheet. A playlist card opens a page with its own player on top and a fullscreen button, the channel, Download all, an audio-only button, a menu (copy link, open on YouTube) and the playlist\'s videos; tapping a row plays it right there. Download all opens the playlist download sheet: Select all, tick the videos you want (the number is above each title) and tap Download (N). The same sheet opens when you paste a playlist link on the Search tab. Shows and Posts tabs are not shown because WAGHA has no data for them.\n\nDEENY TAB\nA tab next to the Player with four big buttons.\nAzkar: pick a category and the azkar open one at a time. Tap the ring under the text to count: every tap fills one more part of the ring, and when it is full the next azkar opens by itself. Back and Next move by hand.\nQuran: tap Quran, then a surah (or Continue reading) and the mushaf opens as pages: swipe to turn the page, A- and A+ change the text size. The text is the Uthmani text of the Tanzil Project (tanzil.net, CC BY 3.0) with the page breaks of the Madinah mushaf (604 pages), unchanged. The pages are text laid out to fit one screen, not the printed page lines, so lines will not match a printed mushaf exactly. If you have a mushaf PDF, tap Use mushaf page images from a PDF file, pick it, and its pages are shown instead (kept inside WAGHA). This works with the 640-page King Fahd Complex Madinah mushaf PDF (Hafs): its 604 pages open with the standard page numbers and each surah opens on its own page; other PDFs are refused. The same row switches back to the text pages. Azkar and the Quran text work without internet.\nQuran recitation: tap Listen to the recitation, pick a reciter (search by name) and a recording, then tap a surah to listen online; the next surah plays by itself. Download saves one surah, and Download the whole recitation queues all of them (about 1.5 to 2.5 GB, so use Wi-Fi). Downloaded files appear in the Player tab and the Downloads page, named Quran - reciter - number surah. The recitations come from mp3quran.net; it keeps playing with the screen off or the app on the home screen, with notification controls.\nSheikh Al-Shaarawy: the first time WAGHA asks whether to download or watch online. Then you see the official playlists about the Prophet\'s hadiths and counsels, and a button for all the official channel\'s playlists. Watching streams from YouTube (needs internet); downloading opens the pick-and-download sheet with a quality choice, and downloaded videos play offline from the Downloads page.\nKids stories: the same question, then a choice of three Arabic educational channels. The link at the bottom of the tab makes the buttons ask again.\n\nWIDGETS\nHold the home screen, choose Widgets, then WAGHA. Tasbih: tap the widget to count, Next changes the phrase, Reset starts again. Prayer times: shows the place, the time, the next prayer with a live countdown and today\'s five times. Tap the place name to set it: when you add the widget it asks for the location permission and uses your phone location by default, and the place follows you when you travel (the city list is only the fallback if you refuse). Times are worked out on the phone with the Egyptian General Authority of Survey method (Fajr 19.5, Isha 17.5, Asr standard), so they work without internet, but they follow the phone\'s time zone and are not checked against an official timetable.</string>
+     <string name="more_title">Made by Ahmed</string>
+     <string name="more_bio">Hi, I am Ahmed. I build free apps that just work. WAGHA is one of them. More about me soon.</string>
+@@ -1136,5 +1136,38 @@
+     <string name="wn_1560_4">Widgets: glass look by default, with colours, opacity and size you choose.</string>
+     <string name="wn_1560_5">Videos that failed to load now play in YouTube\'s own player inside the app.</string>
+     <string name="wn_1560_6">Launcher shortcuts: long press the app icon for Player, Deeny and Learn.</string>
+-    <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.</string>
++    <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.\n\nBOTTOM BAR\nThe bar under the screen has five places: Download, Downloads, Player, Deeny and More. More opens a glass sheet with Educational, YouTube, Share and Settings, so every label shows in full instead of being cut short.\n\nA VIDEO THAT STAYS LOADING\nIf a video does not start playing within about 12 seconds, WAGHA stops trying and switches the same box to YouTube\'s own player. An Open on YouTube button sits at the bottom left of the video in case even that is refused.\n\nREMINDERS (DEENY TAB)\nTap Reminders in the Deeny tab. Reminder switches it on, Every picks the interval (5, 10, 15, 30, 60 or 120 minutes), Content picks azkar, ayat or both, and Show one now sends one at once so you can see it. The reminder is a normal notification that shows on top for about 10 seconds and then stays in the notification shade; a Dynamic Island is an iPhone feature and phones here do not have one. It needs notifications allowed, and on Honor the battery settings can hold it back: allow notifications and let WAGHA run in the background. Android may deliver it a little late while the phone is asleep.\n\nTHE REMINDER ITSELF\nThe reminder shows with a picture and the gold colour, WAGHA under the dhikr, and a button for another dhikr that swaps in the next one without opening WAGHA. The Look row switches between the media card and a normal notification; the media card registers a media session for about 15 seconds, asks for no audio focus and does not touch what is playing, and Honor may or may not draw it in its capsule. Its shape is decided by Android: the black pill with a progress bar that the player shows belongs to media notifications only, and a reminder is not media.</string>
++    <string name="tab_more">More</string>
++    <string name="wn_1561_1">A video that stays loading now gives up after about 12 seconds and plays in YouTube\'s own player, with an Open on YouTube button on the video.</string>
++    <string name="wn_1561_2">The bottom bar has five clear tabs: Download, Downloads, Player, Deeny and More. More holds Educational, YouTube, Share and Settings, so every label fits.</string>
++    <string name="ws_preview">Preview</string>
++    <string name="ws_pv_tasbih">Subhan Allah</string>
++    <string name="ws_pv_count">33</string>
++    <string name="ws_pv_prayer">Asr</string>
++    <string name="ws_pv_time">3:42 PM</string>
++    <string name="ws_pv_hint">next in 1 h 12 m</string>
++    <string name="wn_1562_1">The widget style screen now shows a live preview at the top, so you see the colours, opacity and size change while you pick them.</string>
++    <string name="deeny_reminder">Reminders</string>
++    <string name="dhikr_note">The reminder arrives as a notification that shows on top for about 10 seconds, then waits in the notification shade. Phones have no Dynamic Island, so it is a normal notification. Android can delay it while the phone sleeps, and Honor\'s battery settings can stop it: allow notifications and let WAGHA run in the background.</string>
++    <string name="dhikr_state">Reminder</string>
++    <string name="dhikr_on">On</string>
++    <string name="dhikr_off">Off</string>
++    <string name="dhikr_interval">Every</string>
++    <string name="dhikr_minutes_value">%1$d minutes</string>
++    <string name="dhikr_content">Content</string>
++    <string name="dhikr_azkar">Azkar</string>
++    <string name="dhikr_ayat">Ayat</string>
++    <string name="dhikr_both">Both</string>
++    <string name="dhikr_try">Show one now</string>
++    <string name="dhikr_done">Done</string>
++    <string name="dhikr_notif_title">Dhikr reminder</string>
++    <string name="dhikr_channel">Dhikr reminders</string>
++    <string name="dhikr_channel_desc">Dhikr and ayah reminders</string>
++    <string name="wn_1563_1">Reminders in the Deeny tab: a dhikr or an ayah every few minutes, even with the app closed, showing on top for about 10 seconds.</string>
++    <string name="dhikr_action_next">Another dhikr</string>
++    <string name="wn_1564_1">The dhikr reminder now looks richer: a picture, the gold colour, WAGHA under the text, and an "another dhikr" button, so you can move to the next one without opening the app.</string>
++    <string name="dhikr_look">Look</string>
++    <string name="dhikr_look_card">Media card</string>
++    <string name="dhikr_look_banner">Normal notification</string>
++    <string name="wn_1564_2">A switch in Reminders: show the reminder in the media card (the same card the player gets), or as a normal notification.</string>
+ </resources>

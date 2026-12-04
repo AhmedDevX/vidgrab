@@ -328,6 +328,12 @@ class YouTubePage(
         web.loadUrl(if (subs) SUBS else HOME)
     }
 
+    /** Open one page (a video's watch page) inside the app's own YouTube tab. */
+    fun openUrl(url: String) {
+        loaded = true
+        web.loadUrl(url)
+    }
+
     /** Load Home the first time the tab is opened. */
     fun ensureLoaded() {
         if (!loaded) open(false)
