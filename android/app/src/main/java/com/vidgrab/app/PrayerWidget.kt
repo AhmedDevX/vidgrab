@@ -17,6 +17,8 @@ import java.util.TimeZone
 class PrayerWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) { refreshLocation(context); refreshAll(context) }
 
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) { refreshAll(context) }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACT_REFRESH) { refreshLocation(context); refreshAll(context) }
@@ -96,22 +98,42 @@ class PrayerWidget : AppWidgetProvider() {
                 next = 0; nextAt = dayTimes(pl, tomorrow)[0]
             }
             val fmt = java.text.SimpleDateFormat("h:mm", java.util.Locale.getDefault())
-            val rv = RemoteViews(ctx.packageName, R.layout.widget_prayer)
-            rv.setTextViewText(R.id.pw_place, pl.name)
-            rv.setTextViewText(R.id.pw_next, ctx.getString(R.string.pr_next, ctx.getString(NAMES[next])))
-            rv.setTextViewText(R.id.pw_left_label, ctx.getString(R.string.pr_left))
-            rv.setChronometerCountDown(R.id.pw_left, true)
-            rv.setChronometer(R.id.pw_left, SystemClock.elapsedRealtime() + (nextAt - now), null, true)
+            val look = WidgetStyle.look(ctx, WidgetStyle.KIND_PRAYER)
             val nameIds = intArrayOf(R.id.pw_n0, R.id.pw_n1, R.id.pw_n2, R.id.pw_n3, R.id.pw_n4)
             val timeIds = intArrayOf(R.id.pw_t0, R.id.pw_t1, R.id.pw_t2, R.id.pw_t3, R.id.pw_t4)
-            for (i in 0 until 5) {
-                rv.setTextViewText(nameIds[i], ctx.getString(NAMES[i]))
-                rv.setTextViewText(timeIds[i], fmt.format(java.util.Date(today[i])))
+            ids.forEach { id ->
+                val rv = RemoteViews(ctx.packageName, R.layout.widget_prayer)
+                rv.setTextViewText(R.id.pw_place, pl.name)
+                rv.setTextViewText(R.id.pw_next, ctx.getString(R.string.pr_next, ctx.getString(NAMES[next])))
+                rv.setTextViewText(R.id.pw_left_label, ctx.getString(R.string.pr_left))
+                rv.setChronometerCountDown(R.id.pw_left, true)
+                rv.setChronometer(R.id.pw_left, SystemClock.elapsedRealtime() + (nextAt - now), null, true)
+                for (i in 0 until 5) {
+                    rv.setTextViewText(nameIds[i], ctx.getString(NAMES[i]))
+                    rv.setTextViewText(timeIds[i], fmt.format(java.util.Date(today[i])))
+                }
+                rv.setOnClickPendingIntent(R.id.pw_place, PendingIntent.getActivity(ctx, 11,
+                    Intent(ctx, PrayerConfigActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                rv.setOnClickPendingIntent(R.id.pw_gear, PendingIntent.getActivity(ctx, 22,
+                    Intent(ctx, WidgetStyleActivity::class.java).putExtra(WidgetStyleActivity.EXTRA_KIND, WidgetStyle.KIND_PRAYER)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                // Colours, opacity and size come from the widget's look; the launcher's size scales the text further.
+                val f = WidgetStyle.sizeFactor(mgr, id, 250f, 140f)
+                WidgetStyle.background(rv, R.id.pw_bg, look)
+                WidgetStyle.text(rv, R.id.pw_place, 13f, f, look, look.text)
+                WidgetStyle.text(rv, R.id.pw_clock, 13f, f, look, look.text)
+                WidgetStyle.text(rv, R.id.pw_next, 20f, f, look, look.accent)
+                WidgetStyle.text(rv, R.id.pw_left, 26f, f, look, look.text)
+                WidgetStyle.text(rv, R.id.pw_left_label, 11f, f, look, (look.text and 0x00FFFFFF) or 0xB3000000.toInt())
+                for (i in 0 until 5) {
+                    WidgetStyle.text(rv, nameIds[i], 11f, f, look, look.accent)
+                    WidgetStyle.text(rv, timeIds[i], 12f, f, look, look.text)
+                }
+                rv.setInt(R.id.pw_gear, "setColorFilter", look.accent)
+                mgr.updateAppWidget(id, rv)
             }
-            rv.setOnClickPendingIntent(R.id.pw_place, PendingIntent.getActivity(ctx, 11,
-                Intent(ctx, PrayerConfigActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-            ids.forEach { mgr.updateAppWidget(it, rv) }
             // Wake the widget again just after the next prayer starts so the name and the countdown move on.
             val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             am.set(AlarmManager.RTC, nextAt + 2000, PendingIntent.getBroadcast(ctx, 12,

@@ -117,9 +117,23 @@ object PlaylistPage {
         val pv = PlayerView(ctx).apply { useController = true; setBackgroundColor(android.graphics.Color.BLACK) }
         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
         val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        var webView: android.webkit.WebView? = null
+        fun dropWeb() {
+            webView?.let { try { playerBox.removeView(it); it.destroy() } catch (_: Exception) {} }
+            webView = null; pv.visibility = View.VISIBLE
+        }
         val inline = WatchPage.Inline(ctx, pv, { state ->
             spin.visibility = if (state == androidx.media3.common.Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-        }) { }
+        }) { _ ->
+            // No stream link played: the YouTube page's own player takes over in the same box instead of a spinner that never ends.
+            spin.visibility = View.GONE
+            val cur = current
+            if (cur != null && webView == null) {
+                pv.visibility = View.GONE
+                val w = WatchPage.embedWeb(ctx, cur); webView = w
+                playerBox.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
+            }
+        }
         playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
         playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
         playerBox.addView(ImageView(ctx).apply {
@@ -143,6 +157,7 @@ object PlaylistPage {
 
         playInline = { item ->
             current = item
+            dropWeb()
             rows.setPlaying(item.url)
             spin.visibility = View.VISIBLE
             PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }
@@ -251,7 +266,7 @@ object PlaylistPage {
         }
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         dlg.setContentView(page)
-        dlg.setOnDismissListener { scope.cancel(); try { inline.release() } catch (_: Exception) {} }
+        dlg.setOnDismissListener { scope.cancel(); try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         dlg.show()
 

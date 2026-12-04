@@ -5,6 +5,8 @@
     android:initialLayout="@layout/widget_prayer"
     android:minWidth="250dp"
     android:minHeight="140dp"
+    android:minResizeWidth="160dp"
+    android:minResizeHeight="90dp"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen" />

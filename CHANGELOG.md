@@ -2,6 +2,21 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.60
+
+- New Learn tab (تعليمي) next to Deeny: languages (English, French, Spanish, German, Italian), programming (C, C++, C#, Python, HTML, CSS, JavaScript, SQL), tajweed, UCMAS for kids, plus Excel and chess. Each one opens a YouTube playlist, online or downloaded.
+- Pictures in the Player tab: view every picture on the phone, set it as wallpaper (home, lock or both) and edit it (rotate, flip, crop, filters, brightness, contrast, colour), saving a copy in Pictures/VidGrab.
+- Mushaf: the PDF can now be downloaded inside the app (640-page Madinah mushaf, about 143 MB) instead of only picked from the phone.
+- Widgets: glass look by default (neutral translucent panel, white text, gold accent), with background, text and accent colours, opacity and size the user picks; the launcher resize works too and the text scales with it.
+- Video playback: a stuck stream attempt is now time-bounded instead of spinning forever, and a video YouTube refuses falls back to YouTube's own embedded player inside the app, with an Open on YouTube button.
+- Launcher shortcuts (long press the app icon): Paste a link, Player, Deeny, Learn.
+- Sheikh Al-Shaarawy playlists now use a fixed playlist id instead of a text rewrite.
+- Guide, What's new and strings updated in English and Arabic.
+
+## v1.5.59
+
+- Channel page tabs: each tab is now one line with its full measured width (full words in English and Arabic, never cut to "Ho / Vi / Sh"); the strip scrolls sideways when wider than the screen.
+
 ## v1.5.58
 
 - Mushaf PDF mode now uses the 640-page King Fahd Complex Madinah PDF (Hafs): the 604 mushaf pages with the standard numbering, no cropping needed. All 114 surah start pages were checked against the page images. Replaces the 569-page edition support.

@@ -161,7 +161,7 @@ class DeenyPage(
         Pl("PLjdstnTfkW8gL4HSHaPuDPOgRZw8dm0O2", "محاضرات عن المصطفى ﷺ"),
         Pl("PLjdstnTfkW8g9WqHG7geFCHGrAbzdxpOV", "حديث الشعراوي"),
         Pl("PLjdstnTfkW8g3zIX3FLwcNSUIA5DjXfwC", "آيات ذكر فيها الرسول عليه السلام"),
-        Pl("PLjdstnTfkW8g_FlAYX_eH5JYPvqMlZpLa".replace("g_FlAYX_eH5JYPvqMlZpLa", "j30UdAvwzvo0MEYXfE5qyZ"), "أفضل أدعية الشيخ الشعراوي"),
+        Pl("PLjdstnTfkW8j30UdAvwzvo0MEYXfE5qyZ", "أفضل أدعية الشيخ الشعراوي"),
     )
     private val moreLists = listOf(
         Pl("PLjdstnTfkW8jtsPFJu0iQmsZjO8YTG2Ly", "لقاء الإيمان"),
@@ -374,6 +374,87 @@ class DeenyPage(
 
     private fun pdfUsable(): Boolean = prefs.getBoolean("quran_use_pdf", false) && pdfFile().exists() && prefs.getInt("quran_pdf_pages", 0) == PDF_PAGES
 
+    /** Tapping the mushaf PDF entry: download the file inside the app, or pick one that is already on the phone. */
+    private fun askPdfSource() {
+        GlassDialog.build(ctx, ctx.getString(R.string.quran_pdf_import), ctx.getString(R.string.quran_pdf_dl_body),
+            ctx.getString(R.string.quran_pdf_dl_yes), { downloadMushaf() },
+            ctx.getString(R.string.quran_pdf_dl_pick), { pickPdf() },
+            positiveIcon = R.drawable.ic_download, negativeIcon = R.drawable.ic_folder).dialog.show()
+    }
+
+    @Volatile private var mushafCancel = false
+
+    /** Downloads the 640-page mushaf PDF (about 143 MB) into the app with a progress window, checks that it opens and has 640 pages, then uses it. */
+    private fun downloadMushaf() {
+        mushafCancel = false
+        val dlg = Dialog(ctx)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dlg.setCancelable(false)
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(px(22), px(22), px(22), px(18))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xD92B221C.toInt(), 0xD91A1411.toInt())).apply {
+                cornerRadius = px(28).toFloat(); setStroke(px(1), 0x55FFFFFF)
+            }
+        }
+        card.addView(TextView(ctx).apply { text = ctx.getString(R.string.quran_pdf_dl_title); textSize = 18f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(ctx)) })
+        val bar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
+        card.addView(bar, LinearLayout.LayoutParams(-1, px(24)).apply { topMargin = px(14) })
+        val status = TextView(ctx).apply { textSize = 14f; setTextColor(Ui.secondaryText(ctx)); text = ctx.getString(R.string.quran_pdf_dl_start) }
+        card.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        card.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.quran_pdf_dl_cancel); textSize = 16f; gravity = Gravity.CENTER; setTextColor(Ui.gold(ctx))
+            setPadding(px(12), px(14), px(12), px(6)); setOnClickListener { mushafCancel = true }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+        dlg.setContentView(card)
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+        Thread {
+            val part = File(ctx.filesDir, "mushaf.pdf.part")
+            var err: String? = null
+            var ok = false
+            try {
+                val c = java.net.URL(MUSHAF_URL).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 20000; c.readTimeout = 30000; c.instanceFollowRedirects = true
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) WAGHA")
+                if (c.responseCode !in 200..299) throw java.io.IOException("HTTP " + c.responseCode)
+                val total = c.contentLengthLong
+                var done = 0L; var lastUi = 0L
+                c.inputStream.use { i -> part.outputStream().use { o ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (mushafCancel) throw java.io.IOException("cancelled")
+                        val n = i.read(buf); if (n < 0) break
+                        o.write(buf, 0, n); done += n
+                        val t = System.currentTimeMillis()
+                        if (t - lastUi > 300) { lastUi = t; val d = done
+                            ui.post {
+                                if (total > 0) { bar.isIndeterminate = false; bar.progress = (d * 1000 / total).toInt() }
+                                status.text = ctx.getString(R.string.quran_pdf_dl_progress, d / 1048576, if (total > 0) total / 1048576 else 0L)
+                            }
+                        }
+                    }
+                } }
+                // A page from the host instead of the file (quota or sign-in page) is not a PDF.
+                val head = ByteArray(5); part.inputStream().use { it.read(head) }
+                if (String(head, Charsets.ISO_8859_1) != "%PDF-") throw java.io.IOException("not a PDF")
+                val dest = File(ctx.filesDir, "mushaf.pdf")
+                dest.delete(); if (!part.renameTo(dest)) throw java.io.IOException("rename")
+                val pfd = ParcelFileDescriptor.open(dest, ParcelFileDescriptor.MODE_READ_ONLY)
+                val r = PdfRenderer(pfd); val n = r.pageCount; r.close(); pfd.close()
+                prefs.edit().putBoolean("quran_use_pdf", n == PDF_PAGES).putInt("quran_pdf_pages", n).apply()
+                if (n != PDF_PAGES) { dest.delete(); throw java.io.IOException("pages $n") }
+                ok = true
+            } catch (e: Throwable) { err = e.message ?: e.javaClass.simpleName; part.delete() }
+            ui.post {
+                dlg.dismiss()
+                val msg = if (ok) ctx.getString(R.string.quran_pdf_ok)
+                    else if (mushafCancel) ctx.getString(R.string.quran_pdf_dl_cancelled)
+                    else ctx.getString(R.string.quran_pdf_dl_failed, err ?: "")
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
     /** Called by the activity after the user picked a PDF: copied into the app, used instead of the text pages. */
     fun onPdfPicked(uri: android.net.Uri) {
         Thread {
@@ -401,7 +482,7 @@ class DeenyPage(
                 val cont = prefs.getInt("quran_page", 1).coerceIn(1, 604)
                 body.addView(row(ctx.getString(R.string.quran_continue, toArabicDigits(cont))) { showReader(d, cont) })
                 body.addView(row(ctx.getString(R.string.quran_listen), 17f) { showReciters() })
-                body.addView(row(ctx.getString(R.string.quran_pdf_import), 15f) { pickPdf() })
+                body.addView(row(ctx.getString(R.string.quran_pdf_import), 15f) { askPdfSource() })
                 if (pdfFile().exists() && prefs.getInt("quran_pdf_pages", 0) == 0) try {
                     val q = ParcelFileDescriptor.open(pdfFile(), ParcelFileDescriptor.MODE_READ_ONLY); val rr = PdfRenderer(q)
                     prefs.edit().putInt("quran_pdf_pages", rr.pageCount).putBoolean("quran_use_pdf", rr.pageCount == PDF_PAGES).apply(); rr.close(); q.close()
@@ -715,6 +796,9 @@ class DeenyPage(
         /** The King Fahd Complex Madinah mushaf PDF (Hafs): 640 pages = 3 cover pages + 604 mushaf pages + 33 pages of indexes. */
         const val PDF_PAGES = 640
         const val PDF_FRONT = 3
+        /** Where the in-app download gets the mushaf PDF (the 640-page King Fahd Complex file, about 143 MB). The link is the file
+         *  Ahmed shared on his Google Drive; see the report about who may host it. */
+        const val MUSHAF_URL = "https://drive.usercontent.google.com/download?id=1NKyAT3GakZAZUaiuD9xQZSMK5AX6l48v&export=download&confirm=t"
         const val SHAARAWY_MODE = "deeny_shaarawy_mode"
         const val KIDS_MODE = "deeny_kids_mode"
         const val SHAARAWY_CHANNEL_ID = "UCijSEIUA72pyzSNOf_lx5ng"

@@ -277,7 +277,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private lateinit var plBtn: Button
     private lateinit var topicBtn: Button
 
-    private enum class HubView { AUDIO, VIDEO, SHORTS, FAVS, ARTISTS, ALBUMS, TOPICS, PLAYLISTS }
+    private enum class HubView { AUDIO, VIDEO, PICTURES, SHORTS, FAVS, ARTISTS, ALBUMS, TOPICS, PLAYLISTS }
     private var hubView = HubView.AUDIO
     private var openKey: String? = null
     private var videoShuffle: List<LibItem>? = null
@@ -727,6 +727,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // classification he asked for: the app sorts the videos and songs into topic folders itself.
             val defsHub = listOf(
                 Triple(HubView.VIDEO, R.string.hub_page_videos, 0), Triple(HubView.AUDIO, R.string.hub_songs, 0),
+                Triple(HubView.PICTURES, R.string.hub_pictures, 0xFFD9A441.toInt()),
                 Triple(HubView.FAVS, R.string.lib_favorites, 0xFFE0708A.toInt()),
                 Triple(HubView.PLAYLISTS, R.string.lib_playlists, 0xFF58B8AC.toInt()),
                 Triple(HubView.TOPICS, R.string.hub_folders, 0xFFA48BE0.toInt()),
@@ -1570,6 +1571,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         showTrash = false
 
         if (hubView == HubView.PLAYLISTS) { renderPlaylists(dp, sub, primary); return }
+        if (hubView == HubView.PICTURES) { renderPictures(dp); return }
         list.removeAllViews()
         empty.visibility = View.GONE
 
@@ -1619,6 +1621,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     rows(videoShuffle ?: video, R.string.lib_empty, true)
                 } else rows(hubOrdered(video, true), R.string.lib_empty, true)
             }
+            HubView.PICTURES -> {}
             HubView.FAVS -> rows(sorted(base.filter { it.kind == FileKind.AUDIO && it.uri.toString() in favs }, Sort.NEWEST), R.string.lib_fav_empty)
             HubView.SHORTS -> {
                 if (!shortsLoading) {
@@ -1665,6 +1668,17 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             HubView.PLAYLISTS -> {}
         }
+    }
+
+    /** Asked by the Pictures section when the picture permission is missing; the activity shows the system prompt and refreshes. */
+    var requestImagePermission: (() -> Unit)? = null
+
+    private fun renderPictures(dp: Float) {
+        list.removeAllViews()
+        empty.visibility = View.GONE
+        shownNow = emptyList()
+        selRemovePl.visibility = View.GONE
+        list.addView(Pictures.panel(context, dp) { requestImagePermission?.invoke() })
     }
 
     private fun renderPlaylists(dp: Float, sub: Int, primary: Int) {

@@ -11,7 +11,11 @@ import android.widget.RemoteViews
 /** Home-screen tasbih: tap the widget to count, the small buttons switch the phrase or start again. */
 class TasbihWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
-        ids.forEach { mgr.updateAppWidget(it, views(context)) }
+        ids.forEach { mgr.updateAppWidget(it, views(context, mgr, it)) }
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) {
+        mgr.updateAppWidget(id, views(context, mgr, id))
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -25,10 +29,10 @@ class TasbihWidget : AppWidgetProvider() {
         }
         val mgr = AppWidgetManager.getInstance(context)
         val ids = mgr.getAppWidgetIds(ComponentName(context, TasbihWidget::class.java))
-        ids.forEach { mgr.updateAppWidget(it, views(context)) }
+        ids.forEach { mgr.updateAppWidget(it, views(context, mgr, it)) }
     }
 
-    private fun views(ctx: Context): RemoteViews {
+    fun views(ctx: Context, mgr: AppWidgetManager, id: Int): RemoteViews {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rv = RemoteViews(ctx.packageName, R.layout.widget_tasbih)
         rv.setTextViewText(R.id.tw_phrase, PHRASES[p.getInt("idx", 0).coerceIn(0, PHRASES.size - 1)])
@@ -36,6 +40,19 @@ class TasbihWidget : AppWidgetProvider() {
         rv.setOnClickPendingIntent(R.id.tw_root, pi(ctx, ACT_TAP, 1))
         rv.setOnClickPendingIntent(R.id.tw_next, pi(ctx, ACT_NEXT, 2))
         rv.setOnClickPendingIntent(R.id.tw_reset, pi(ctx, ACT_RESET, 3))
+        rv.setOnClickPendingIntent(R.id.tw_gear, PendingIntent.getActivity(ctx, 21,
+            Intent(ctx, WidgetStyleActivity::class.java).putExtra(WidgetStyleActivity.EXTRA_KIND, WidgetStyle.KIND_TASBIH)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        // Colours, opacity and size come from the widget's look; the launcher's size scales the text further.
+        val look = WidgetStyle.look(ctx, WidgetStyle.KIND_TASBIH)
+        val f = WidgetStyle.sizeFactor(mgr, id, 180f, 110f)
+        WidgetStyle.background(rv, R.id.tw_bg, look)
+        WidgetStyle.text(rv, R.id.tw_phrase, 20f, f, look, look.accent)
+        WidgetStyle.text(rv, R.id.tw_count, 38f, f, look, look.text)
+        WidgetStyle.text(rv, R.id.tw_next, 14f, f, look, look.text)
+        WidgetStyle.text(rv, R.id.tw_reset, 14f, f, look, look.text)
+        rv.setInt(R.id.tw_gear, "setColorFilter", look.accent)
         return rv
     }
 
@@ -44,6 +61,15 @@ class TasbihWidget : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     companion object {
+        /** Redraws every tasbih widget (after the look changed). */
+        fun refreshAll(ctx: Context) {
+            val mgr = AppWidgetManager.getInstance(ctx)
+            val ids = mgr.getAppWidgetIds(ComponentName(ctx, TasbihWidget::class.java))
+            if (ids.isEmpty()) return
+            val w = TasbihWidget()
+            ids.forEach { mgr.updateAppWidget(it, w.views(ctx, mgr, it)) }
+        }
+
         const val PREFS = "wagha_tasbih"
         const val ACT_TAP = "com.vidgrab.app.TASBIH_TAP"
         const val ACT_NEXT = "com.vidgrab.app.TASBIH_NEXT"

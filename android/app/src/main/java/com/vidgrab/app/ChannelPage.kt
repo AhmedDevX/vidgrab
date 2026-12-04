@@ -106,6 +106,9 @@ object ChannelPage {
             val t = TextView(ctx).apply {
                 text = ctx.getString(r); textSize = 15f; paint.isFakeBoldText = true
                 setTextColor(Ui.secondaryText(ctx))
+                // one line, never wrapped or clipped: the width is the measured width of the whole word
+                maxLines = 1; setHorizontallyScrolling(true); ellipsize = null; includeFontPadding = false
+                layoutParams = LinearLayout.LayoutParams(Math.ceil(paint.measureText(text.toString()).toDouble()).toInt() + px(4), LinearLayout.LayoutParams.WRAP_CONTENT)
             }
             val line = View(ctx).apply {
                 background = GradientDrawable().apply { cornerRadius = px(2).toFloat(); setColor(gold) }

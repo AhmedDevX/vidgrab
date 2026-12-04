@@ -43,6 +43,10 @@ import kotlin.coroutines.resume
 class MainActivity : AppCompatActivity() {
 
     companion object {
+        /** Launcher shortcuts send this action with the tab index in [OPEN_TAB_EXTRA]. */
+        const val OPEN_TAB_ACTION = "com.vidgrab.app.OPEN_TAB"
+        const val OPEN_TAB_EXTRA = "tab"
+
         private const val GITHUB_URL = "https://github.com/AhmedDevX"
         private const val FACEBOOK_URL = "https://www.facebook.com/share/1Bf8gwKPaJ/"
         private const val WHATSAPP_URL = "https://wa.me/201280443768"
@@ -133,6 +137,8 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     /** The optional "show every song and video on the phone" switch needs the media permission first. */
+    private val imagesPermission =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { playerHub?.refresh() }
     private val mediaPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val ok = result.isNotEmpty() && result.values.all { it }
@@ -526,6 +532,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var browser: BrowserPage? = null
+
     private var youtube: YouTubePage? = null
 
     private fun setupBrowser() {
@@ -566,7 +573,7 @@ class MainActivity : AppCompatActivity() {
         }
         val onSendOrReceive = findViewById<View>(R.id.pageSend).visibility == View.VISIBLE ||
             findViewById<View>(R.id.pageReceive).visibility == View.VISIBLE
-        if (onSendOrReceive) { navBar.select(5); return }   // back to the Share hub
+        if (onSendOrReceive) { navBar.select(6); return }   // back to the Share hub
         val onYoutube = findViewById<View>(R.id.pageYoutube).visibility == View.VISIBLE
         if (onYoutube && youtube?.onBack() == true) return
         if (findViewById<View>(R.id.pagePlayer).visibility == View.VISIBLE && playerHub?.onBack() == true) return
@@ -847,9 +854,10 @@ class MainActivity : AppCompatActivity() {
             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
             2 -> { showOnly(tabPages[2], 2, !fromPager); afterSlide(fromPager) { playerHub?.refresh() } }
             3 -> showOnly(tabPages[3], 3, !fromPager)
-            4 -> { showOnly(tabPages[4], 4, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
-            5 -> showOnly(tabPages[5], 5, !fromPager)
-            else -> showOnly(tabPages[6], 6, !fromPager)
+            4 -> showOnly(tabPages[4], 4, !fromPager)
+            5 -> { showOnly(tabPages[5], 5, !fromPager); afterSlide(fromPager) { openYoutubeTab() } }
+            6 -> showOnly(tabPages[6], 6, !fromPager)
+            else -> showOnly(tabPages[7], 7, !fromPager)
         }
     }
 
@@ -935,10 +943,11 @@ class MainActivity : AppCompatActivity() {
         val pagePlayer = findViewById<View>(R.id.pagePlayer)
         val pageYoutube = findViewById<View>(R.id.pageYoutube)
         val pageDeeny = findViewById<View>(R.id.pageDeeny)
-        allPages = listOf(pageDownload, pageLibrary, pagePlayer, pageDeeny, pageYoutube, findViewById(R.id.pageBrowse),
+        val pageEdu = findViewById<View>(R.id.pageEdu)
+        allPages = listOf(pageDownload, pageLibrary, pagePlayer, pageDeeny, pageEdu, pageYoutube, findViewById(R.id.pageBrowse),
             findViewById(R.id.pageSend), findViewById(R.id.pageReceive), pageSettings, pageShare)
-        // Bottom-bar order: Download (paste a link), Downloads, Player, Deeny, YouTube, Share, Settings.
-        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageDeeny, pageYoutube, pageShare, pageSettings)
+        // Bottom-bar order: Download (paste a link), Downloads, Player, Deeny, Educational, YouTube, Share, Settings.
+        tabPages = listOf(pageDownload, pageLibrary, pagePlayer, pageDeeny, pageEdu, pageYoutube, pageShare, pageSettings)
         // The YouTube page is built the first time its tab opens (see youtubePage): creating a WebView while the
         // app starts would let a broken or disabled WebView close the app before anything is on screen.
         val lib = try { LibraryPage(this).also { it.build() } } catch (e: Throwable) {
@@ -956,6 +965,7 @@ class MainActivity : AppCompatActivity() {
             it.build()
         } } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
         playerHub = hubPage
+        hubPage?.requestImagePermission = { imagesPermission.launch(Pictures.permission()) }
         hubPage?.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
         findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage?.root ?: failedPage())
         val deeny: DeenyPage? = try {
@@ -966,12 +976,17 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
         deenyPage = deeny
         findViewById<android.widget.FrameLayout>(R.id.pageDeeny).addView(deeny?.root ?: failedPage())
-        // Seven tabs: Deeny sits next to the Player, YouTube keeps its place after it.
+        val edu: EduPage? = try {
+            EduPage(this, prefs, { url, title, mode -> deenyPlaylist(url, title, mode) }).also { it.build() }
+        } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e); null }
+        findViewById<android.widget.FrameLayout>(R.id.pageEdu).addView(edu?.root ?: failedPage())
+        // Eight tabs: Deeny sits next to the Player, Educational next to Deeny, YouTube keeps its place after them.
         navBar = NavBar(this, listOf(
             NavBar.Item(R.id.nav_download, R.drawable.ic_download, R.string.tab_download),
             NavBar.Item(R.id.nav_library, R.drawable.ic_folder, R.string.tab_library),
             NavBar.Item(R.id.nav_player, R.drawable.ic_play, R.string.tab_player),
             NavBar.Item(R.id.nav_deeny, R.drawable.ic_deeny, R.string.tab_deeny),
+            NavBar.Item(R.id.nav_edu, R.drawable.ic_edu, R.string.tab_edu),
             NavBar.Item(R.id.nav_youtube, R.drawable.ic_youtube, R.string.dl_tab_youtube),
             NavBar.Item(R.id.nav_send, R.drawable.ic_share, R.string.tab_share),
             NavBar.Item(R.id.nav_settings, R.drawable.ic_gear, R.string.tab_settings),
@@ -982,7 +997,7 @@ class MainActivity : AppCompatActivity() {
         // normal entry through the bottom bar so highlight and page logic stay in one place.
         pagerHost = findViewById<PagerHost>(R.id.mainHost).also { host ->
             host.pages = tabPages
-            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 4 && youtube?.webCanScroll(p) == true) }
+            host.innerHandles = { idx, p -> (idx == 2 && playerHub?.hubHasNeighbor(p) == true) || (idx == 5 && youtube?.webCanScroll(p) == true) }
             host.onSettle = { target -> pagerSettling = true; navBar.select(target); pagerSettling = false }
         }
         buildMiniBar()
@@ -2167,7 +2182,7 @@ class MainActivity : AppCompatActivity() {
         val parts = GlassDialog.build(this, getString(R.string.help_title), null,
             getString(R.string.help_close), null, null, null, badge = R.drawable.ic_compass, positiveIcon = R.drawable.ic_check)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (block in (getString(R.string.help_body) + "\n\n" + getString(R.string.help_body_2)).split("\n\n")) {
+        for (block in (getString(R.string.help_body) + "\n\n" + getString(R.string.help_body_2) + "\n\n" + getString(R.string.help_body_3)).split("\n\n")) {
             val head = block.substringBefore('\n').trim()
             val text = block.substringAfter('\n', "").trim()
             if (head.isEmpty()) continue
@@ -2202,7 +2217,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWelcome() {
         GlassDialog.build(this, getString(R.string.welcome_title), getString(R.string.welcome_body),
             getString(R.string.welcome_open_help), {
-                navBar.select(6)   // Settings tab, where the Help card lives
+                navBar.select(7)   // Settings tab, where the Help card lives
                 showHelp()
             }, getString(R.string.welcome_close), null, badge = R.drawable.ic_bolt, positiveIcon = R.drawable.ic_check).dialog.show()
     }
@@ -2210,6 +2225,12 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------- download
 
     private fun handleIntent(intent: Intent?) {
+        // A launcher shortcut (long press the app icon): open the tab it names.
+        if (intent?.action == OPEN_TAB_ACTION) {
+            val tab = intent.getIntExtra(OPEN_TAB_EXTRA, -1)
+            if (tab in 0..7 && ::navBar.isInitialized) android.os.Handler(android.os.Looper.getMainLooper()).post { navBar.select(tab) }
+            return
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
                 urlRegex.find(text)?.let { urlInput.setText(it.value) }

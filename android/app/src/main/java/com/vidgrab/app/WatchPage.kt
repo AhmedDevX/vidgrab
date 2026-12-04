@@ -47,6 +47,16 @@ object WatchPage {
         Way("web", false, "web"),
     )
 
+    /** Runs [block] (a yt-dlp call) and stops that yt-dlp process when it has not finished after [ms]. Without a limit a client that
+     *  never answers leaves the video page on its spinner forever; with it the next client is tried and the last error is shown. */
+    private fun <T> bounded(pid: String, ms: Long, block: () -> T): T {
+        val killer = Thread {
+            try { Thread.sleep(ms); YoutubeDL.getInstance().destroyProcessById(pid) } catch (_: InterruptedException) {}
+        }
+        killer.isDaemon = true; killer.start()
+        try { return block() } finally { killer.interrupt() }
+    }
+
     /** The link's info JSON for one way of reading it. The saved one is used only for the default way (the quality sheet
      *  and the prefetch save it), because the download path reuses it and must never get a client experiment. */
     private fun readInfo(ctx: Context, url: String, way: Way, useCache: Boolean): String {
@@ -63,7 +73,8 @@ object WatchPage {
         else if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
         req.addOption("--no-playlist"); req.addOption("--dump-json"); req.addOption("--no-warnings")
         req.addOption("--socket-timeout", "15")
-        val raw = YoutubeDL.getInstance().execute(req, null, null).out
+        val pid = "wi" + System.nanoTime()
+        val raw = bounded(pid, 40_000L) { YoutubeDL.getInstance().execute(req, pid, null).out }
         val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") } ?: throw IllegalStateException("No info")
         if (way.client == null) InfoCache.save(ctx, url, line, fast)
         return line
@@ -118,9 +129,42 @@ object WatchPage {
         req.addOption("--socket-timeout", "20")
         req.addOption("--retries", "2")
         req.addOption("-o", "$tag.%(ext)s".let { File(dir, it).absolutePath })
-        YoutubeDL.getInstance().execute(req, null, null)
+        val pid = "ws" + System.nanoTime()
+        bounded(pid, 150_000L) { YoutubeDL.getInstance().execute(req, pid, null) }
         return dir.listFiles()?.filter { it.name.startsWith("$tag.") && !it.name.endsWith(".part") && it.length() > 4096 }
             ?.maxByOrNull { it.length() }
+    }
+
+
+    /** The YouTube page's own player in a WebView, used when no stream link could be read (YouTube often refuses the link reader with a
+     *  "confirm you are not a bot" answer). It is the same mechanism the YouTube tab already uses, so it needs no stream link. */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    fun embedWeb(ctx: Context, item: FeedItem): android.webkit.WebView {
+        val id = Regex("(?:v=|/shorts/|youtu\\.be/|/embed/)([A-Za-z0-9_-]{11})").find(item.url)?.groupValues?.get(1)
+            ?: item.id.takeIf { it.length == 11 } ?: ""
+        val web = android.webkit.WebView(ctx)
+        web.setBackgroundColor(Color.BLACK)
+        web.settings.apply {
+            javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false
+            userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s"), "")
+        }
+        web.webChromeClient = android.webkit.WebChromeClient()
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                val h = request.url.host ?: ""
+                return !(h.endsWith("youtube.com") || h.endsWith("youtube-nocookie.com") || h.endsWith("google.com") || h.endsWith("gstatic.com") || h.endsWith("ytimg.com"))
+            }
+        }
+        val html = "<html><body style='margin:0;background:#000'><iframe width='100%' height='100%' style='position:absolute;inset:0;border:0' " +
+            "src='https://www.youtube.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1' " +
+            "allow='autoplay; encrypted-media; picture-in-picture; fullscreen' allowfullscreen></iframe></body></html>"
+        web.loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
+        return web
+    }
+
+    /** The video's watch page opened in the YouTube app or the browser. */
+    fun openOnYoutube(ctx: Context, item: FeedItem) {
+        try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(item.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
     }
 
     /** The playlist page's own player: the same client chain, drawn inside a PlayerView instead of a dialog. */
@@ -137,16 +181,17 @@ object WatchPage {
         private var lastErr = ""
         private var busy = false
         private var url: String? = null
+        private var t0 = 0L
 
         fun play(target: String) {
-            url = target; wayIdx = 0; cands = emptyList(); busy = false; lastErr = ""
+            url = target; t0 = System.currentTimeMillis(); wayIdx = 0; cands = emptyList(); busy = false; lastErr = ""
             resolve()
         }
 
         private fun resolve() {
             val target = url ?: return
             if (busy) return
-            val way = WAYS.getOrNull(wayIdx) ?: run { onFail(lastErr); return }
+            val way = (if (System.currentTimeMillis() - t0 > 45_000L) null else WAYS.getOrNull(wayIdx)) ?: run { onFail(lastErr); return }
             busy = true
             scope.launch {
                 var err: String? = null
@@ -270,17 +315,24 @@ object WatchPage {
             p.setMediaSource(src); p.prepare(); p.playWhenReady = true
         }
 
+        var t0 = System.currentTimeMillis()
+        var webView: android.webkit.WebView? = null
+        lateinit var openYt: TextView
+        fun webPlay() {
+            // No stream link could be read or played: the YouTube page's own player takes over inside the same box.
+            try { player?.release() } catch (_: Exception) {}
+            player = null; pv.player = null
+            spin.visibility = View.GONE; msg.visibility = View.GONE; pv.visibility = View.GONE
+            val w = WatchPage.embedWeb(ctx, item)
+            webView = w
+            stage.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
+            openYt.visibility = View.VISIBLE
+        }
+
         nextWay = {
             wayIdx++
-            if (wayIdx < WAYS.size) load() else {
-                // No client's stream played: save the video and play the saved file.
-                msg.text = ctx.getString(R.string.watch_preparing); msg.visibility = View.VISIBLE
-                spin.visibility = View.VISIBLE
-                scope.launch {
-                    val f = withContext(Dispatchers.IO) { try { saveLocally(ctx, item.url) } catch (_: Exception) { null } }
-                    if (f == null) fail(lastErr) else { msg.visibility = View.GONE; playFile(f) }
-                }
-            }
+            // Every client is tried only for a short time; after about 45 seconds, or when all failed, the YouTube page's own player is used.
+            if (wayIdx < WAYS.size && System.currentTimeMillis() - t0 < 45_000L) load() else webPlay()
         }
 
         load = load@{
@@ -322,9 +374,11 @@ object WatchPage {
             }
             isClickable = true; setOnClickListener { go() }
         }
+        openYt = btn(ctx.getString(R.string.watch_open_yt), false) { openOnYoutube(ctx, item) }.also { it.visibility = View.GONE }
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(btn(ctx.getString(R.string.watch_download), true) { onDownload(item) }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
+            addView(openYt, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(8) })
             addView(btn(ctx.getString(R.string.watch_close), false) { dlg.dismiss() }, LinearLayout.LayoutParams(0, px(48), 1f))
         }
         val col = LinearLayout(ctx).apply {
@@ -343,6 +397,7 @@ object WatchPage {
             scope.cancel()
             try { player?.release() } catch (_: Exception) {}
             player = null; pv.player = null
+            try { webView?.destroy() } catch (_: Exception) {}
             onClosed?.invoke()
         }
         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
