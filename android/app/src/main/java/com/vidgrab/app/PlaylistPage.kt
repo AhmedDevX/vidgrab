@@ -114,7 +114,7 @@ object PlaylistPage {
         val rows = VideoRows(ctx, onOpen = { item -> playInline(item) }, onDownload = { item -> onDownload(item) })
 
         // ---- the page's own player
-        val pv = PlayerView(ctx).apply { useController = true; setBackgroundColor(android.graphics.Color.BLACK) }
+        val pv = PlayerView(ctx).apply { useController = false; setBackgroundColor(android.graphics.Color.BLACK) }
         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
         val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         var webView: android.webkit.WebView? = null
@@ -156,6 +156,8 @@ object PlaylistPage {
             }
         }
         playerBox.addView(pv, FrameLayout.LayoutParams(-1, -1))
+        val controls = GlassControls(ctx) { pv.player }
+        playerBox.addView(controls.view, FrameLayout.LayoutParams(-1, -1))
         playerBox.addView(pillRow, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.BOTTOM).apply { setMargins(px(10), 0, 0, px(10)) })
         playerBox.addView(spin, FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER))
         playerBox.addView(ImageView(ctx).apply {
@@ -288,7 +290,7 @@ object PlaylistPage {
         }
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         dlg.setContentView(page)
-        dlg.setOnDismissListener { scope.cancel(); try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
+        dlg.setOnDismissListener { scope.cancel(); try { controls.release() } catch (_: Exception) {}; try { inline.release() } catch (_: Exception) {}; try { webView?.destroy() } catch (_: Exception) {} }
         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         dlg.show()
 

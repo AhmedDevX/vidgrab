@@ -279,7 +279,7 @@ object WatchPage {
         fun px(n: Int) = (n * dp).toInt()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         var player: ExoPlayer? = null
-        val pv = PlayerView(ctx).apply { useController = true; setBackgroundColor(Color.BLACK) }
+        val pv = PlayerView(ctx).apply { useController = false; setBackgroundColor(Color.BLACK) }
         val spin = ProgressBar(ctx)
         val msg = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER; visibility = View.GONE; setPadding(px(16), 0, px(16), 0) }
         val stage = FrameLayout(ctx).apply {
@@ -288,6 +288,8 @@ object WatchPage {
             addView(spin, FrameLayout.LayoutParams(px(40), px(40), Gravity.CENTER))
             addView(msg, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         }
+        val controls = GlassControls(ctx) { pv.player }
+        stage.addView(controls.view, 1, FrameLayout.LayoutParams(-1, -1))
         fun fail(why: String?) {
             spin.visibility = View.GONE
             msg.text = ctx.getString(R.string.watch_failed) + (if (why.isNullOrBlank()) "" else "\n" + why.take(400))
@@ -443,6 +445,7 @@ object WatchPage {
         }
         dlg.setContentView(col)
         dlg.setOnDismissListener {
+            try { controls.release() } catch (_: Exception) {}
             scope.cancel()
             try { player?.release() } catch (_: Exception) {}
             player = null; pv.player = null

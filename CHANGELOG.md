@@ -2,6 +2,10 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.66
+
+- The in-app video player has its own glass controls: a gold play button, glass circles for 10 seconds back and forward, and a glass bar with the times and the seek bar. They hide by themselves while the video plays, and a tap on the video brings them back.
+
 ## v1.5.65
 
 - When a video cannot play in the player, a new button opens the same video in WAGHA's own YouTube tab, so it still plays inside the app. The "Open on YouTube" button stays as the last option.
