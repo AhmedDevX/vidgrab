@@ -2,6 +2,11 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.79
+
+- Fix: a download from a site that does not say how long it will take sat at 0.0% for the whole download while the file was arriving, and the size under it kept dropping back. A Pinterest link, and any other HLS download, was affected. The bundled downloader only reports a percentage on a line that also carries a time left, and an HLS line carries Unknown instead, so the app showed zero for the whole run. WAGHA reads the percentage from the download line itself now, and keeps the highest percentage of the file in hand, so the bar only moves forward.
+- The size of an HLS download is shown with a tilde in front of it, because the site only estimates it, and the bar starts from zero again when the sound is fetched after the video.
+
 ## v1.5.78
 
 - A video that has more than one audio track now downloads the video's own sound. YouTube gives a video several tracks: the original and automatic dubs of it, and every track of one video shares the same format id. The download used to take whichever track the downloader ranked first, so an Arabic video could be saved with its English automatic dub while the site played the Arabic. WAGHA now keeps each track's language, name and whether it is a dub from the player's own answer, and takes the original first, then the track in the phone's language, then the one the site marks default.

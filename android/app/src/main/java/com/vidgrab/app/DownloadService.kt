@@ -66,6 +66,8 @@ class DownloadService : Service() {
         @Volatile var subsNote = ""
         @Volatile var curPhase = 0
         @Volatile var percent = 0f
+        /** Highest percentage shown in the current yt-dlp file pass: an estimated HLS total must not walk the bar back. */
+        @Volatile var pctFloor = 0f
         @Volatile var detail = ""
         @Volatile var perKbps = 0
         @Volatile var paused = false
@@ -314,8 +316,8 @@ class DownloadService : Service() {
     }
 
     /** "12.3 MB / 27 MB  ·  1.2 MB/s  ·  00:12 left" from yt-dlp's progress line; empty when the line has no numbers. */
-    private fun detailFrom(line: String): String? {
-        val st = DlStats.parse(line) ?: return null
+    private fun detailFrom(st: DlStats.Stats?): String? {
+        if (st == null) return null
         val bytes = if (st.done != null && st.total != null) "${st.done} / ${st.total}" else null
         val s = listOfNotNull(
             bytes,
@@ -494,7 +496,21 @@ class DownloadService : Service() {
             var lastUiAt = 0L
             var lastUiPhase = -1
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
-                val pct = if (progress < 0) 0f else progress
+                // The bundled reader only recognises a percentage on a line that carries a real ETA ("ETA 00:12").
+                // An HLS download prints "ETA Unknown" instead, so it reports -1 for the whole run and the bar would
+                // sit at 0.0% while the bytes arrive. Fall back to our own parse of the same line.
+                val stats = DlStats.parse(line)
+                val ownPct = stats?.pct?.toFloat()
+                val raw = when {
+                    progress >= 0f -> progress
+                    ownPct != null -> ownPct
+                    else -> job.percent
+                }
+                // A new "Destination:" line means yt-dlp started the next file (the audio pass after the video one),
+                // so the bar starts again from zero there; inside one pass it only moves forward, because an
+                // estimated HLS total makes yt-dlp's own percentage jump backwards.
+                if (line.contains("Destination:")) job.pctFloor = 0f
+                val pct = if (raw > job.pctFloor) raw.also { job.pctFloor = raw } else job.pctFloor
                 // Raw yt-dlp lines are never shown: they only pick a friendly phase and feed the subtitle result.
                 if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
                 // Timeline: every line until the bytes start, plus a few after; the progress counter is not logged line by line.
@@ -505,7 +521,7 @@ class DownloadService : Service() {
                 val phaseBefore = lastUiPhase
                 job.percent = pct
                 if (pct > 0f && job.tFirst == 0L) { job.tFirst = android.os.SystemClock.elapsedRealtime(); DlTiming.mark(job, "FIRST BYTES (progress above 0%)") }
-                detailFrom(line)?.let { job.detail = it }
+                detailFrom(stats)?.let { job.detail = it }
                 // yt-dlp prints many progress lines per second. Rebuilding the notification for each one (and posting to the
                 // screen) slows the reader that yt-dlp's output waits on, so the display is refreshed about 4 times a second.
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -623,7 +639,7 @@ class DownloadService : Service() {
                                 // A direct link that was refused or has expired is dropped so it is never handed out again.
                                 if (playerFile != null) { YtFast.forget(url); playerFile = null }
                                 infoFile = null; InfoCache.drop(this, url)
-                                job.curPhase = 0; job.percent = 0f; publish()
+                                job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; publish()
                                 continue
                             }
                             if (fast && room) {
@@ -634,7 +650,7 @@ class DownloadService : Service() {
                             if (clientIdx < Engine.FALLBACK_CLIENTS.size && room) {
                                 client = Engine.FALLBACK_CLIENTS[clientIdx++]
                                 fast = false
-                                job.curPhase = 0; job.percent = 0f
+                                job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
                                 job.detail = getString(R.string.dl_detail_client, client)
                                 publish()
                                 continue
@@ -697,7 +713,7 @@ class DownloadService : Service() {
                     raw0.contains("403")) throw first
                 job.nightlyTried = true
                 Engine.markNightlyTried(this)
-                job.curPhase = 0; job.percent = 0f
+                job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
                 job.detail = getString(R.string.dl_detail_update)
                 publish()
                 try {
@@ -722,7 +738,7 @@ class DownloadService : Service() {
                 if (srts.isEmpty() && !job.cancelled()) {
                     // The video came without subtitles. Try once more for the subtitles alone, with a fresh read of the link
                     // (the saved read may have old subtitle links), and keep what yt-dlp says about why it failed.
-                    job.curPhase = 3; job.percent = 0f; publish()
+                    job.curPhase = 3; job.percent = 0f; job.pctFloor = 0f; publish()
                     // Step 1: read the subtitle straight from the saved link info (one small request, short timeouts).
                     // Step 2: only when that was not a rate limit, a second yt-dlp run for the subtitles alone.
                     var directCode = 0
@@ -862,6 +878,7 @@ class DownloadService : Service() {
         val lastUiAt = java.util.concurrent.atomic.AtomicLong(0)
         job.curPhase = 1
         job.percent = 0f
+        job.pctFloor = 0f
         job.detail = getString(R.string.fast_dl_start)
         publish()
         // One update per 250 ms for all the connections together. The byte count comes from several threads, so the
@@ -923,7 +940,7 @@ class DownloadService : Service() {
         val bad = failure.get()
         if (bad != null) {
             dir.deleteRecursively()
-            job.curPhase = 0; job.percent = 0f; job.detail = ""
+            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
             if (job.cancelled()) throw FastDl.Fail("cancelled")
             DlTiming.mark(job, "fastdl fell back: " + (bad.message ?: bad.toString()).take(140))
             return null
@@ -946,7 +963,7 @@ class DownloadService : Service() {
         dir.deleteRecursively()
         if (!ok || out.length() <= 0) {
             out.delete()
-            job.curPhase = 0; job.percent = 0f; job.detail = ""
+            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
             DlTiming.mark(job, "fastdl fell back: join failed")
             return null
         }

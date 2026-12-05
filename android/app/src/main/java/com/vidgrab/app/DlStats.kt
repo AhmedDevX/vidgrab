@@ -3,7 +3,8 @@ package com.vidgrab.app
 /** Reads size, speed and time left out of a yt-dlp progress line such as
  *  "[download]  45.2% of   27.00MiB at    1.20MiB/s ETA 00:12". Pure (no Android classes). */
 object DlStats {
-    class Stats(val done: String?, val total: String?, val speed: String?, val eta: String?)
+    /** pct is the percentage the line itself reported, for callers whose own progress source came up empty. */
+    class Stats(val done: String?, val total: String?, val speed: String?, val eta: String?, val pct: Double)
 
     private val RX = Regex("""(\d+(?:\.\d+)?)%\s+of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)(?:\s+at\s+([\d.]+)\s*([KMGT]?i?B)/s)?(?:\s+ETA\s+([\d:]+))?""")
 
@@ -18,7 +19,9 @@ object DlStats {
         val u = unit(m.groupValues[3])
         val speed = if (m.groupValues[4].isNotEmpty()) fmt(m.groupValues[4].toDouble()) + " " + unit(m.groupValues[5]) + "/s" else null
         val eta = m.groupValues[6].ifEmpty { null }
-        return Stats(fmt(total * pct / 100.0) + " " + u, fmt(total) + " " + u, speed, eta)
+        // yt-dlp marks a size it only estimated (HLS, live) with a tilde; keep the mark so an estimate is not read as exact.
+        val approx = m.value.contains('~')
+        return Stats(fmt(total * pct / 100.0) + " " + u, (if (approx) "~" else "") + fmt(total) + " " + u, speed, eta, pct)
     }
 
     fun bytes(n: Long): String = when {
