@@ -24,9 +24,11 @@ object ProgressText {
         val l = line.lowercase()
         return when {
             "[merger]" in l || "merging formats" in l -> 2
-            "[embedsubtitle]" in l || "[subtitlesconvertor]" in l || "subtitles" in l && "[info]" in l -> 3
+            // Only when the user asked for subtitles; a normal download no longer writes any.
+            "[embedsubtitle]" in l || "[subtitlesconvertor]" in l -> 3
             "[extractaudio]" in l || "[fixup" in l || "[metadata]" in l || "[movefiles]" in l || "[thumbnailsconvertor]" in l -> 4
-            percent > 0f && current < 2 -> 1
+            // "Downloading" from the first byte written, not "Preparing" until a percentage shows up.
+            "[download]" in l || percent > 0f -> if (current < 2) 1 else null
             else -> null
         }
     }

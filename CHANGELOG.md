@@ -2,6 +2,13 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.74
+
+- Downloads are no longer one connection per stream. The video and the audio are fetched at the same time, each over several HTTP range connections at once, then joined into one MP4 on the phone without re-encoding (FastDl). A single connection is easy to throttle, which is what made a download wait before the first byte and then crawl. It is on by default and can be switched off in Settings > Speed; when it cannot finish (an expired link, a stream the phone cannot join) the download continues with yt-dlp and the reason is written to wagha-timing.txt.
+- The download screen says Downloading from the first byte, shows the total size of the video plus the audio, and the real speed, instead of sitting on "Preparing" with one finished stream's size and no speed.
+- Subtitles are out of the normal download: a video is saved as video and sound only, and a song as sound only. Subtitles can be added later to any saved video from its file menu (Download subtitles) or from CC in the player, in Arabic or English when the site has them, without downloading the video again. Settings > Subtitles keeps the automatic choice off unless it is turned on.
+- A playlist video opens straight in WAGHA's own YouTube tab and Back returns to the playlist page. The page's own player is stopped before the tab opens, so no sound is left playing behind it.
+
 ## v1.5.68
 
 - The glass controls come back when they should: a tap on the picture brings them back after they fade out, and they return by themselves when the app's own player is used again after the embedded YouTube player took the box.

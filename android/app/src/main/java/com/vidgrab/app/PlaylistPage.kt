@@ -209,11 +209,19 @@ object PlaylistPage {
         var info: PlaylistData.Info? = null
         var current: FeedItem? = null
         lateinit var playInline: (FeedItem) -> Unit
+        // Stops the page's own player (inline or the web view) before anything else takes the screen, so no sound
+        // keeps playing under a hidden box when the video opens in its own tab.
+        lateinit var stopPagePlayer: () -> Unit
         // Tapping a video opens it in WAGHA's own YouTube tab, the way YouTube opens inside the app. The embedded
         // player is not used for this any more: YouTube refuses it with error 152-4 on the phone.
         val rows = VideoRows(ctx, onOpen = { item ->
+            // Tapping a video: stop this page's player, close the page, then open WAGHA's own YouTube tab. Back
+            // from the tab lands on the playlist page again instead of a page still playing the old video.
+            try { stopPagePlayer() } catch (_: Exception) {}
             try { dlg.dismiss() } catch (_: Exception) {}
-            WatchPage.openInApp(ctx, item)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { WatchPage.openInApp(ctx, item) } catch (_: Exception) {}
+            }, 150)
         }, onDownload = { item -> onDownload(item) })
 
         // ---- the page's own player
@@ -296,6 +304,13 @@ object PlaylistPage {
             spin.visibility = View.VISIBLE
             PlaybackBridge.player?.let { try { it.pause() } catch (_: Exception) {} }
             inline.play(item.url)
+        }
+        stopPagePlayer = {
+            try { inline.release() } catch (_: Exception) {}
+            dropWeb()
+            try { controls?.release() } catch (_: Exception) {}
+            spin.visibility = View.GONE
+            rows.setPlaying(null)
         }
 
         // ---- header: channel, description, buttons
@@ -420,7 +435,6 @@ object PlaylistPage {
         // The page opens with the last list it read (instantly), or placeholders; the list is then read again and videos
         // are added row by row as they arrive.
         var shown = 0
-        var firstPlayed = false
         fun render(got: PlaylistData.Info, final: Boolean, withRows: Boolean = true) {
             info = got
             if (got.title.isNotBlank() && name.isBlank()) titleView.text = got.title
@@ -473,7 +487,6 @@ object PlaylistPage {
             loadChannelAvatar(got.channelId) { bmp ->
                 try { avatarImg.setImageBitmap(bmp); avatarImg.visibility = View.VISIBLE } catch (_: Exception) {}
             }
-            if (!firstPlayed) { firstPlayed = true; playInline(got.items.first()) }
         }
     }
 }

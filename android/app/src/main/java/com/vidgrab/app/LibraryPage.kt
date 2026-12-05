@@ -2485,6 +2485,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
                 ) + (if (item.kind == FileKind.AUDIO) listOf(
                     GlassMenu.Entry(R.drawable.ic_bell, context.getString(R.string.ringtone_set)) { setRingtone(item) },
+                ) else emptyList()) + (if (item.kind == FileKind.VIDEO && !OrganizeStore.sourceUrl(context, item.name).isNullOrBlank()) listOf(
+                    GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.sub_fetch_menu)) { fetchSubtitles(item) },
                 ) else emptyList()) + listOf(
                 ) + (if (openPlaylist != null && inPlaylists) listOf(
                     GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.pl_remove)) {
@@ -2494,6 +2496,26 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
                 )
                 GlassMenu.show(context, item.name, entries)
+    }
+
+    /** Subtitles for a video that is already saved: one small run writes the .srt files next to it (Arabic and
+     *  English when the site has them) and the video itself is not downloaded or changed again. */
+    private fun fetchSubtitles(item: LibItem) {
+        val url = OrganizeStore.sourceUrl(context, item.name)
+        if (url.isNullOrBlank()) {
+            Toast.makeText(context, R.string.sub_fetch_no_link, Toast.LENGTH_LONG).show()
+            return
+        }
+        val i = android.content.Intent(context, DownloadService::class.java).apply {
+            putExtra(DownloadService.EXTRA_URL, url)
+            putExtra(DownloadService.EXTRA_SUBS_FOR, item.name)
+        }
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(context, i)
+            Toast.makeText(context, R.string.sub_fetch_started, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(context, R.string.sub_fetch_fail, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** "Shuffle all" at the top of the Songs page: starts every song in random order. */

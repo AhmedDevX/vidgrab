@@ -384,6 +384,13 @@ class MainActivity : AppCompatActivity() {
             CertCheck.showAndClose(this); return   // unofficial repackaged copy
         }
         setContentView(R.layout.activity_main)
+        // 1.5.74: a normal download is the video or the song only, with no subtitles. The old defaults had them on,
+        // so they are switched off once here; Settings > Subtitles turns them back on, and any saved video can get
+        // its subtitles later from the player or its file menu without downloading the video again.
+        if (!prefs.getBoolean("subs_off_1574", false)) {
+            prefs.edit().putBoolean("sub_auto", false).putBoolean("sub_save_always", false)
+                .putBoolean("subs_off_1574", true).apply()
+        }
         // Start the download engine in the background now, so the first download does not wait for it (it unpacks on first use).
         Thread { try { Engine.ensureInit(applicationContext) } catch (_: Exception) {} }.apply { isDaemon = true; start() }
         restyleXmlButtons(findViewById(android.R.id.content))
@@ -1248,9 +1255,11 @@ class MainActivity : AppCompatActivity() {
     /** Called after a link was read: sets the automatic choice from the Settings defaults. */
     private fun onSubInfo(info: SubInfo?) {
         subInfo = info
+        // Subtitles are no longer part of a normal download: without the user asking for them, a download is the
+        // video (or the song) only. The row under the quality list still sets them for this one download.
         subSel = info?.let {
-            Subs.autoChoice(it, prefs.getBoolean("sub_auto", true), subLangPref(),
-                prefs.getBoolean("sub_allow_auto", true), prefs.getBoolean("sub_save_always", true))
+            Subs.autoChoice(it, prefs.getBoolean("sub_auto", false), subLangPref(),
+                prefs.getBoolean("sub_allow_auto", true), prefs.getBoolean("sub_save_always", false))
         }
         refreshSubRow()
     }
@@ -1388,14 +1397,14 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.subs_settings_intro); textSize = 13f
             setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * resources.displayMetrics.density).toInt(), 0, 0)
         })
-        switchLine(inner, "sub_auto", true, R.string.subs_auto_pick, R.string.subs_auto_pick_hint)
+        switchLine(inner, "sub_auto", false, R.string.subs_auto_pick, R.string.subs_auto_pick_hint)
         choiceButton(inner, R.string.subs_default_lang, { Subs.languageName(subLangPref()) }, {
             listOf("ar", "en", "fr", "de", "es", "it", "pt", "tr", "ru", "hi", "ur", "id", "zh", "ja", "ko").map { c ->
                 Subs.languageName(c) to { prefs.edit().putString("sub_lang", c).apply() }
             }
         })
         switchLine(inner, "sub_allow_auto", true, R.string.subs_allow_auto, R.string.subs_allow_auto_hint)
-        switchLine(inner, "sub_save_always", true, R.string.subs_save_always, R.string.subs_save_always_hint)
+        switchLine(inner, "sub_save_always", false, R.string.subs_save_always, R.string.subs_save_always_hint)
         switchLine(inner, SubFiles.KEY_SHOW_AUTO, false, R.string.subs_show_auto, R.string.subs_show_auto_hint)
         buildPacksRow(inner)
         choiceButton(inner, R.string.subs_save_as, {
@@ -1672,6 +1681,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildSpeedCard(col: LinearLayout): View {
         val (card, inner) = newOptionsCard(col)
         switchLine(inner, "fast_yt", true, R.string.fast_title, R.string.fast_hint)
+        switchLine(inner, "fast_dl", true, R.string.fastdl_title, R.string.fastdl_hint)
         switchLine(inner, "prefetch_info", true, R.string.prefetch_title, R.string.prefetch_hint)
         inner.addView(com.google.android.material.button.MaterialButton(
             this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {

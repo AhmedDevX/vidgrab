@@ -39,6 +39,10 @@ object DlPrefs {
 
     fun setChunk(c: Context, v: String) { p(c).edit().putString("chunk", v).apply() }
 
+    /** The multi-connection downloader (FastDl): the same streams, fetched over several range connections at
+     *  once and joined into one file, instead of one connection per stream. Saved value "fast_dl", on by default. */
+    fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", true)
+
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
 
     fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }
