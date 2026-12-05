@@ -1,0 +1,351 @@
+package com.vidgrab.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+/** Reads a public YouTube video's stream list straight from YouTube's own player endpoint, the request the
+ *  web and app players make. One small POST returns the formats with their exact byte size (contentLength) and a
+ *  direct stream URL, so the quality sheet can show real sizes in a few hundred milliseconds instead of waiting for
+ *  a full yt-dlp read, and a download can start on the direct URL with nothing left to extract.
+ *
+ *  The response shape, the accepted clients and the exact field names are YouTube's, are undocumented and change
+ *  without notice: every caller falls back to the normal yt-dlp path when this returns null. Nothing is downloaded
+ *  here; the direct links are IP bound and expire, so they are only kept for a short time and dropped on failure.
+ */
+object YtFast {
+
+    /** One stream: a video-only, audio-only or muxed entry of the player response. */
+    class Stream(
+        val itag: Int,
+        val url: String,
+        val size: Long,
+        val height: Int,
+        val fps: Int,
+        val mime: String,
+        val codec: String,
+        val bitrateKbps: Int,
+        val ext: String,
+    )
+
+    class Info(
+        val id: String,
+        val title: String,
+        val uploader: String,
+        val seconds: Long,
+        val thumb: String,
+        val streams: List<Stream>,
+        val client: String,
+        val ua: String,
+        val note: String,
+        val at: Long,
+    )
+
+    /** A player client: name, X-YouTube-Client-Name/Version and the context object sent in the body. */
+    private class Client(val name: String, val num: String, val ver: String, val ctx: JSONObject, val ua: String)
+
+    private fun ctx(name: String, ver: String, vararg extra: Pair<String, Any>): JSONObject {
+        val o = JSONObject().put("clientName", name).put("clientVersion", ver).put("hl", "en")
+        for ((k, v) in extra) o.put(k, v)
+        return o
+    }
+
+    /** Tried in order. The first one that returns playable formats wins; a client that answers "sign in" is retried
+     *  once with a visitor id, then the next one is asked. Which client works changes over time, so the list is long
+     *  and every entry is cheap to try (one request, a short timeout). */
+    private val clients: List<Client> by lazy {
+        listOf(
+            Client("visionos", "101", "1.02",
+                ctx("VISIONOS", "1.02", "deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1",
+                    "osName" to "visionOS", "osVersion" to "26.5.23O471"),
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"),
+            Client("android_vr", "28", "1.60.19",
+                ctx("ANDROID_VR", "1.60.19", "deviceMake" to "Oculus", "deviceModel" to "Quest 3",
+                    "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32),
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
+            Client("ios", "5", "20.10.4",
+                ctx("IOS", "20.10.4", "deviceMake" to "Apple", "deviceModel" to "iPhone16,2",
+                    "osName" to "iPhone", "osVersion" to "18.3.2.22D82"),
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"),
+            Client("android", "3", "20.10.38",
+                ctx("ANDROID", "20.10.38", "androidSdkVersion" to 30, "osName" to "Android", "osVersion" to "11"),
+                "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"),
+            Client("mweb", "2", "2.20250312.01.00", ctx("MWEB", "2.20250312.01.00"),
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 16_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"),
+        )
+    }
+
+    private const val ORIGIN = "https://www.youtube.com"
+
+    @Volatile private var visitorId: String? = null
+    @Volatile private var visitorTried = false
+
+    private val memo = ConcurrentHashMap<String, Info>()
+
+    /** Links are IP bound and expire, so a remembered answer is used only for a short while. */
+    private const val TTL_MS = 20L * 60 * 1000
+
+    /** The 11 character video id in a YouTube link, or null. */
+    fun videoId(url: String): String? =
+        Regex("(?:youtu\\.be/|[?&]v=|/shorts/|/embed/|/live/|/v/)([A-Za-z0-9_-]{11})").find(url)?.groupValues?.get(1)
+
+    /** The last answer for this link while it is fresh, without any network use. */
+    fun cached(url: String): Info? {
+        val id = videoId(url) ?: return null
+        val i = memo[id] ?: return null
+        if (System.currentTimeMillis() - i.at > TTL_MS) { memo.remove(id); return null }
+        return i
+    }
+
+    private fun read(url: String, method: String, body: String?, headers: Map<String, String>, timeoutMs: Int): String? {
+        var c: HttpURLConnection? = null
+        return try {
+            c = URL(url).openConnection() as HttpURLConnection
+            c.requestMethod = method
+            c.connectTimeout = timeoutMs
+            c.readTimeout = timeoutMs
+            c.instanceFollowRedirects = true
+            for ((k, v) in headers) c.setRequestProperty(k, v)
+            if (body != null) {
+                c.doOutput = true
+                c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = c.responseCode
+            if (code !in 200..299) null
+            else c.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            c?.disconnect()
+        }
+    }
+
+    /** A visitor id makes the "sign in to confirm you are not a bot" answer go away for a plain client. Fetched once. */
+    private fun visitor(): String? {
+        if (visitorId != null) return visitorId
+        if (visitorTried) return null
+        synchronized(this) {
+            if (visitorId != null || visitorTried) return visitorId
+            visitorTried = true
+            val html = read("$ORIGIN/", "GET", null, mapOf(
+                "User-Agent" to "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15",
+                "Accept-Language" to "en-US,en;q=0.9"), 8000) ?: return null
+            val v = Regex("\"visitorData\"\\s*:\\s*\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+            if (!v.isNullOrEmpty()) visitorId = v
+            return visitorId
+        }
+    }
+
+    private fun player(id: String, c: Client, vd: String?): JSONObject? {
+        val client = JSONObject(c.ctx.toString())
+        if (vd != null) client.put("visitorData", vd)
+        val body = JSONObject()
+            .put("context", JSONObject().put("client", client))
+            .put("videoId", id)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+            .toString()
+        val h = HashMap<String, String>()
+        h["Content-Type"] = "application/json"
+        h["User-Agent"] = c.ua
+        h["X-YouTube-Client-Name"] = c.num
+        h["X-YouTube-Client-Version"] = c.ver
+        h["Origin"] = ORIGIN
+        h["Accept-Language"] = "en-US,en;q=0.9"
+        if (vd != null) h["X-Goog-Visitor-Id"] = vd
+        val text = read("$ORIGIN/youtubei/v1/player?prettyPrint=false", "POST", body, h, 9000) ?: return null
+        return try { JSONObject(text) } catch (_: Exception) { null }
+    }
+
+    /** True when the stream host answers a one byte range request, i.e. the link is usable from this network. */
+    private fun alive(url: String, ua: String): Boolean = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 6000; c.readTimeout = 6000
+            c.setRequestProperty("User-Agent", ua)
+            c.setRequestProperty("Range", "bytes=0-1")
+            c.responseCode == 200 || c.responseCode == 206
+        } finally { c.disconnect() }
+    } catch (_: Exception) { false }
+
+    /** The same host Google uses when the per video cache host refuses the connection. */
+    private fun viaRedirector(u: String): String =
+        u.replaceFirst(Regex("^https://[^/]+"), "https://redirector.googlevideo.com")
+
+    /**
+     * Reads the formats of a public video. Blocking: call from a background thread.
+     * Returns null when YouTube answers with no playable stream for this network, so the caller uses yt-dlp.
+     */
+    fun info(url: String, force: Boolean = false): Info? {
+        val id = videoId(url) ?: return null
+        if (!force) cached(url)?.let { return it }
+        var lastNote = ""
+        for (c in clients) {
+            var j = player(id, c, null)
+            var status = j?.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
+            if (status == "LOGIN_REQUIRED") {
+                val vd = visitor()
+                if (vd != null) {
+                    j = player(id, c, vd)
+                    status = j?.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
+                }
+            }
+            if (status != "OK" || j == null) {
+                lastNote = j?.optJSONObject("playabilityStatus")?.optString("reason", "") ?: "HTTP"
+                continue
+            }
+            val sd = j.optJSONObject("streamingData") ?: continue
+            val all = ArrayList<JSONObject>()
+            sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
+            sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
+            val withUrl = all.filter { it.optString("url", "").isNotEmpty() }
+            if (withUrl.isEmpty()) { lastNote = "no stream url"; continue }
+            // A direct link that this network cannot open is worse than no answer: one small range request decides.
+            val probe = withUrl.firstOrNull { it.optString("mimeType", "").startsWith("audio/mp4") } ?: withUrl.first()
+            val base = probe.optString("url")
+            val ua = c.ua
+            if (!alive(base, ua)) {
+                val alt = viaRedirector(base)
+                if (alive(alt, ua)) {
+                    // The per video host refused but Google's own host answers: rewrite every stream to it.
+                    val fixed = ArrayList<JSONObject>()
+                    for (f in withUrl) {
+                        val copy = JSONObject(f.toString())
+                        copy.put("url", viaRedirector(f.optString("url")))
+                        fixed += copy
+                    }
+                    return finish(id, j, fixed, c.name, "redirector", ua)
+                }
+                lastNote = "stream refused"
+                continue
+            }
+            return finish(id, j, withUrl, c.name, "", ua)
+        }
+        if (lastNote.isEmpty()) lastNote = "no client worked"
+        return null
+    }
+
+    /** Builds the stream list from one player response: H.264 video and AAC audio only, so every device plays it and
+     *  the video and audio parts merge cleanly. Higher qualities in VP9 or AV1 exist on many videos; they are not
+     *  offered here, and the note says so instead of silently capping. */
+    private fun finish(id: String, j: JSONObject, formats: List<JSONObject>, client: String, via: String, ua: String): Info? {
+        val vd = j.optJSONObject("videoDetails")
+        val out = ArrayList<Stream>()
+        var maxHeight = 0
+        for (f in formats) {
+            val mime = f.optString("mimeType", "")
+            val url = f.optString("url", "")
+            if (url.isEmpty()) continue
+            val h = f.optInt("height", 0)
+            val codec = mime.substringAfter("codecs=\"", "").substringBefore("\"").ifEmpty { mime.substringAfter("codecs=", "").trim('"') }
+            val isVideo = mime.startsWith("video/")
+            val isAudio = mime.startsWith("audio/")
+            if (!isVideo && !isAudio) continue
+            if (isVideo) {
+                if (!mime.startsWith("video/mp4") || !codec.startsWith("avc1")) continue
+                // A stream that already carries sound (the old 360p/720p single files) is left out on purpose: mixing
+                // "with sound" and "without sound" entries would let the size sum count the audio twice.
+                if (codec.contains(",")) continue
+                if (h > maxHeight) maxHeight = h
+            } else {
+                if (!mime.startsWith("audio/mp4")) continue
+            }
+            val size = f.optString("contentLength", "").toLongOrNull() ?: 0L
+            out += Stream(
+                itag = f.optInt("itag", 0),
+                url = url,
+                size = size,
+                height = h,
+                fps = f.optInt("fps", 0),
+                mime = mime,
+                codec = codec,
+                bitrateKbps = (f.optInt("bitrate", 0) / 1000),
+                ext = if (isAudio) "m4a" else "mp4",
+            )
+        }
+        if (out.none { it.height > 0 }) return null
+        if (out.none { it.height == 0 }) return null
+        val thumbs = vd?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val thumb = if (thumbs != null && thumbs.length() > 0)
+            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "") ?: "" else ""
+        val note = if (maxHeight in 1..1079) "Video has higher qualities than the ones listed here, in formats this app cannot merge reliably." else ""
+        val info = Info(
+            id = id,
+            title = vd?.optString("title", "") ?: "",
+            uploader = vd?.optString("author", "") ?: "",
+            seconds = (vd?.optString("lengthSeconds", "0") ?: "0").toLongOrNull() ?: 0L,
+            thumb = thumb,
+            streams = out,
+            client = if (via.isEmpty()) client else "$client/$via",
+            ua = ua,
+            note = note,
+            at = System.currentTimeMillis(),
+        )
+        memo[id] = info
+        return info
+    }
+
+    /** The stream list in the shape the size picker already understands, so the same selection code runs on it. */
+    fun fmts(i: Info): List<Fmt> = i.streams.map { s ->
+        val video = s.height > 0
+        Fmt(
+            height = s.height,
+            hasVideo = video,
+            hasAudio = !video,
+            size = s.size,
+            tbrKbps = s.bitrateKbps,
+            id = s.itag.toString(),
+            fps = s.fps,
+            vcodec = if (video) s.codec else "none",
+            acodec = if (video) "none" else s.codec,
+            ext = s.ext,
+        )
+    }
+
+    /** A yt-dlp info document for these streams, so the download can run with --load-info-json and no extraction. */
+    fun infoJson(i: Info): String {
+        val arr = JSONArray()
+        for (s in i.streams) {
+            val video = s.height > 0
+            val o = JSONObject()
+                .put("format_id", s.itag.toString())
+                .put("ext", s.ext)
+                .put("url", s.url)
+                .put("protocol", "https")
+                .put("vcodec", if (video) s.codec else "none")
+                .put("acodec", if (video) "none" else s.codec)
+                .put("tbr", s.bitrateKbps.toDouble())
+                .put("filesize", s.size)
+                .put("http_headers", JSONObject().put("User-Agent", i.ua))
+            if (video) o.put("height", s.height).put("fps", s.fps)
+            else o.put("abr", s.bitrateKbps.toDouble())
+            arr.put(o)
+        }
+        return JSONObject()
+            .put("id", i.id)
+            .put("title", i.title.ifEmpty { i.id })
+            .put("uploader", i.uploader)
+            .put("duration", i.seconds)
+            .put("thumbnail", i.thumb)
+            .put("ext", "mp4")
+            .put("webpage_url", "https://www.youtube.com/watch?v=${i.id}")
+            .put("extractor", "youtube")
+            .put("extractor_key", "Youtube")
+            .put("_type", "video")
+            .put("_wagha_fast", true)
+            .put("http_headers", JSONObject().put("User-Agent", i.ua))
+            .put("formats", arr)
+            .toString()
+    }
+
+    /** Forgets the remembered answer for this link: a refused or expired direct link must not be handed out again. */
+    fun forget(url: String) {
+        val id = videoId(url) ?: return
+        memo.remove(id)
+    }
+
+    /** True when this saved read came from here and so carries no subtitle list. */
+    fun isFastJson(text: String): Boolean = text.contains("\"_wagha_fast\":true")
+}

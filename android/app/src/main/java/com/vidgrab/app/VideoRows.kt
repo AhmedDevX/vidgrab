@@ -47,6 +47,47 @@ class VideoRows(
         rows.clear(); rows.addAll(list); paint()
     }
 
+    /** Adds rows at the end without rebuilding the ones already on screen (used while a list is still arriving). */
+    fun append(list: List<Row>) {
+        if (list.isEmpty()) return
+        if (rows.size == 1 && rows[0] is Row.Skeleton) { show(list); return }
+        rows.addAll(list)
+        for (r in list) col.addView(build(r))
+        scheduleLoad()
+    }
+
+    // Pictures load only for rows near the screen, as the list is scrolled, instead of all of a 200-row list at once
+    // (those queued up and the rows on screen waited behind the ones far below).
+    private class LazyPic(val pic: ImageView, val url: String?, val w: Int, var done: Boolean = false)
+    private val lazyPics = ArrayList<LazyPic>()
+    private val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener { loadVisible() }
+
+    init {
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                try { v.viewTreeObserver.addOnScrollChangedListener(scrollListener) } catch (_: Exception) {}
+                scheduleLoad()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                try { v.viewTreeObserver.removeOnScrollChangedListener(scrollListener) } catch (_: Exception) {}
+            }
+        })
+    }
+
+    private fun lazyThumb(pic: ImageView, url: String?, w: Int) { lazyPics.add(LazyPic(pic, url, w)) }
+
+    private fun scheduleLoad() { root.post { loadVisible() } }
+
+    private fun loadVisible() {
+        val h = ctx.resources.displayMetrics.heightPixels
+        val loc = IntArray(2)
+        for (l in lazyPics) {
+            if (l.done || !l.pic.isAttachedToWindow) continue
+            l.pic.getLocationOnScreen(loc)
+            if (loc[1] < h * 2 && loc[1] > -h) { l.done = true; Img.load(l.pic, l.url, l.w) }
+        }
+    }
+
     /** Marks the row whose video is playing in the page's own player (null clears it). */
     fun setPlaying(url: String?) {
         if (playing == url) return
@@ -55,18 +96,20 @@ class VideoRows(
 
     fun scrollTop() { try { root.scrollTo(0, 0) } catch (_: Exception) {} }
 
+    private fun build(r: Row): View = when (r) {
+        is Row.Video -> videoRow(r.item)
+        is Row.Playlist -> playlistRow(r.item)
+        is Row.Featured -> featuredRow(r.item)
+        is Row.Header -> headerRow(r.text)
+        is Row.Note -> noteRow(r.text)
+        is Row.Skeleton -> skeletonRow()
+    }
+
     private fun paint() {
         col.removeAllViews()
-        for (r in rows) col.addView(
-            when (r) {
-                is Row.Video -> videoRow(r.item)
-                is Row.Playlist -> playlistRow(r.item)
-                is Row.Featured -> featuredRow(r.item)
-                is Row.Header -> headerRow(r.text)
-                is Row.Note -> noteRow(r.text)
-                is Row.Skeleton -> skeletonRow()
-            }
-        )
+        lazyPics.clear()
+        for (r in rows) col.addView(build(r))
+        scheduleLoad()
     }
 
     private fun round(bg: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
@@ -86,7 +129,7 @@ class VideoRows(
         corner(box, px(10))
         val pic = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         box.addView(pic, FrameLayout.LayoutParams(-1, -1))
-        Img.load(pic, item.thumb, width.coerceAtLeast(200))
+        lazyThumb(pic, item.thumb, width.coerceAtLeast(200))
         if (playlist) {
             // Dark strip on the right of the picture: how many videos it holds, and a list mark.
             val strip = LinearLayout(ctx).apply {
@@ -198,7 +241,7 @@ class VideoRows(
         corner(box, px(12))
         val pic = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         box.addView(pic, FrameLayout.LayoutParams(-1, -1))
-        Img.load(pic, item.thumb, 720)
+        lazyThumb(pic, item.thumb, 720)
         if (item.durationSec > 0) box.addView(TextView(ctx).apply {
             text = Search.formatDuration(item.durationSec); textSize = 11f; setTextColor(0xFFFFFFFF.toInt())
             setBackground(round(0xCC000000.toInt(), px(4))); setPadding(px(5), px(1), px(5), px(2))

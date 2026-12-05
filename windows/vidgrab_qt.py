@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 import vidgrab_core as core
+import vidgrab_pairing as pairing
+import vidgrab_scan as scan
 import vidgrab_share as share
 import vidgrab_transfer as transfer
 import vidgrab_update as updater
@@ -306,6 +308,59 @@ class FingerprintDialog(QDialog):
         self.accept()
 
 
+class ScanDialog(QDialog):
+    """Shows the webcam and closes with .payload set when a WAGHA pairing QR code is read."""
+    frame = Signal(object)
+    found = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.payload = ""
+        self.setStyleSheet(parent.styleSheet())
+        self.setWindowTitle(I18N.t("scan_title"))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        self.note = QLabel(I18N.t("scan_title"))
+        self.note.setWordWrap(True)
+        self.note.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.note)
+        self.view = QLabel()
+        self.view.setMinimumSize(480, 360)
+        self.view.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.view)
+        close = QPushButton(I18N.t("scan_close"))
+        close.clicked.connect(self.reject)
+        lay.addWidget(close, alignment=Qt.AlignHCenter)
+        self._stop = threading.Event()
+        self.frame.connect(self._on_frame)
+        self.found.connect(self._on_found)
+        self.failed.connect(self._on_failed)
+        threading.Thread(target=scan.scan_loop, daemon=True, args=(
+            self._stop, self.frame.emit, self.found.emit, self.failed.emit)).start()
+
+    def _on_frame(self, rgb):
+        try:
+            h, w = rgb.shape[0], rgb.shape[1]
+            img = QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+            self.view.setPixmap(QPixmap.fromImage(img).scaled(
+                self.view.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        except Exception:
+            pass
+
+    def _on_found(self, text):
+        self.payload = text
+        self._stop.set()
+        self.accept()
+
+    def _on_failed(self, why):
+        self.note.setText(I18N.t("scan_no_opencv" if why == "opencv" else "scan_no_camera"))
+
+    def done(self, r):
+        self._stop.set()
+        super().done(r)
+
+
 class OfferDialog(QDialog):
     def __init__(self, parent, sender_name: str, filename: str, size: int):
         super().__init__(parent)
@@ -429,6 +484,7 @@ class MainWindow(QMainWindow):
         self.discovery = None
         self._picked_files: list[str] = []
         self._devices: list = []
+        self._qr_devices: list = []
 
         self.setWindowTitle("WAGHA")
         self.resize(860, 680)
@@ -631,6 +687,9 @@ class MainWindow(QMainWindow):
         self.refresh_btn = QPushButton(objectName="ghost")
         self.refresh_btn.clicked.connect(self.on_refresh_devices)
         devrow.addWidget(self.refresh_btn)
+        self.scan_btn = QPushButton(objectName="ghost")
+        self.scan_btn.clicked.connect(self.on_scan_qr)
+        devrow.addWidget(self.scan_btn)
         card.lay.addLayout(devrow)
         self.device_list = QListWidget()
         self.device_list.setMaximumHeight(150)
@@ -825,6 +884,7 @@ class MainWindow(QMainWindow):
         if not self._picked_files:
             self.files_label.setText(I18N.t("no_files"))
         self.refresh_btn.setText(I18N.t("refresh"))
+        self.scan_btn.setText(I18N.t("scan_qr_btn"))
         if self.device_list.count() == 0:
             self.devices_hint.setText(I18N.t("no_devices"))
         self.pair_btn.setText(I18N.t("pair_and_send"))
@@ -1105,15 +1165,39 @@ class MainWindow(QMainWindow):
         if not self._ensure_discovery():
             return
         self.device_list.clear()
-        self._devices = [d for d in self.discovery.devices()
-                         if d.device_id != self.identity.device_id]
+        self._devices = list(self._qr_devices) + [
+            d for d in self.discovery.devices() if d.device_id != self.identity.device_id]
         if not self._devices:
-            self.devices_hint.setText(I18N.t("no_devices"))
+            self.devices_hint.setText(I18N.t("no_devices") + "  " + I18N.t(
+                "share_diag", ips=", ".join(pairing.lan_ips(self._default_ip())) or I18N.t("share_no_ip")))
             return
         self.devices_hint.setText("")
         for dev in self._devices:
             QListWidgetItem(f"{dev.name}   ({dev.host})", self.device_list)
         self.device_list.setCurrentRow(0)
+
+    def _default_ip(self) -> str:
+        try:
+            return transfer.lan_ip()
+        except Exception:
+            return ""
+
+    def on_scan_qr(self):
+        """Scan the RECEIVING phone's pairing QR code with the webcam; it joins the list and is chosen."""
+        dlg = ScanDialog(self)
+        dlg.exec()
+        link = pairing.parse_pairing(dlg.payload) if dlg.payload else None
+        if link is None:
+            if dlg.payload:
+                self.send_status.setText(I18N.t("scan_not_wagha"))
+            return
+        dev = transfer.DeviceInfo(link["name"], link["hosts"][0], link["port"], link["id"], "", link["fp"])
+        dev.hosts = link["hosts"]
+        dev.via_qr = True
+        self._qr_devices = [d for d in self._qr_devices if d.device_id != dev.device_id]
+        self._qr_devices.insert(0, dev)
+        self.on_refresh_devices()
+        self.send_status.setText(I18N.t("scan_added", name=link["name"]))
 
     def on_pick_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, I18N.t("choose_files"))
@@ -1137,11 +1221,36 @@ class MainWindow(QMainWindow):
 
     def _pair_worker(self, dev):
         try:
-            client = transfer.SendClient(
-                dev.host, dev.port,
-                sender_name=f"VidGrab-{self.identity.device_id}",
-                pin_store=self.pins, device_id=dev.device_id)
-            presented = client.connect()  # handshake only; nothing else sent yet
+            # A scanned code can list several addresses of the receiver: each is tried in turn.
+            client = None
+            last_exc: Exception = RuntimeError("cannot connect")
+            presented = ""
+            for host in (getattr(dev, "hosts", None) or [dev.host]):
+                c = transfer.SendClient(
+                    host, dev.port,
+                    sender_name=f"VidGrab-{self.identity.device_id}",
+                    pin_store=self.pins, device_id=dev.device_id)
+                try:
+                    presented = c.connect()  # handshake only; nothing else sent yet
+                    client = c
+                    break
+                except transfer.PinChangedError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+            if client is None:
+                raise last_exc
+            if getattr(dev, "via_qr", False) and not client.trusted:
+                # The code was shown on the receiver's own screen: its fingerprint IS the verification.
+                if presented.lower() == dev.fingerprint.lower():
+                    client.confirm_trust()
+                else:
+                    client.close()
+                    raise RuntimeError("this is not the device whose code was scanned")
             if not client.trusted:
                 answer: list = []
 
@@ -1210,7 +1319,10 @@ class MainWindow(QMainWindow):
                     name, self.receiver.port, self.identity.device_id,
                     platform=sys.platform,
                     fingerprint=self.identity.fingerprint)
-            self.recv_status.setText(I18N.t("receive_active", name=name))
+            hosts_txt = ", ".join(f"{h}:{self.receiver.port}" for h in pairing.lan_ips(self.receiver.host))
+            self.recv_status.setText(I18N.t("receive_active", name=name) + "\n" + I18N.t(
+                "receive_addr", addr=hosts_txt or self.receiver.host,
+                mdns=I18N.t("yes") if self.discovery is not None else I18N.t("no")))
             self._show_recv_qr(name)
         except Exception as exc:
             self.recv_status.setText(str(exc)[:200])
@@ -1221,9 +1333,9 @@ class MainWindow(QMainWindow):
         """QR carries public connection identity only (host/port/fingerprint)."""
         try:
             import qrcode
-            payload = (f"vidgrab://connect?h={self.receiver.host}"
-                       f"&p={self.receiver.port}"
-                       f"&fp={self.identity.fingerprint}&n={name}")
+            hosts = pairing.lan_ips(self.receiver.host) or [self.receiver.host]
+            payload = pairing.build_pairing(hosts, self.receiver.port, self.identity.fingerprint,
+                                            name, self.identity.device_id)
             self.recv_qr.setPixmap(_qr_pixmap(payload, 170))
         except Exception:
             pass

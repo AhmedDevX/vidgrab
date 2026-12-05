@@ -193,7 +193,10 @@ object WatchPage {
                 .setAction(MainActivity.OPEN_YT_ACTION)
                 .putExtra(MainActivity.OPEN_YT_EXTRA, item.url)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+            // The tab could not be opened at all: hand the video to the YouTube app or the browser rather than doing nothing.
+            openOnYoutube(ctx, item)
+        }
     }
 
     /** The video's watch page opened in the YouTube app or the browser. */

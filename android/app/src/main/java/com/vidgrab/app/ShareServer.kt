@@ -18,13 +18,38 @@ fun randomToken(bytes: Int): String {
     return Base64.encodeToString(buf, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 }
 
-fun lanIp(): String = try {
-    NetworkInterface.getNetworkInterfaces().toList()
-        .flatMap { it.inetAddresses.toList() }
-        .firstOrNull { !it.isLoopbackAddress && it is Inet4Address }
-        ?.hostAddress ?: "127.0.0.1"
+/** Every IPv4 address of this phone as (interface, address), best first: Wi-Fi and hotspot interfaces, then Ethernet,
+ *  then the rest; mobile-data, VPN and Wi-Fi Direct interfaces last. Private (192.168 / 10 / 172.16) addresses come first. */
+fun lanAddresses(): List<Pair<String, String>> = try {
+    val found = ArrayList<Triple<Int, String, String>>()
+    for (ni in NetworkInterface.getNetworkInterfaces().toList()) {
+        if (!ni.isUp || ni.isLoopback) continue
+        val n = ni.name.lowercase()
+        val rank = when {
+            n.startsWith("wlan") || n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap") -> 0
+            n.startsWith("eth") -> 1
+            n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun") || n.startsWith("ppp") ||
+                n.startsWith("dummy") || n.startsWith("p2p") || n.startsWith("v4-") -> 9
+            else -> 5
+        }
+        for (a in ni.inetAddresses.toList()) {
+            if (a is Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress) {
+                found.add(Triple(rank + if (a.isSiteLocalAddress) 0 else 3, ni.name, a.hostAddress ?: continue))
+            }
+        }
+    }
+    found.sortedBy { it.first }.map { it.second to it.third }
 } catch (e: Exception) {
-    "127.0.0.1"
+    emptyList()
+}
+
+fun lanIp(): String = lanAddresses().firstOrNull()?.second ?: "127.0.0.1"
+
+/** The addresses a QR code offers to the sender: every Wi-Fi/hotspot/Ethernet one (the sender tries them in turn). */
+fun lanHosts(): List<String> {
+    val all = lanAddresses()
+    val good = all.filter { val n = it.first.lowercase(); !(n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun") || n.startsWith("ppp") || n.startsWith("dummy") || n.startsWith("p2p") || n.startsWith("v4-")) }
+    return (good.ifEmpty { all }).map { it.second }.distinct()
 }
 
 data class SharedEntry(val id: String, val name: String, val size: Long, val uri: Uri)

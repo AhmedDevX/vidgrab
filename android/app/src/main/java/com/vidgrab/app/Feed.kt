@@ -42,8 +42,27 @@ object Img {
     }
     private val pool = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
+    @Volatile private var dir: File? = null
+
+    private fun diskFile(url: String): File? {
+        val d = dir ?: return null
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(d, h)
+    }
+
+    /** Keeps the picture files for a while (about 40 MB), so a page that was opened before shows its pictures without the network. */
+    private fun prune(d: File) {
+        val files = d.listFiles() ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= 40L shl 20) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= 30L shl 20) break
+            total -= f.length(); f.delete()
+        }
+    }
 
     fun load(view: ImageView, url: String?, maxW: Int) {
+        if (dir == null) dir = File(view.context.applicationContext.cacheDir, "img").apply { mkdirs() }
         view.tag = url
         if (url == null) { view.setImageDrawable(null); return }
         val hit = cache.get(url)
@@ -58,14 +77,22 @@ object Img {
     }
 
     private fun fetch(url: String, maxW: Int): Bitmap? = try {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 10000 }
-        val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+        val df = diskFile(url)
+        var bytes: ByteArray? = try { if (df != null && df.isFile && df.length() > 0) df.readBytes() else null } catch (_: Exception) { null }
+        if (bytes == null) {
+            val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 10000 }
+            bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+            try { if (df != null) { df.writeBytes(bytes!!); if (Math.random() < 0.05) dir?.let { prune(it) } } } catch (_: Exception) {}
+        } else {
+            try { df?.setLastModified(System.currentTimeMillis()) } catch (_: Exception) {}
+        }
+        val b = bytes!!
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        BitmapFactory.decodeByteArray(b, 0, b.size, o)
         var s = 1
         while (o.outWidth / (s * 2) >= maxW) s *= 2
         val o2 = BitmapFactory.Options().apply { inSampleSize = s }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o2)
+        BitmapFactory.decodeByteArray(b, 0, b.size, o2)
     } catch (_: Exception) { null }
 }
 

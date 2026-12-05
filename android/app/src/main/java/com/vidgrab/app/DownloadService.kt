@@ -50,7 +50,7 @@ class DownloadService : Service() {
     }
 
     /** One queued or running download request, with all of its own state (so several can run together). */
-    private class Job(
+    internal class Job(
         val id: Int, val gen: Int,
         val urls: List<String>, val url: String, val format: String, val audioOnly: Boolean, val audioFmt: String,
         val subs: SubSel?, val subSave: Int, val direct: Boolean,
@@ -75,6 +75,9 @@ class DownloadService : Service() {
         @Volatile var pauseKill = false
         @Volatile var tmpPath: File? = null
         val ytLog = StringBuilder()
+        /** Where the time went before the first bytes: yt-dlp's own lines with the milliseconds since the job was accepted. */
+        val timeline = StringBuilder()
+        @Volatile var timelineLines = 0
         val procId get() = "vidgrab-$id"
         fun cancelled() = cancelOne || gen != cancelGen.get()
     }
@@ -443,6 +446,25 @@ class DownloadService : Service() {
 
     /** One yt-dlp download into the temp folder, then copy to Downloads. Returns the saved name. */
     private fun downloadOne(job: Job, url: String, subs: SubSel? = null): String {
+        if (job.urls.size == 1) {
+            job.timeline.setLength(0); job.timelineLines = 0
+            DlTiming.mark(job, "start url=" + (try { java.net.URI(url).host } catch (_: Exception) { "?" }))
+        }
+        var outcome = "ok"
+        try {
+            return downloadOneInner(job, url, subs)
+        } catch (e: Exception) {
+            outcome = if (job.cancelled()) "cancelled" else "failed: " + (e.message ?: e.toString()).take(160).replace('\n', ' ')
+            throw e
+        } finally {
+            if (job.urls.size == 1) {
+                DlTiming.mark(job, "end $outcome")
+                DlTiming.save(this, job.timeline.toString())
+            }
+        }
+    }
+
+    private fun downloadOneInner(job: Job, url: String, subs: SubSel? = null): String {
             val format = job.format; val audioOnly = job.audioOnly; val audioFmt = job.audioFmt
             job.subsNote = ""
             // The temp folder is named after the link and format (not the job number), so downloading the same link again
@@ -469,10 +491,14 @@ class DownloadService : Service() {
                 val pct = if (progress < 0) 0f else progress
                 // Raw yt-dlp lines are never shown: they only pick a friendly phase and feed the subtitle result.
                 if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
+                // Timeline: every line until the bytes start, plus a few after; the progress counter is not logged line by line.
+                if (line.isNotBlank() && job.timelineLines < 70 && (job.tFirst == 0L || job.timelineLines < 70) && !(job.tFirst != 0L && line.contains("%"))) {
+                    DlTiming.mark(job, line.take(150))
+                }
                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
                 val phaseBefore = lastUiPhase
                 job.percent = pct
-                if (pct > 0f && job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
+                if (pct > 0f && job.tFirst == 0L) { job.tFirst = android.os.SystemClock.elapsedRealtime(); DlTiming.mark(job, "FIRST BYTES (progress above 0%)") }
                 detailFrom(line)?.let { job.detail = it }
                 // yt-dlp prints many progress lines per second. Rebuilding the notification for each one (and posting to the
                 // screen) slows the reader that yt-dlp's output waits on, so the display is refreshed about 4 times a second.
@@ -487,7 +513,19 @@ class DownloadService : Service() {
             // -> "best*" (any single stream). Only for "format not available".
             // Reuse the info read when the link was checked (no second page read / JS challenge) while it is fresh.
             val fastPref = Engine.fastModeEnabled(this)
-            var infoFile: File? = InfoCache.fresh(this, url, fastPref)
+            // The picker may have saved its read under the other mode (it falls back from fast to normal when fast fails),
+            // so both keys are checked before paying for a second read of the same link.
+            // The direct player read (YtFast) already holds every stream with its exact byte size and a direct link,
+            // so the media can start from it with nothing left to extract: no page read, no JS challenge, no format
+            // search. It carries no subtitle list, so a run that has to fetch subtitles keeps the normal read.
+            var playerFile: File? = if (subs == null) try {
+                YtFast.cached(url)?.let { i ->
+                    val d = File(cacheDir, "fast").apply { mkdirs() }
+                    d.listFiles()?.sortedByDescending { it.lastModified() }?.drop(13)?.forEach { it.delete() }
+                    File(d, i.id + "-" + i.at + ".json").apply { writeText(YtFast.infoJson(i)) }
+                }
+            } catch (_: Exception) { null } else null
+            var infoFile: File? = playerFile ?: InfoCache.fresh(this, url, fastPref) ?: InfoCache.fresh(this, url, !fastPref)
             var fast = infoFile == null && fastPref
             var useSubs = true
             // When YouTube refuses the stream (403) the same link is asked again with another player client; its links
@@ -522,7 +560,13 @@ class DownloadService : Service() {
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
                         if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client")
                         else if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
-                        if (sel != null) req.addOption("-f", sel)
+                        // With the saved read, the streams are chosen here and passed by id: the same ones whose size the
+                        // quality sheet showed, and yt-dlp has no format ranking to do. The quality's own selector stays as fallback.
+                        val exact = if (sel == format && infoFile != null && client == null) {
+                            try { SizeEstimate.selectorFor(infoFile!!.readText().lineSequence().map { it.trim() }.first { it.startsWith("{") }, format, audioOnly, audioFmt) } catch (_: Exception) { null }
+                        } else null
+                        if (sel != null) req.addOption("-f", exact ?: sel)
+                        DlTiming.mark(job, "run attempt=$attempts player_info=${playerFile != null} saved_info=${infoFile != null} fast=$fast client=${client ?: "-"} -f=${exact ?: sel ?: "(default)"}")
                         req.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
                         if (audioOnly) {
                             req.addOption("-x")
@@ -555,6 +599,8 @@ class DownloadService : Service() {
                             // The saved info or the fast client may not work for this link (expired stream links,
                             // missing formats): fall back to the normal full read and retry the same selector.
                             if (infoFile != null && room) {
+                                // A direct link that was refused or has expired is dropped so it is never handed out again.
+                                if (playerFile != null) { YtFast.forget(url); playerFile = null }
                                 infoFile = null; InfoCache.drop(this, url)
                                 job.curPhase = 0; job.percent = 0f; publish()
                                 continue
@@ -699,7 +745,7 @@ class DownloadService : Service() {
                     r2.addOption("--skip-download")
                     r2.addOption("--socket-timeout", "15")
                     r2.addOption("--retries", "2")
-                    InfoCache.fresh(this, url, fastPref)?.let { r2.addOption("--load-info-json", it.absolutePath) }
+                    (InfoCache.fresh(this, url, fastPref) ?: InfoCache.fresh(this, url, !fastPref))?.let { r2.addOption("--load-info-json", it.absolutePath) }
                     r2.addOption("--write-thumbnail")
                     r2.addOption("--convert-thumbnails", "jpg")
                     r2.addOption("--write-subs")

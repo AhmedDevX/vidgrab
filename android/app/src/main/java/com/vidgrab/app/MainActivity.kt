@@ -107,6 +107,12 @@ class MainActivity : AppCompatActivity() {
     private val pinStore by lazy { PinStore(this) }
     private var nsd: Nsd? = null
     private var devices = listOf<DiscoveredDevice>()
+    /** Receivers added by scanning their pairing QR code: no discovery needed, trusted only on an exact fingerprint match. */
+    private val qrDevices = mutableListOf<DiscoveredDevice>()
+    private fun wifiDevices(): List<DiscoveredDevice> = qrDevices + devices
+    private val scanLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringExtra("payload")?.let { onScanned(it) }
+    }
     private var pickedUris = listOf<Uri>()
     private var receiving = false
     private var offerDialog: android.app.Dialog? = null
@@ -410,6 +416,14 @@ class MainActivity : AppCompatActivity() {
         filesLabel = findViewById(R.id.filesLabel)
         devicesHint = findViewById(R.id.devicesHint)
         deviceList = findViewById(R.id.deviceList)
+        deviceList.setOnItemClickListener { _, _, pos, _ ->
+            // The last row of the Same Wi-Fi list opens the QR scanner instead of picking a device.
+            if (sendMode == "wifi" && pos == wifiDevices().size) {
+                deviceList.setItemChecked(pos, false)
+                if (wifiDevices().isNotEmpty()) deviceList.setItemChecked(0, true)
+                scanLauncher.launch(Intent(this, ScanActivity::class.java))
+            }
+        }
         sendStatus = findViewById(R.id.sendStatus)
         receiveButton = findViewById(R.id.receiveButton)
         receiveStatus = findViewById(R.id.receiveStatus)
@@ -2249,9 +2263,25 @@ class MainActivity : AppCompatActivity() {
         // A launcher shortcut (long press the app icon): open the tab it names.
         if (intent?.action == OPEN_YT_ACTION) {
             val page = intent.getStringExtra(OPEN_YT_EXTRA)
-            if (page != null) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                try { selectPage(5); youtubePage()?.openUrl(page) } catch (_: Throwable) { }
-            }, 350L)
+            if (page != null) {
+                // The YouTube tab builds its WebView the first time it is shown, so the page can still be missing on the
+                // first attempt. Keep trying for a few seconds instead of silently opening nothing.
+                val h = android.os.Handler(android.os.Looper.getMainLooper())
+                var tries = 0
+                val open = object : Runnable {
+                    override fun run() {
+                        tries++
+                        var ok = false
+                        try {
+                            selectPage(5)
+                            val yp = youtubePage()
+                            if (yp != null) { yp.openUrl(page); ok = true }
+                        } catch (_: Throwable) { }
+                        if (!ok && tries < 8) h.postDelayed(this, 400L)
+                    }
+                }
+                h.postDelayed(open, 250L)
+            }
             return
         }
         if (intent?.action == OPEN_TAB_ACTION) {
@@ -2285,6 +2315,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
         infoText.text = getString(R.string.fetching)
+        applySizes(null, 0, loading = true)
+        // Sizes from YouTube's own player answer first: exact bytes in one small request, without starting yt-dlp.
+        // The full read below still runs, for the subtitle list, and only fills the sizes if this one came back empty.
+        val sizesFromPlayer = java.util.concurrent.atomic.AtomicBoolean(false)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@launch
+            val fmts = try { YtFast.fmts(fi) } catch (_: Exception) { return@launch }
+            sizesFromPlayer.set(true)
+            withContext(Dispatchers.Main) { if (!isFinishing) applySizes(fmts, fi.seconds) }
+        }
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 Engine.ensureInit(this@MainActivity)
@@ -2312,9 +2352,10 @@ class MainActivity : AppCompatActivity() {
                     val arr = json.optJSONArray("formats")
                     val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { SizeEstimate.fromJson(it) }
                     val subs = try { Subs.parse(json) } catch (_: Exception) { null }
-                    runOnUiThread { applySizes(fmts, dur); onSubInfo(subs) }
+                    runOnUiThread { if (!sizesFromPlayer.get()) applySizes(fmts, dur); onSubInfo(subs) }
                     "${json.optString("title", "")}$mins"
                 } catch (e: Exception) {
+                    runOnUiThread { applySizes(null, 0) }
                     // yt-dlp has no extractor: maybe a plain direct file link.
                     val direct = DirectFetch.probe(url)
                     if (direct != null) {
@@ -2336,12 +2377,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Put an estimated size next to each quality (null formats = clear). */
-    fun applySizes(fmts: List<Fmt>?, durationSec: Long) {
+    fun applySizes(fmts: List<Fmt>?, durationSec: Long, loading: Boolean = false) {
         QUALITIES.forEachIndexed { i, q ->
-            val maxH = Regex("height<=(\\d+)").find(q.format)?.groupValues?.get(1)?.toInt()
-            qualityRows.getOrNull(i)?.setSize(if (fmts == null) null else {
-                val est = SizeEstimate.estimate(fmts, maxH, q.audioOnly, durationSec)
-                if (est != null) SizeEstimate.format(est) else getString(R.string.size_unknown_q)
+            qualityRows.getOrNull(i)?.setSize(when {
+                fmts == null -> if (loading) "\u2026" else null
+                else -> SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, durationSec)
+                    ?.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
             })
         }
     }
@@ -2791,10 +2832,27 @@ class MainActivity : AppCompatActivity() {
             if (nearbyPeers.isNotEmpty()) deviceList.setItemChecked(0, true)
             return
         }
-        devicesHint.text = if (devices.isEmpty()) getString(R.string.no_devices) else ""
-        val labels = devices.map { "${it.serviceName}   (${it.host})" }
+        val all = wifiDevices()
+        val own = lanAddresses().firstOrNull()
+        val diag = getString(R.string.share_diag,
+            own?.let { "${it.second} (${it.first})" } ?: getString(R.string.share_no_ip),
+            nsd?.discoveryState ?: "not started")
+        devicesHint.text = if (all.isEmpty()) getString(R.string.no_devices) + "\n" + diag else ""
+        val labels = all.map { "${it.serviceName}   (${it.host.substringBefore(',')})" } + getString(R.string.send_scan_qr)
         deviceList.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_single_choice, labels)
-        if (devices.isNotEmpty()) deviceList.setItemChecked(0, true)
+        if (all.isNotEmpty()) deviceList.setItemChecked(0, true)
+    }
+
+    /** A receiver's pairing QR code was scanned: it joins the list and is chosen. */
+    private fun onScanned(payload: String) {
+        val link = QrLink.parse(payload)
+        if (link == null) { sendStatus.text = getString(R.string.scan_not_wagha); return }
+        qrDevices.removeAll { it.deviceId == link.deviceId }
+        qrDevices.add(0, DiscoveredDevice(link.name, link.hosts.joinToString(","), link.port, link.deviceId, "", link.fingerprint))
+        if (sendMode != "wifi") sendModeGroup.check(R.id.sendModeWifi)
+        renderDevices()
+        deviceList.setItemChecked(0, true)
+        sendStatus.text = getString(R.string.scan_added, link.name)
     }
 
     private fun pairAndSend() {
@@ -2857,21 +2915,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendSameWifi() {
         val idx = deviceList.checkedItemPosition
-        if (idx < 0 || idx >= devices.size) {
+        val wifiList = wifiDevices()
+        if (idx < 0 || idx >= wifiList.size) {
             sendStatus.text = getString(R.string.pick_device)
             return
         }
-        val device = devices[idx]
+        val device = wifiList[idx]
+        val viaQr = qrDevices.any { it === device }
         sendStatus.text = getString(R.string.sending)
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val client = SendClient(
-                        device.host, device.port,
-                        senderName = "VidGrab-${ownDeviceId()}",
-                        pins = pinStore, deviceId = device.deviceId,
-                    )
-                    client.connect() // handshake only; nothing else sent yet
+                    // A scanned code can list several addresses of the receiver: each is tried in turn.
+                    var connected: SendClient? = null
+                    var lastErr: Exception? = null
+                    for (h in device.host.split(',')) {
+                        val c = SendClient(
+                            h, device.port,
+                            senderName = "VidGrab-${ownDeviceId()}",
+                            pins = pinStore, deviceId = device.deviceId,
+                        )
+                        try { c.connect(); connected = c; break }
+                        catch (e: PinChangedException) { throw e }
+                        catch (e: Exception) { lastErr = e; try { c.close() } catch (_: Exception) {} }
+                    }
+                    val client = connected ?: throw (lastErr ?: TransferException("cannot connect"))
+                    if (viaQr && !client.trusted) {
+                        // The code was shown on the receiver's own screen: its fingerprint IS the verification.
+                        if (client.presentedFingerprint == device.fingerprint) client.confirmTrust()
+                        else { client.close(); throw TransferException("this is not the device whose code was scanned") }
+                    }
                     if (!client.trusted) {
                         // Dialogs must be built on the main thread (has a Looper);
                         // this block runs on Dispatchers.IO.
@@ -3255,9 +3328,13 @@ class MainActivity : AppCompatActivity() {
             s.active && s.nearby -> getString(R.string.receive_active_nearby, s.deviceName ?: "")
             s.active -> getString(R.string.receive_active, s.deviceName ?: "")
             else -> getString(R.string.receive_idle)
-        }
+        } + (if (s.active && s.status == null && s.port > 0)
+            "\n" + getString(R.string.receive_addr, s.hosts.joinToString(", ") { "$it:${s.port}" }.ifBlank { getString(R.string.share_no_ip) }, s.mdns.ifBlank { "?" })
+        else "")
         if (s.active && s.fingerprint != null) {
-            val payload = "vidgrab://connect?h=&fp=${s.fingerprint}&n=${s.deviceName}"
+            val payload = if (s.hosts.isNotEmpty() && s.port > 0)
+                QrLink.build(s.hosts, s.port, s.fingerprint, s.deviceName ?: "", s.deviceId)
+            else "vidgrab://connect?h=&fp=${s.fingerprint}&n=${s.deviceName}"
             receiveQr.setImageBitmap(qrBitmap(payload, 180))
         } else {
             receiveQr.setImageBitmap(null)

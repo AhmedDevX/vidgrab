@@ -212,14 +212,39 @@ object QualityPicker {
         }
         dlg.setOnDismissListener { alive = false }
         refresh()
+        // While the read is running the rows show a placeholder, never a guess.
+        opts.values.forEach { it.size.text = "\u2026" }
         dlg.show()
+
+        // Sizes first, from YouTube's own numbers: one small player request gives every stream with its exact byte size,
+        // so the rows fill in a few hundred milliseconds and do not wait for yt-dlp to start and read the page.
+        // The yt-dlp read below still runs, for the subtitle list; it only fills the sizes when this one came back empty.
+        val sizesFromPlayer = java.util.concurrent.atomic.AtomicBoolean(false)
+        Thread {
+            val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@Thread
+            val texts = try {
+                val fmts = YtFast.fmts(fi)
+                Array(QUALITIES.size) { i ->
+                    val q = QUALITIES[i]
+                    SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, fi.seconds)
+                        ?.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
+                }
+            } catch (_: Exception) { return@Thread }
+            sizesFromPlayer.set(true)
+            act.runOnUiThread {
+                if (alive && !act.isFinishing) texts.forEachIndexed { i, t -> opts[i]?.size?.text = t.replace(' ', '\u00A0') }
+            }
+        }.start()
 
         // Read the link now (one yt-dlp run); the download reuses the saved result.
         Thread {
             var result: SubInfo? = null
             try {
-                Engine.ensureInit(act)
-                if (Engine.ready) {
+                // A saved read is used before the engine is even started: starting it can take seconds on its own.
+                val fastNow = Engine.fastModeEnabled(act)
+                val savedLine = try { InfoCache.fresh(act, url, fastNow)?.readText()?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("{") } } catch (_: Exception) { null }
+                if (savedLine == null) Engine.ensureInit(act)
+                if (savedLine != null || Engine.ready) {
                     fun read(fast: Boolean): String {
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(act)?.let { req.addOption(it.first, it.second) }
@@ -232,7 +257,7 @@ object QualityPicker {
                     val fast = Engine.fastModeEnabled(act)
                     var usedFast = fast
                     // A read saved moments ago (prefetch or an earlier open) makes this instant.
-                    val cachedLine = try { InfoCache.fresh(act, url, fast)?.readText()?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("{") } } catch (_: Exception) { null }
+                    val cachedLine = savedLine
                     val line = cachedLine ?: run {
                         val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
                         raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
@@ -246,9 +271,11 @@ object QualityPicker {
                             val dur = json.optDouble("duration", 0.0).let { if (it.isNaN()) 0L else it.toLong() }
                             val arr = json.optJSONArray("formats")
                             val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { SizeEstimate.fromJson(it) }
-                            QUALITIES.forEachIndexed { i, q ->
-                                val maxH = Regex("height<=(\\d+)").find(q.format)?.groupValues?.get(1)?.toInt()
-                                sizeTexts[i] = SizeEstimate.estimate(fmts, maxH, q.audioOnly, dur)?.let { SizeEstimate.format(it) }
+                            if (!sizesFromPlayer.get()) QUALITIES.forEachIndexed { i, q ->
+                                // The size of the exact streams the download will fetch (video + audio added together), with ~.
+                                // When the list has no size for them the row shows a dash, never a made-up number.
+                                sizeTexts[i] = SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, dur)
+                                    ?.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
                             }
                         } catch (_: Exception) {}
                     }

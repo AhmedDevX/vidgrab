@@ -43,6 +43,8 @@ object CrashLog {
             "\nthread: " + t.name + "\n\n" + sw.toString() + "\n" + device(ctx))
     }
 
+    fun deviceInfo(ctx: Context): String = device(ctx)
+
     private fun device(ctx: Context): String {
         val version = try {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
@@ -57,8 +59,10 @@ object CrashLog {
             "\nwebview: " + web + "\n"
     }
 
-    private fun save(ctx: Context, text: String) {
-        try { file(ctx).writeText(text) } catch (_: Throwable) {}
+    fun saveNamed(ctx: Context, name: String, text: String) = save(ctx, text, name, false)
+
+    private fun save(ctx: Context, text: String, NAME: String = CrashLog.NAME, keepInternal: Boolean = true) {
+        if (keepInternal) try { file(ctx).writeText(text) } catch (_: Throwable) {}
         // Also in Download/VidGrab so it can be found and sent from the phone's own Files app.
         try {
             val res = ctx.contentResolver

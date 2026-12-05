@@ -56,64 +56,131 @@ private fun loadChannelAvatar(channelId: String, onReady: (android.graphics.Bitm
     }.start()
 }
 
-/** One playlist as the app needs it: its name, its channel, its description and its videos, read with one yt-dlp
- *  request (a single JSON with the playlist and its entries) and kept in memory so reopening is instant. */
+/** One playlist as the app needs it: its name, its channel and its videos. The videos are read with one yt-dlp request that
+ *  prints one JSON line per video AS it is read, so rows can appear while the rest is still coming. The result is kept
+ *  in memory and on disk, so reopening shows the list at once and refreshes it in the background. */
 object PlaylistData {
     class Info(val title: String, val channel: String, val channelId: String, val description: String, val items: List<FeedItem>)
 
     private val memo = ConcurrentHashMap<String, Info>()
+    private const val KEEP = 24
+    private const val MAX_AGE_MS = 21L * 24 * 60 * 60 * 1000
 
     fun cached(url: String): Info? = memo[url]
 
-    fun get(ctx: Context, url: String): Info {
-        memo[url]?.let { return it }
-        val info = read(ctx, url)
-        if (info.items.isNotEmpty()) memo[url] = info
-        return info
+    private fun file(ctx: Context, url: String): java.io.File {
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        return java.io.File(java.io.File(ctx.cacheDir, "pl").apply { mkdirs() }, "$h.json")
     }
 
-    private fun read(ctx: Context, url: String): Info {
+    /** The last full read of this playlist (memory, else disk), however old it is: it is shown at once and then refreshed. */
+    fun cachedAny(ctx: Context, url: String): Info? {
+        memo[url]?.let { return it }
+        return try {
+            val f = file(ctx, url)
+            if (!f.isFile || System.currentTimeMillis() - f.lastModified() > MAX_AGE_MS) return null
+            val o = org.json.JSONObject(f.readText())
+            val arr = o.getJSONArray("items")
+            val items = ArrayList<FeedItem>()
+            for (i in 0 until arr.length()) {
+                val e = arr.getJSONObject(i)
+                val id = e.getString("id")
+                items += FeedItem(id, e.getString("t"), e.optString("c"), e.optLong("d"), e.optLong("v"),
+                    "https://www.youtube.com/watch?v=$id", e.optString("th").ifBlank { null }, false, channelId = o.optString("cid"))
+            }
+            if (items.isEmpty()) null else Info(o.optString("title"), o.optString("channel"), o.optString("cid"), "", items).also { memo[url] = it }
+        } catch (_: Exception) { null }
+    }
+
+    private fun save(ctx: Context, url: String, info: Info) {
+        try {
+            val o = org.json.JSONObject()
+            o.put("title", info.title); o.put("channel", info.channel); o.put("cid", info.channelId)
+            val arr = org.json.JSONArray()
+            for (it in info.items) arr.put(org.json.JSONObject().put("id", it.id).put("t", it.title).put("c", it.channel)
+                .put("d", it.durationSec).put("v", it.views).put("th", it.thumb ?: ""))
+            o.put("items", arr)
+            val dir = file(ctx, url).parentFile
+            dir?.listFiles()?.sortedByDescending { it.lastModified() }?.drop(KEEP - 1)?.forEach { it.delete() }
+            file(ctx, url).writeText(o.toString())
+        } catch (_: Exception) {}
+    }
+
+    private fun entry(o: org.json.JSONObject, channel: String, channelId: String): FeedItem? {
+        val id = o.optString("id", ""); val t = o.optString("title", "")
+        if (id.isEmpty() || t.isEmpty()) return null
+        var thumb: String? = null
+        val th = o.optJSONArray("thumbnails")
+        if (th != null && th.length() > 0) {
+            var best: String? = null; var bestD = Int.MAX_VALUE
+            for (k in 0 until th.length()) {
+                val e = th.optJSONObject(k) ?: continue
+                val u = e.optString("url", ""); if (!u.startsWith("http")) continue
+                val w = e.optInt("width", 0)
+                val d = if (w > 0) Math.abs(w - 640) else 5000
+                if (d < bestD) { bestD = d; best = u }
+            }
+            thumb = best
+        }
+        if (thumb == null) thumb = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+        val dur = if (o.has("duration") && !o.isNull("duration")) o.optDouble("duration", 0.0).toLong() else 0L
+        val views = if (o.has("view_count") && !o.isNull("view_count")) o.optLong("view_count", 0L) else 0L
+        val ch = channel.ifBlank { o.optString("channel", "").ifBlank { o.optString("uploader", "") } }
+        return FeedItem(id, t, ch, dur, views, "https://www.youtube.com/watch?v=$id", thumb, false, channelId = channelId)
+    }
+
+    /** Reads the playlist; [onUpdate] gets the list so far (called from the reading thread, about every 300 ms) while
+     *  videos arrive. Returns the full list. */
+    fun stream(ctx: Context, url: String, onUpdate: (Info) -> Unit): Info {
         Engine.ensureInit(ctx)
         if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
         val req = YoutubeDLRequest(url)
         Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
         Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
-        req.addOption("--flat-playlist"); req.addOption("--dump-single-json"); req.addOption("--no-warnings")
+        // One JSON line per video, printed as each is read (the single-JSON form prints nothing until the end).
+        req.addOption("--flat-playlist"); req.addOption("--dump-json"); req.addOption("--no-warnings")
         req.addOption("--playlist-end", "200")
         req.addOption("--socket-timeout", "15")
-        val raw = YoutubeDL.getInstance().execute(req, null, null).out
-        val start = raw.indexOf('{')
-        if (start < 0) throw IllegalStateException("No playlist info")
-        val root = org.json.JSONObject(raw.substring(start))
-        val title = root.optString("title", "").ifBlank { root.optString("playlist_title", "") }
-        val channel = root.optString("channel", "").ifBlank { root.optString("uploader", "") }
-        val channelId = root.optString("channel_id", "").ifBlank { root.optString("uploader_id", "") }
-        val desc = root.optString("description", "")
-        val arr = root.optJSONArray("entries") ?: org.json.JSONArray()
         val items = ArrayList<FeedItem>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optString("id", ""); val t = o.optString("title", "")
-            if (id.isEmpty() || t.isEmpty()) continue
-            var thumb: String? = null
-            val th = o.optJSONArray("thumbnails")
-            if (th != null && th.length() > 0) {
-                var best: String? = null; var bestD = Int.MAX_VALUE
-                for (k in 0 until th.length()) {
-                    val e = th.optJSONObject(k) ?: continue
-                    val u = e.optString("url", ""); if (!u.startsWith("http")) continue
-                    val w = e.optInt("width", 0)
-                    val d = if (w > 0) Math.abs(w - 640) else 5000
-                    if (d < bestD) { bestD = d; best = u }
-                }
-                thumb = best
-            }
-            if (thumb == null) thumb = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
-            val dur = if (o.has("duration") && !o.isNull("duration")) o.optDouble("duration", 0.0).toLong() else 0L
-            val views = if (o.has("view_count") && !o.isNull("view_count")) o.optLong("view_count", 0L) else 0L
-            items += FeedItem(id, t, channel, dur, views, "https://www.youtube.com/watch?v=$id", thumb, false, channelId = channelId)
+        val seen = HashSet<String>()
+        var title = ""; var channel = ""; var channelId = ""
+        var lastPush = 0L; var pushedCount = 0
+        fun snapshot() = Info(title, channel, channelId, "", ArrayList(items))
+        fun take(line: String) {
+            val t = line.trim()
+            if (!t.startsWith("{")) return
+            try {
+                val o = org.json.JSONObject(t)
+                if (title.isEmpty()) title = o.optString("playlist_title", "").ifBlank { o.optString("playlist", "") }
+                if (channel.isEmpty()) channel = o.optString("playlist_channel", "").ifBlank { o.optString("playlist_uploader", "") }
+                if (channelId.isEmpty()) channelId = o.optString("playlist_channel_id", "").ifBlank { o.optString("playlist_uploader_id", "") }
+                val it = entry(o, channel, channelId) ?: return
+                if (!seen.add(it.id)) return
+                synchronized(items) { items.add(it) }
+            } catch (_: Exception) {}
         }
-        return Info(title, channel, channelId, desc, items)
+        val res = YoutubeDL.getInstance().execute(req, null) { _, _, line ->
+            take(line)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val n = synchronized(items) { items.size }
+            if (n > pushedCount && (pushedCount == 0 && n >= 1 || now - lastPush >= 300)) {
+                lastPush = now; pushedCount = n
+                try { onUpdate(synchronized(items) { snapshot() }) } catch (_: Exception) {}
+            }
+        }
+        // Lines the callback did not deliver (if any) are taken from the full output.
+        res.out.lineSequence().forEach { take(it) }
+        if (items.isEmpty()) throw IllegalStateException("No playlist info")
+        val info = snapshot()
+        memo[url] = info
+        save(ctx, url, info)
+        return info
+    }
+
+    /** Whole read in one go (no streaming), for callers that only want the result. */
+    fun get(ctx: Context, url: String): Info {
+        memo[url]?.let { if (it.items.isNotEmpty()) return it }
+        return stream(ctx, url) { }
     }
 }
 
@@ -350,29 +417,63 @@ object PlaylistPage {
         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         dlg.show()
 
-        rows.show(listOf(VideoRows.Row.Skeleton))
-        spin.visibility = View.VISIBLE
-        scope.launch {
-            val got = withContext(Dispatchers.IO) { try { PlaylistData.get(ctx, url) } catch (_: Exception) { null } }
-            spin.visibility = View.GONE
-            if (got == null || got.items.isEmpty()) {
-                rows.show(listOf(VideoRows.Row.Note(ctx.getString(R.string.pl_page_empty))))
-                countView.text = ""
-                return@launch
-            }
+        // The page opens with the last list it read (instantly), or placeholders; the list is then read again and videos
+        // are added row by row as they arrive.
+        var shown = 0
+        var firstPlayed = false
+        fun render(got: PlaylistData.Info, final: Boolean, withRows: Boolean = true) {
             info = got
             if (got.title.isNotBlank() && name.isBlank()) titleView.text = got.title
             chanName.text = got.channel.ifBlank { got.title }
             avatar.text = (got.channel.ifBlank { got.title }).take(1).uppercase()
+            desc.text = got.description.lines().firstOrNull { it.isNotBlank() }?.take(180)
+                ?: ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
+            countView.text = ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
+            if (!withRows) return
+            if (shown == 0) {
+                rows.show(got.items.map { VideoRows.Row.Video(it) }); shown = got.items.size
+            } else if (got.items.size > shown) {
+                rows.append(got.items.drop(shown).map { VideoRows.Row.Video(it) }); shown = got.items.size
+            }
+        }
+        val cachedInfo = PlaylistData.cachedAny(ctx, url)
+        if (cachedInfo != null) {
+            render(cachedInfo, false)
+            loadChannelAvatar(cachedInfo.channelId) { bmp ->
+                try { avatarImg.setImageBitmap(bmp); avatarImg.visibility = View.VISIBLE } catch (_: Exception) {}
+            }
+        } else {
+            rows.show(listOf(VideoRows.Row.Skeleton))
+            spin.visibility = View.VISIBLE
+        }
+        val mainH = android.os.Handler(android.os.Looper.getMainLooper())
+        scope.launch {
+            var failed = false
+            val got = withContext(Dispatchers.IO) {
+                try {
+                    PlaylistData.stream(ctx, url) { part ->
+                        // Streamed rows are only used while there is no earlier list on screen; a cached list is replaced once, at the end.
+                        if (cachedInfo == null) mainH.post { if (dlg.isShowing) { spin.visibility = View.GONE; render(part, false) } }
+                    }
+                } catch (_: Exception) { failed = true; null }
+            }
+            spin.visibility = View.GONE
+            if (got == null) {
+                if (cachedInfo == null && shown == 0) {
+                    rows.show(listOf(VideoRows.Row.Note(ctx.getString(R.string.pl_page_empty))))
+                    countView.text = ""
+                }
+                return@launch
+            }
+            render(got, true, withRows = cachedInfo == null)
+            if (cachedInfo != null && (cachedInfo.items.size != got.items.size || cachedInfo.items.map { it.id } != got.items.map { it.id })) {
+                rows.show(got.items.map { VideoRows.Row.Video(it) }); shown = got.items.size
+            }
             // The channel's real picture replaces the letter when it can be read; if it cannot, the letter stays.
             loadChannelAvatar(got.channelId) { bmp ->
                 try { avatarImg.setImageBitmap(bmp); avatarImg.visibility = View.VISIBLE } catch (_: Exception) {}
             }
-            desc.text = got.description.lines().firstOrNull { it.isNotBlank() }?.take(180)
-                ?: ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
-            countView.text = ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
-            rows.show(got.items.map { VideoRows.Row.Video(it) })
-            playInline(got.items.first())
+            if (!firstPlayed) { firstPlayed = true; playInline(got.items.first()) }
         }
     }
 }

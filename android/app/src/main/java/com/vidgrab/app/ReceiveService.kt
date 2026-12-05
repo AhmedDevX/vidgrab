@@ -26,6 +26,12 @@ object ReceiveBus {
         val fingerprint: String? = null,
         /** Nearby (Bluetooth + Wi-Fi Direct) advertising is running. */
         val nearby: Boolean = false,
+        /** Addresses and port the receive server answers on, for the pairing QR code and the diagnostics line. */
+        val hosts: List<String> = emptyList(),
+        val port: Int = 0,
+        val deviceId: String = "",
+        /** Whether this phone's mDNS announcement was registered (yes / failed / registering). */
+        val mdns: String = "",
     )
     val state = MutableStateFlow(State())
 
@@ -144,6 +150,7 @@ class ReceiveService : Service() {
             srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             server = srv
             val discovery = Nsd(this)
+            discovery.onRegisterState = { st -> ReceiveBus.state.value = ReceiveBus.state.value.copy(mdns = st) }
             discovery.advertise(name, srv.listeningPort, identity.deviceId, identity.fingerprint)
             nsd = discovery
             // Nearby (Bluetooth + Wi-Fi Direct) alongside the same-Wi-Fi
@@ -159,7 +166,8 @@ class ReceiveService : Service() {
             }
             ReceiveBus.state.value = ReceiveBus.State(
                 active = true, deviceName = name,
-                fingerprint = identity.fingerprint, nearby = nearbyOn)
+                fingerprint = identity.fingerprint, nearby = nearbyOn,
+                hosts = lanHosts(), port = srv.listeningPort, deviceId = identity.deviceId, mdns = discovery.registerState)
             startForeground(NOTIF_ID, ongoingNotification(name))
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vidgrab:receive")
