@@ -555,7 +555,10 @@ class DownloadService : Service() {
                         req.addOption("--concurrent-fragments", DlPrefs.fragments(this).toString())
                         // A plain HTTP download is one connection, and one connection is easy to throttle. Asking for the
                         // file in ranges gets several at once; yt-dlp documents --http-chunk-size for exactly this.
-                        DlPrefs.chunk(this).let { if (it != "0") req.addOption("--http-chunk-size", it) }
+                        // Only for YouTube's own links: they are plain https files. An HLS (m3u8) download from any other
+                        // site gets its fragments read in ranges too, and a site that answers those inconsistently fails
+                        // every fragment ("Conflicting range") and the run ends with an empty file.
+                        if (fastEligible(url)) DlPrefs.chunk(this).let { if (it != "0") req.addOption("--http-chunk-size", it) }
                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
                         // Bounded retries: yt-dlp's default of 10 per fragment turns one refused link into minutes of waiting.
                         req.addOption("--retries", "3")
@@ -1087,7 +1090,7 @@ class DownloadService : Service() {
             "requested format" in l -> R.string.fail_r_format
             "video unavailable" in l || "private video" in l || "been removed" in l || "your country" in l || "not available in" in l -> R.string.fail_r_unavail
             "403" in l || "429" in l || "forbidden" in l || "too many requests" in l -> R.string.fail_r_blocked
-            "no output file" in l -> R.string.fail_r_empty
+            "no output file" in l || "conflicting range" in l || "downloaded file is empty" in l -> R.string.fail_r_empty
             "timed out" in l || "timeout" in l || "connection" in l || "network" in l || "resolve" in l || "ssl" in l ||
                 "unreachable" in l || "reset" in l || "eof" in l || "incomplete" in l || "urlopen" in l || "unable to download" in l -> R.string.fail_r_network
             else -> R.string.fail_r_unknown
