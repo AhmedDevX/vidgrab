@@ -602,6 +602,18 @@ class DownloadService : Service() {
                             }
                             attempts++
                             val room = attempts <= 8
+                            // A refused or rate limited answer needs a moment before the next ask: retrying in the
+                            // same instant spends every player client in a second and the download ends on 403/429.
+                            val low = (e.message ?: e.toString()).lowercase()
+                            val pauseMs = when {
+                                low.contains("429") || low.contains("too many requests") -> 3000L * minOf(attempts, 2)
+                                low.contains("403") || low.contains("forbidden") -> 1500L * minOf(attempts, 2)
+                                else -> 0L
+                            }
+                            if (pauseMs > 0 && room) {
+                                DlTiming.mark(job, "run wait-before-retry ms=$pauseMs attempt=$attempts")
+                                try { Thread.sleep(pauseMs) } catch (_: InterruptedException) {}
+                            }
                             // The saved info or the fast client may not work for this link (expired stream links,
                             // missing formats): fall back to the normal full read and retry the same selector.
                             if (infoFile != null && room) {
@@ -645,11 +657,26 @@ class DownloadService : Service() {
             // It runs only when no subtitles were asked for (that read carries no subtitle list) and when it is on
             // in Settings; anything it cannot do falls back to yt-dlp below, with the reason in the timeline.
             var fastFile: File? = null
-            if (subs == null && DlPrefs.fastDl(this)) {
+            // Video only: an audio download (MP3) keeps the yt-dlp path, which extracts the sound. The fast path
+            // joins a video stream with an audio stream, so on an audio job it would save an MP4 instead.
+            if (subs == null && !audioOnly && DlPrefs.fastDl(this) && fastEligible(url)) {
                 try {
                     fastFile = tryFast(job, url, tmpDir)
-                } catch (e: FastDl.Fail) {
+                } catch (t: Throwable) {
                     if (job.cancelled()) throw IllegalStateException("cancelled")
+                    if (t !is FastDl.Fail) DlTiming.mark(job, "fastdl fell back: " + (t.message ?: t.toString()).take(120))
+                    // The site just refused these requests. Give the next attempt (yt-dlp, with its own fresh link) a
+                    // moment instead of asking again in the same instant, which is what turns a limit into a failure.
+                    val m = t.message ?: ""
+                    val waitMs = when {
+                        m.contains("429") -> 4000L
+                        m.contains("403") -> 1500L
+                        else -> 0L
+                    }
+                    if (waitMs > 0) {
+                        DlTiming.mark(job, "fastdl wait-before-ytdlp ms=$waitMs why=" + m.take(40))
+                        try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
+                    }
                 }
             }
             if (fastFile == null) try {
@@ -754,6 +781,17 @@ class DownloadService : Service() {
 
     /** Which streams a quality choice means in the fast read: the itags when the selector names them, else the
      *  best video up to the selector's height limit, with the best audio. Null when nothing fits. */
+    /** The fast downloader reads its streams from YouTube's player answer, so it only ever runs on a YouTube link.
+     *  A link from anywhere else (Pinterest, Instagram, X, Facebook) goes to yt-dlp from the first byte: those sites
+     *  refuse a direct range request with 403, and yt-dlp is the only thing that knows how to ask them. */
+    private fun fastEligible(u: String): Boolean {
+        val h = try { android.net.Uri.parse(u).host?.lowercase() ?: "" } catch (_: Throwable) { "" }
+        if (h.isEmpty()) return false
+        val youtube = h == "youtu.be" || h == "youtube.com" || h.endsWith(".youtube.com") ||
+            h == "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com")
+        return youtube && YtFast.videoId(u) != null
+    }
+
     private fun pickStreams(info: YtFast.Info, format: String): Pair<YtFast.Stream, YtFast.Stream>? {
         val video = info.streams.filter { it.height > 0 && it.size > 0 }
         val audio = info.streams.filter { it.height <= 0 && it.size > 0 }
@@ -789,32 +827,52 @@ class DownloadService : Service() {
         val v = pair.first
         val a = pair.second
         val total = v.size + a.size
-        val conns = DlPrefs.fragments(this).coerceIn(2, 8)
-        DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns")
+        val conns = DlPrefs.fastConns(this)
+        val chunkName = DlPrefs.fastChunk(this)
+        val chunk = FastDl.chunkBytes(chunkName)
+        val aConns = (conns / 2).coerceIn(1, 4)
+        DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
+        // Which host served the streams and whether the URL carries the throttling parameter YouTube adds (n). A
+        // connection whose n is missing or not solved is what makes a single range crawl. No token or value is written.
+        fun urlNote(tag: String, u: String) {
+            try {
+                val uri = android.net.Uri.parse(u)
+                DlTiming.mark(job, "fastdl url $tag host=" + (uri.host ?: "?") +
+                    " n=" + (uri.getQueryParameter("n")?.length ?: 0) +
+                    " params=" + (uri.queryParameterNames?.size ?: 0))
+            } catch (_: Throwable) {}
+        }
+        urlNote("v", v.url)
+        urlNote("a", a.url)
         val dir = File(tmpDir, "fast").apply { mkdirs() }
         val done = java.util.concurrent.atomic.AtomicLong(0)
-        var lastBytes = 0L
-        var lastAt = System.currentTimeMillis()
-        var lastUi = 0L
+        val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
+        val lastSampleAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val lastUiAt = java.util.concurrent.atomic.AtomicLong(0)
         job.curPhase = 1
         job.percent = 0f
         job.detail = getString(R.string.fast_dl_start)
         publish()
+        // One update per 250 ms for all the connections together. The byte count comes from several threads, so the
+        // window is taken once (compareAndSet): two threads reading the same old value measured the speed over a
+        // millisecond and the number jumped around.
         val onBytes: (Long) -> Unit = { n ->
             val d = done.addAndGet(n)
             val now = System.currentTimeMillis()
-            if (now - lastUi >= 250) {
-                lastUi = now
+            val prev = lastUiAt.get()
+            if (now - prev >= 250 && lastUiAt.compareAndSet(prev, now)) {
+                val dt = (now - lastSampleAt.getAndSet(now)).coerceAtLeast(50)
+                val bps = (d - lastBytes.getAndSet(d)) * 1000.0 / dt
                 job.percent = (d * 100.0 / total).toFloat().coerceIn(0f, 99.9f)
-                val dt = (now - lastAt).coerceAtLeast(1)
-                val bps = (d - lastBytes) * 1000.0 / dt
-                lastBytes = d
-                lastAt = now
                 job.detail = getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(total), speedText(bps))
                 publish()
                 notifyProgress(job, job.percent.toInt(), false)
             }
         }
+        // The reply code of each kind of answer, written once: 206 means the server honoured Range, 200 means it sent
+        // the whole file and every range then costs the traffic before its offset.
+        val seenCodes = java.util.Collections.synchronizedSet(HashSet<Int>())
+        val onCode: (Int) -> Unit = { c -> if (seenCodes.add(c)) DlTiming.mark(job, "fastdl range code=$c") }
         // Paused: the connections wait instead of being dropped, so the same ranges continue afterwards.
         val gate: () -> Unit = {
             while (job.paused) {
@@ -825,19 +883,25 @@ class DownloadService : Service() {
         val cancelled: () -> Boolean = { job.cancelled() }
         val started = System.currentTimeMillis()
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
-        val chunk = FastDl.chunkBytes(DlPrefs.chunk(this))
+        // One byte budget for both streams, so a speed limit set in Settings is respected by the whole download
+        // (the yt-dlp path gets the same limit through --limit-rate).
+        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
         val vf = File(dir, "v." + v.ext.ifBlank { "mp4" })
         val af = File(dir, "a." + a.ext.ifBlank { "m4a" })
         val t1 = Thread {
             try {
-                FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, gate, cancelled)
+                FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
+                    DlTiming.mark(job, "fastdl v slice$i ms=$ms")
+                })
             } catch (t: Throwable) {
                 failure.compareAndSet(null, t)
             }
         }
         val t2 = Thread {
             try {
-                FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, 2, chunk, onBytes, gate, cancelled)
+                FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
+                    DlTiming.mark(job, "fastdl a slice$i ms=$ms")
+                })
             } catch (t: Throwable) {
                 failure.compareAndSet(null, t)
             }
@@ -861,10 +925,13 @@ class DownloadService : Service() {
         job.curPhase = 2
         job.detail = getString(R.string.fast_dl_join)
         publish()
-        DlTiming.mark(job, "fastdl joined-after=" + (System.currentTimeMillis() - started) + "ms")
+        val fetchedMs = (System.currentTimeMillis() - started).coerceAtLeast(1)
+        DlTiming.mark(job, "fastdl fetched ms=$fetchedMs bytes=${done.get()} avg=" + speedText(done.get() * 1000.0 / fetchedMs))
         val title = info.title.ifBlank { info.id }.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64).ifBlank { info.id }
         val out = File(tmpDir, title + ".mp4")
+        val muxAt = System.currentTimeMillis()
         val ok = FastDl.mux(vf, af, out)
+        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt))
         dir.deleteRecursively()
         if (!ok || out.length() <= 0) {
             out.delete()

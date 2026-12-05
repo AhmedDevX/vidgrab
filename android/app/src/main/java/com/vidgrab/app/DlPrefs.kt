@@ -43,6 +43,18 @@ object DlPrefs {
      *  once and joined into one file, instead of one connection per stream. Saved value "fast_dl", on by default. */
     fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", true)
 
+    /** How many range connections the fast downloader opens for the video stream. "fast_conns", 8 by default. */
+    fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 8).coerceIn(2, 16)
+    fun setFastConns(c: Context, n: Int) { p(c).edit().putInt("fast_conns", n.coerceIn(2, 16)).apply() }
+
+    /** The smallest range the fast downloader asks for. The file is split between the connections, so this only
+     *  keeps the number of requests down on a big file. "fast_chunk", "4M" by default. */
+    fun fastChunk(c: Context): String {
+        val v = p(c).getString("fast_chunk", "4M") ?: "4M"
+        return if (v.matches(Regex("\\d+[KMG]"))) v else "4M"
+    }
+    fun setFastChunk(c: Context, v: String) { p(c).edit().putString("fast_chunk", v).apply() }
+
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
 
     fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }

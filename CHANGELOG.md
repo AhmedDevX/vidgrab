@@ -2,6 +2,17 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.76
+
+- Settings > Speed has two rows for the fast download: how many range connections it opens (2, 4, 6, 8, 12 or 16; 8 by default) and the smallest range it will ask for (4M to 32M; 4M by default), so it can be tried on a real network without a new build. The file is divided evenly between the connections and a slice is never smaller than that range, so a large file is not cut into tiny requests.
+- The speed shown during a fast download is measured once per 250 ms for all connections together. It was sampled by several threads at once, so two of them could read the same old value and measure the speed over a millisecond.
+- wagha-timing.txt now records what the site answers for each range (206 honoured the range, 200 sent the whole file), how long the ranges took, the average speed, and how long the join took.
+- A speed limit set in Settings now holds for the fast download too: one byte budget is shared by every connection of the job, video and audio together. The yt-dlp path keeps the same limit through --limit-rate.
+- Fix: the fast path ran for an audio-only (MP3) download and saved an MP4, because the guard only checked subtitles and the switch. It now runs for video only.
+- Fix: a link from a site other than YouTube could end in "the site refused the download (403 or 429)" with nothing saved. The fast download now runs on YouTube links only; a Pinterest, Instagram, X or Facebook link goes to yt-dlp from the first byte, which is what those sites need. Any failure of the fast way, including an unexpected exception, falls back to yt-dlp instead of failing the download.
+- The fast download opens its connections one after another 300 ms apart instead of all at once, retries a 429 with a growing wait (1.5 s, 6 s, 10 s) instead of a fixed 400 ms, stops at once on a 403 so yt-dlp gets a fresh link, and pauses a few seconds after a refusal before the next attempt. wagha-timing.txt records those waits.
+- The failure message no longer claims it is waiting when it is not: it says the site refused the download and nothing was saved.
+
 ## v1.5.74
 
 - Downloads are no longer one connection per stream. The video and the audio are fetched at the same time, each over several HTTP range connections at once, then joined into one MP4 on the phone without re-encoding (FastDl). A single connection is easy to throttle, which is what made a download wait before the first byte and then crawl. It is on by default and can be switched off in Settings > Speed; when it cannot finish (an expired link, a stream the phone cannot join) the download continues with yt-dlp and the reason is written to wagha-timing.txt.

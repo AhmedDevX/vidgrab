@@ -1,0 +1,473 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7ba4f67..3af5911 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,17 @@
+ 
+ Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
+ 
++## v1.5.76
++
++- Settings > Speed has two rows for the fast download: how many range connections it opens (2, 4, 6, 8, 12 or 16; 8 by default) and the smallest range it will ask for (4M to 32M; 4M by default), so it can be tried on a real network without a new build. The file is divided evenly between the connections and a slice is never smaller than that range, so a large file is not cut into tiny requests.
++- The speed shown during a fast download is measured once per 250 ms for all connections together. It was sampled by several threads at once, so two of them could read the same old value and measure the speed over a millisecond.
++- wagha-timing.txt now records what the site answers for each range (206 honoured the range, 200 sent the whole file), how long the ranges took, the average speed, and how long the join took.
++- A speed limit set in Settings now holds for the fast download too: one byte budget is shared by every connection of the job, video and audio together. The yt-dlp path keeps the same limit through --limit-rate.
++- Fix: the fast path ran for an audio-only (MP3) download and saved an MP4, because the guard only checked subtitles and the switch. It now runs for video only.
++- Fix: a link from a site other than YouTube could end in "the site refused the download (403 or 429)" with nothing saved. The fast download now runs on YouTube links only; a Pinterest, Instagram, X or Facebook link goes to yt-dlp from the first byte, which is what those sites need. Any failure of the fast way, including an unexpected exception, falls back to yt-dlp instead of failing the download.
++- The fast download opens its connections one after another 300 ms apart instead of all at once, retries a 429 with a growing wait (1.5 s, 6 s, 10 s) instead of a fixed 400 ms, stops at once on a 403 so yt-dlp gets a fresh link, and pauses a few seconds after a refusal before the next attempt. wagha-timing.txt records those waits.
++- The failure message no longer claims it is waiting when it is not: it says the site refused the download and nothing was saved.
++
+ ## v1.5.74
+ 
+ - Downloads are no longer one connection per stream. The video and the audio are fetched at the same time, each over several HTTP range connections at once, then joined into one MP4 on the phone without re-encoding (FastDl). A single connection is easy to throttle, which is what made a download wait before the first byte and then crawl. It is on by default and can be switched off in Settings > Speed; when it cannot finish (an expired link, a stream the phone cannot join) the download continues with yt-dlp and the reason is written to wagha-timing.txt.
+diff --git a/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt b/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt
+index e89052f..addd991 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt
+@@ -43,6 +43,18 @@ object DlPrefs {
+      *  once and joined into one file, instead of one connection per stream. Saved value "fast_dl", on by default. */
+     fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", true)
+ 
++    /** How many range connections the fast downloader opens for the video stream. "fast_conns", 8 by default. */
++    fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 8).coerceIn(2, 16)
++    fun setFastConns(c: Context, n: Int) { p(c).edit().putInt("fast_conns", n.coerceIn(2, 16)).apply() }
++
++    /** The smallest range the fast downloader asks for. The file is split between the connections, so this only
++     *  keeps the number of requests down on a big file. "fast_chunk", "4M" by default. */
++    fun fastChunk(c: Context): String {
++        val v = p(c).getString("fast_chunk", "4M") ?: "4M"
++        return if (v.matches(Regex("\\d+[KMG]"))) v else "4M"
++    }
++    fun setFastChunk(c: Context, v: String) { p(c).edit().putString("fast_chunk", v).apply() }
++
+     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+ 
+     fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index 9ef2414..e949961 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -602,6 +602,18 @@ class DownloadService : Service() {
+                             }
+                             attempts++
+                             val room = attempts <= 8
++                            // A refused or rate limited answer needs a moment before the next ask: retrying in the
++                            // same instant spends every player client in a second and the download ends on 403/429.
++                            val low = (e.message ?: e.toString()).lowercase()
++                            val pauseMs = when {
++                                low.contains("429") || low.contains("too many requests") -> 3000L * minOf(attempts, 2)
++                                low.contains("403") || low.contains("forbidden") -> 1500L * minOf(attempts, 2)
++                                else -> 0L
++                            }
++                            if (pauseMs > 0 && room) {
++                                DlTiming.mark(job, "run wait-before-retry ms=$pauseMs attempt=$attempts")
++                                try { Thread.sleep(pauseMs) } catch (_: InterruptedException) {}
++                            }
+                             // The saved info or the fast client may not work for this link (expired stream links,
+                             // missing formats): fall back to the normal full read and retry the same selector.
+                             if (infoFile != null && room) {
+@@ -645,11 +657,26 @@ class DownloadService : Service() {
+             // It runs only when no subtitles were asked for (that read carries no subtitle list) and when it is on
+             // in Settings; anything it cannot do falls back to yt-dlp below, with the reason in the timeline.
+             var fastFile: File? = null
+-            if (subs == null && DlPrefs.fastDl(this)) {
++            // Video only: an audio download (MP3) keeps the yt-dlp path, which extracts the sound. The fast path
++            // joins a video stream with an audio stream, so on an audio job it would save an MP4 instead.
++            if (subs == null && !audioOnly && DlPrefs.fastDl(this) && fastEligible(url)) {
+                 try {
+                     fastFile = tryFast(job, url, tmpDir)
+-                } catch (e: FastDl.Fail) {
++                } catch (t: Throwable) {
+                     if (job.cancelled()) throw IllegalStateException("cancelled")
++                    if (t !is FastDl.Fail) DlTiming.mark(job, "fastdl fell back: " + (t.message ?: t.toString()).take(120))
++                    // The site just refused these requests. Give the next attempt (yt-dlp, with its own fresh link) a
++                    // moment instead of asking again in the same instant, which is what turns a limit into a failure.
++                    val m = t.message ?: ""
++                    val waitMs = when {
++                        m.contains("429") -> 4000L
++                        m.contains("403") -> 1500L
++                        else -> 0L
++                    }
++                    if (waitMs > 0) {
++                        DlTiming.mark(job, "fastdl wait-before-ytdlp ms=$waitMs why=" + m.take(40))
++                        try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
++                    }
+                 }
+             }
+             if (fastFile == null) try {
+@@ -754,6 +781,17 @@ class DownloadService : Service() {
+ 
+     /** Which streams a quality choice means in the fast read: the itags when the selector names them, else the
+      *  best video up to the selector's height limit, with the best audio. Null when nothing fits. */
++    /** The fast downloader reads its streams from YouTube's player answer, so it only ever runs on a YouTube link.
++     *  A link from anywhere else (Pinterest, Instagram, X, Facebook) goes to yt-dlp from the first byte: those sites
++     *  refuse a direct range request with 403, and yt-dlp is the only thing that knows how to ask them. */
++    private fun fastEligible(u: String): Boolean {
++        val h = try { android.net.Uri.parse(u).host?.lowercase() ?: "" } catch (_: Throwable) { "" }
++        if (h.isEmpty()) return false
++        val youtube = h == "youtu.be" || h == "youtube.com" || h.endsWith(".youtube.com") ||
++            h == "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com")
++        return youtube && YtFast.videoId(u) != null
++    }
++
+     private fun pickStreams(info: YtFast.Info, format: String): Pair<YtFast.Stream, YtFast.Stream>? {
+         val video = info.streams.filter { it.height > 0 && it.size > 0 }
+         val audio = info.streams.filter { it.height <= 0 && it.size > 0 }
+@@ -789,32 +827,52 @@ class DownloadService : Service() {
+         val v = pair.first
+         val a = pair.second
+         val total = v.size + a.size
+-        val conns = DlPrefs.fragments(this).coerceIn(2, 8)
+-        DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns")
++        val conns = DlPrefs.fastConns(this)
++        val chunkName = DlPrefs.fastChunk(this)
++        val chunk = FastDl.chunkBytes(chunkName)
++        val aConns = (conns / 2).coerceIn(1, 4)
++        DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
++        // Which host served the streams and whether the URL carries the throttling parameter YouTube adds (n). A
++        // connection whose n is missing or not solved is what makes a single range crawl. No token or value is written.
++        fun urlNote(tag: String, u: String) {
++            try {
++                val uri = android.net.Uri.parse(u)
++                DlTiming.mark(job, "fastdl url $tag host=" + (uri.host ?: "?") +
++                    " n=" + (uri.getQueryParameter("n")?.length ?: 0) +
++                    " params=" + (uri.queryParameterNames?.size ?: 0))
++            } catch (_: Throwable) {}
++        }
++        urlNote("v", v.url)
++        urlNote("a", a.url)
+         val dir = File(tmpDir, "fast").apply { mkdirs() }
+         val done = java.util.concurrent.atomic.AtomicLong(0)
+-        var lastBytes = 0L
+-        var lastAt = System.currentTimeMillis()
+-        var lastUi = 0L
++        val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
++        val lastSampleAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
++        val lastUiAt = java.util.concurrent.atomic.AtomicLong(0)
+         job.curPhase = 1
+         job.percent = 0f
+         job.detail = getString(R.string.fast_dl_start)
+         publish()
++        // One update per 250 ms for all the connections together. The byte count comes from several threads, so the
++        // window is taken once (compareAndSet): two threads reading the same old value measured the speed over a
++        // millisecond and the number jumped around.
+         val onBytes: (Long) -> Unit = { n ->
+             val d = done.addAndGet(n)
+             val now = System.currentTimeMillis()
+-            if (now - lastUi >= 250) {
+-                lastUi = now
++            val prev = lastUiAt.get()
++            if (now - prev >= 250 && lastUiAt.compareAndSet(prev, now)) {
++                val dt = (now - lastSampleAt.getAndSet(now)).coerceAtLeast(50)
++                val bps = (d - lastBytes.getAndSet(d)) * 1000.0 / dt
+                 job.percent = (d * 100.0 / total).toFloat().coerceIn(0f, 99.9f)
+-                val dt = (now - lastAt).coerceAtLeast(1)
+-                val bps = (d - lastBytes) * 1000.0 / dt
+-                lastBytes = d
+-                lastAt = now
+                 job.detail = getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(total), speedText(bps))
+                 publish()
+                 notifyProgress(job, job.percent.toInt(), false)
+             }
+         }
++        // The reply code of each kind of answer, written once: 206 means the server honoured Range, 200 means it sent
++        // the whole file and every range then costs the traffic before its offset.
++        val seenCodes = java.util.Collections.synchronizedSet(HashSet<Int>())
++        val onCode: (Int) -> Unit = { c -> if (seenCodes.add(c)) DlTiming.mark(job, "fastdl range code=$c") }
+         // Paused: the connections wait instead of being dropped, so the same ranges continue afterwards.
+         val gate: () -> Unit = {
+             while (job.paused) {
+@@ -825,19 +883,25 @@ class DownloadService : Service() {
+         val cancelled: () -> Boolean = { job.cancelled() }
+         val started = System.currentTimeMillis()
+         val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+-        val chunk = FastDl.chunkBytes(DlPrefs.chunk(this))
++        // One byte budget for both streams, so a speed limit set in Settings is respected by the whole download
++        // (the yt-dlp path gets the same limit through --limit-rate).
++        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
+         val vf = File(dir, "v." + v.ext.ifBlank { "mp4" })
+         val af = File(dir, "a." + a.ext.ifBlank { "m4a" })
+         val t1 = Thread {
+             try {
+-                FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, gate, cancelled)
++                FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
++                    DlTiming.mark(job, "fastdl v slice$i ms=$ms")
++                })
+             } catch (t: Throwable) {
+                 failure.compareAndSet(null, t)
+             }
+         }
+         val t2 = Thread {
+             try {
+-                FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, 2, chunk, onBytes, gate, cancelled)
++                FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
++                    DlTiming.mark(job, "fastdl a slice$i ms=$ms")
++                })
+             } catch (t: Throwable) {
+                 failure.compareAndSet(null, t)
+             }
+@@ -861,10 +925,13 @@ class DownloadService : Service() {
+         job.curPhase = 2
+         job.detail = getString(R.string.fast_dl_join)
+         publish()
+-        DlTiming.mark(job, "fastdl joined-after=" + (System.currentTimeMillis() - started) + "ms")
++        val fetchedMs = (System.currentTimeMillis() - started).coerceAtLeast(1)
++        DlTiming.mark(job, "fastdl fetched ms=$fetchedMs bytes=${done.get()} avg=" + speedText(done.get() * 1000.0 / fetchedMs))
+         val title = info.title.ifBlank { info.id }.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64).ifBlank { info.id }
+         val out = File(tmpDir, title + ".mp4")
++        val muxAt = System.currentTimeMillis()
+         val ok = FastDl.mux(vf, af, out)
++        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt))
+         dir.deleteRecursively()
+         if (!ok || out.length() <= 0) {
+             out.delete()
+diff --git a/android/app/src/main/java/com/vidgrab/app/FastDl.kt b/android/app/src/main/java/com/vidgrab/app/FastDl.kt
+index 4727d52..0d46f2d 100644
+--- a/android/app/src/main/java/com/vidgrab/app/FastDl.kt
++++ b/android/app/src/main/java/com/vidgrab/app/FastDl.kt
+@@ -53,18 +53,25 @@ object FastDl {
+      */
+     fun fetch(
+         part: Part, out: File, workers: Int, chunk: Long,
+-        onBytes: (Long) -> Unit, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
++        onBytes: (Long) -> Unit, onCode: (Int) -> Unit = {}, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
++        budget: Budget? = null, onSlice: (Int, Long) -> Unit = { _, _ -> }, startDelayMs: Long = 0,
+     ): File {
+         val total = part.size
+-        val w = workers.coerceIn(1, 8)
++        val w = workers.coerceIn(1, 16)
++        val limiter = budget
++        // Set when one slice is refused for good (403) or gives up: the rest stop too, instead of adding more
++        // requests to a site that is already refusing them.
++        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+         if (total <= 0) {
+             // The size is unknown: one connection, no ranges, nothing to split.
+-            range(part, longArrayOf(0, -1), out, onBytes, gate, cancelled)
++            range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop)
+             return out
+         }
+-        // Fixed-size ranges (the size from Settings) unless that would make more than a few per connection,
+-        // in which case the file is split evenly between the connections.
+-        val step = if (chunk in 1 until total) maxOf(chunk, (total + w - 1) / w) else (total + w - 1) / w
++        // One slice per connection, so every connection has work to do from the start. The slice is the file divided
++        // by the connections, and never smaller than the range size from Settings nor than 4 MB: that keeps the
++        // number of requests down on a big file.
++        val floor = maxOf(if (chunk > 0) chunk else 0L, 4L * 1024 * 1024)
++        val step = maxOf((total + w - 1) / w, floor).coerceAtLeast(1)
+         val ranges = ArrayList<LongArray>()
+         var s = 0L
+         while (s < total) {
+@@ -77,18 +84,25 @@ object FastDl {
+         val bad = ConcurrentLinkedQueue<Throwable>()
+         val threads = (0 until minOf(w, ranges.size)).map {
+             Thread {
++                // Connections open one after another, not all in the same instant: a burst of range requests from one
++                // address is what gets a 429, and every attempt after it is refused too.
++                val delay = startDelayMs + minOf(it, 8) * 300L
++                if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
+                 while (true) {
+-                    if (cancelled()) return@Thread
++                    if (stop.get() || cancelled()) return@Thread
+                     val i = next.getAndIncrement()
+                     if (i >= ranges.size) return@Thread
+                     val f = File(dir, "p$i")
+                     val want = ranges[i][1] - ranges[i][0] + 1
+                     if (f.length() == want) continue          // already here: a stopped download continues
++                    val t0 = System.currentTimeMillis()
+                     try {
+                         if (f.length() > want) f.delete()
+-                        range(part, ranges[i], f, onBytes, gate, cancelled)
++                        range(part, ranges[i], f, onBytes, onCode, gate, cancelled, limiter, stop)
++                        onSlice(i, System.currentTimeMillis() - t0)
+                     } catch (t: Throwable) {
+                         bad += t
++                        stop.set(true)
+                         return@Thread
+                     }
+                 }
+@@ -120,14 +134,33 @@ object FastDl {
+         return out
+     }
+ 
++    /** One byte budget shared by every connection of one download, so the total stays under the limit the user set
++     *  in Settings instead of each connection being limited on its own. */
++    class Budget(private val bytesPerSec: Long) {
++        private val started = System.currentTimeMillis()
++        private val sent = AtomicLong(0)
++        fun await(n: Int) {
++            if (bytesPerSec <= 0) return
++            val total = sent.addAndGet(n.toLong())
++            val targetMs = total * 1000L / bytesPerSec
++            val elapsed = System.currentTimeMillis() - started
++            val sleep = targetMs - elapsed
++            if (sleep > 0) {
++                try { Thread.sleep(sleep.coerceAtMost(500)) } catch (_: InterruptedException) {}
++            }
++        }
++    }
++
+     /** One range, up to three tries. A server that ignores Range and answers 200 is handled by skipping
+      *  to our slice, so a plain download still works. */
+     private fun range(
+         part: Part, r: LongArray, f: File,
+-        onBytes: (Long) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
++        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
++        limit: Budget? = null, stop: java.util.concurrent.atomic.AtomicBoolean? = null,
+     ) {
+         val whole = r[1] < 0
+         var attempt = 0
++        var wait = 0L
+         while (true) {
+             attempt++
+             val want = if (whole) -1L else r[1] - r[0] + 1
+@@ -145,7 +178,11 @@ object FastDl {
+                 c.setRequestProperty("Accept-Encoding", "identity")
+                 if (!whole) c.setRequestProperty("Range", "bytes=$from-${r[1]}")
+                 val code = c.responseCode
++                onCode(code)
+                 if (code == 416) { f.delete(); return }               // nothing left in this range
++                // A refused link stays refused: asking again only adds requests. Stop the other connections too and
++                // let the caller fall back to yt-dlp, which gets its own fresh link.
++                if (code == 403) { stop?.set(true); throw Fail("HTTP 403") }
+                 if (code !in 200..299) throw Fail("HTTP $code")
+                 // 200 for a range request means the server ignored Range: skip forward to our slice.
+                 var skip = if (!whole && code == 200) from else 0L
+@@ -167,6 +204,7 @@ object FastDl {
+                                 o.write(buf, off, n - off)
+                                 onBytes((n - off).toLong())
+                                 have += n - off
++                                limit?.await(n - off)
+                             }
+                             if (!whole && have >= want) break
+                         }
+@@ -176,13 +214,16 @@ object FastDl {
+                 throw Fail("short range: $have of $want")
+             } catch (e: Throwable) {
+                 val msg = e.message ?: e.toString()
+-                if (msg == "cancelled" || cancelled() || attempt >= 3) {
++                if (msg == "cancelled" || cancelled() || attempt >= 4 || msg.contains("403")) {
+                     throw if (e is Fail) e else Fail(msg)
+                 }
++                // 429 is a rate limit, not a refusal: wait longer each time instead of hammering, and keep the bytes
++                // already on disk so the retry continues where it stopped.
++                wait = if (msg.contains("429")) minOf(attempt.toLong() * attempt * 1500L, 10_000L) else 400L * attempt
+             } finally {
+                 try { c?.disconnect() } catch (_: Throwable) {}
+             }
+-            try { Thread.sleep(400L * attempt) } catch (_: InterruptedException) { return }
++            try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+index cb05bb9..fbb2570 100644
+--- a/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/MainActivity.kt
+@@ -1682,6 +1682,13 @@ class MainActivity : AppCompatActivity() {
+         val (card, inner) = newOptionsCard(col)
+         switchLine(inner, "fast_yt", true, R.string.fast_title, R.string.fast_hint)
+         switchLine(inner, "fast_dl", true, R.string.fastdl_title, R.string.fastdl_hint)
++        // For trying the fast path on a real network: more connections or a bigger range, without a new build.
++        choiceButton(inner, R.string.fastdl_conns, { DlPrefs.fastConns(this).toString() }, {
++            listOf(2, 4, 6, 8, 12, 16).map { n -> n.toString() to { DlPrefs.setFastConns(this, n) } }
++        })
++        choiceButton(inner, R.string.fastdl_chunk, { DlPrefs.fastChunk(this) }, {
++            listOf("4M", "8M", "16M", "32M").map { v -> v to { DlPrefs.setFastChunk(this, v) } }
++        })
+         switchLine(inner, "prefetch_info", true, R.string.prefetch_title, R.string.prefetch_hint)
+         inner.addView(com.google.android.material.button.MaterialButton(
+             this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index e6907db..0bf1338 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.76", listOf(R.string.wn_1575_1, R.string.wn_1576_1, R.string.wn_1576_2)),
+         Entry("1.5.74", listOf(R.string.wn_1574_1, R.string.wn_1574_2, R.string.wn_1574_3, R.string.wn_1574_4)),
+         Entry("1.5.72", listOf(R.string.wn_1572_1, R.string.wn_1572_2, R.string.wn_1572_3, R.string.wn_1572_4, R.string.wn_1572_5)),
+         Entry("1.5.70", listOf(R.string.wn_1570_1, R.string.wn_1570_2)),
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index eed272d..d2c6ca4 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -274,6 +274,8 @@
+     <string name="fast_hint">شغّال تلقائيًا. بيتخطى خطوة الجافاسكريبت البطيئة في يوتيوب عن طريق عميل تشغيل تاني. ممكن يعرض جودات أقل، وبعض الفيديوهات (زي بتاعة الأطفال) مش هتشتغل بيه. لو فشل، واغا بيحاول بالطريقة العادية.</string>
+     <string name="fastdl_title">تنزيل متعدد الاتصالات</string>
+     <string name="fastdl_hint">شغّال تلقائيًا. الفيديو والصوت بيتنزّلوا مع بعض، كل واحد على كذا اتصال في نفس الوقت، وبعدين يتضمّوا في ملف MP4 واحد على الموبايل. الاتصال الواحد لكل ستريم سهل إن الشبكة تبطّيه، وده اللي كان بيخلي التنزيل يستنى قبل أول بايت وبعدين يزحف. ولو الطريقة السريعة مش عارفة تخلّص (رابط منتهي، أو ستريم مش عارف يضمّه)، التنزيل بيكمّل بـ yt-dlp والسبب بيتكتب في wagha-timing.txt.</string>
++    <string name="fastdl_conns">عدد اتصالات التنزيل السريع</string>
++    <string name="fastdl_chunk">أصغر حجم شريحة</string>
+     <string name="fast_dl_start">بيبدأ الفيديو والصوت مع بعض...</string>
+     <string name="fast_dl_detail">%1$s / %2$s  \u00b7  %3$s</string>
+     <string name="fast_dl_join">بيضم الفيديو والصوت...</string>
+@@ -841,7 +843,7 @@
+     <string name="fail_r_signin">الموقع بيطلب تسجيل دخول أو التأكد إنك مش روبوت.</string>
+     <string name="fail_r_format">الجودة اللي اخترتها مش متاحة للفيديو ده.</string>
+     <string name="fail_r_unavail">الفيديو خاص أو اتشال أو مش متاح في بلدك.</string>
+-    <string name="fail_r_blocked">الموقع رفض التحميل دلوقتي (خطأ 403 أو 429). الانتظار شوية أو تحديث yt-dlp غالبًا بيحل المشكلة.</string>
++    <string name="fail_r_blocked">الموقع رفض التنزيل (خطأ 403 أو 429). مفيش حاجة اتحفظت. جرّب تاني بعد شوية، أو حدّث yt-dlp؛ واللينك اللي محتاج تسجيل دخول مش هينزل من غيره.</string>
+     <string name="fail_r_empty">التحميل انتهى بس مفيش ملف اتعمل.</string>
+     <string name="fail_r_unknown">WAGHA مقدرش يعرف السبب. انسخ التفاصيل علشان تشوف الخطأ بالظبط.</string>
+     <string name="fail_kept">اللي اتحمّل اتحفظ: حمّل نفس الرابط تاني وهيكمّل من مكانه.</string>
+@@ -1159,7 +1161,7 @@
+     <string name="wn_1560_5">الفيديوهات اللي مكانتش بتشتغل بقت تشتغل بمشغّل يوتيوب نفسه جوه التطبيق.</string>
+     <string name="wn_1560_6">اختصارات: اضغط أيقونة التطبيق مطولاً للمشغّل وديني وتعليمي.</string>
+     <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.\n\nالشريط السفلي\nالشريط اللي تحت الشاشة فيه خمس أماكن: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد بيفتح شيت زجاج فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بتبان كاملة بدل ما تتقص.\n\nفيديو بيفضل يحمّل\nلو الفيديو ماشتغلش في خلال حوالي ١٢ ثانية، التطبيق بيسيب المحاولة وبيحوّل نفس المكان لمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» تحت شمال الفيديو لو ده كمان اتمنع.\n\nتذكير (تاب ديني)\nاضغط «تذكير» في تاب ديني. «التذكير» بيفتحه ويقفله، و«كل» بتختار المدة (٥ أو ١٠ أو ١٥ أو ٣٠ أو ٦٠ أو ١٢٠ دقيقة)، و«المحتوى» تختار أذكار أو آيات أو الاتنين، و«اعرض واحد دلوقتي» بيبعت واحد على طول تشوفه. التذكير إشعار عادي بيظهر فوق حوالي ١٠ ثواني وبعدها بيفضل في شريط الإشعارات؛ الـ Dynamic Island حاجة في الآيفون ومش موجودة هنا. محتاج إذن الإشعارات، وفي هونر إعدادات البطارية ممكن تعطّله: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية. وأندرويد ممكن يوصّله متأخر شوية والتليفون نايم.\n\nالتذكير نفسه\nالتذكير بيظهر بصورة واللون الذهبي، وWAGHA تحت الذكر، وفيه زر «ذكر تاني» بيجيب اللي بعده من غير ما تفتح التطبيق. وصف «الشكل» بيبدّل بين كارت الميديا والإشعار العادي؛ كارت الميديا بيسجّل جلسة ميديا حوالي ١٥ ثانية، ومن غير ما يطلب تركيز الصوت ومش بيأثر على اللي شغال، ومش مضمون إن هونر هتعرضه في الكبسولة. شكل الكارت الأسود بالشريط اللي بيظهر في المشغّل خاص بإشعارات الميديا بس، والتذكير مش ميديا.\n\nأزرار المشغّل المشغّل في تاب Player وصفحة المشاهدة بقى بيرسم أزراره بنفسه بشكل الجلاس: دوس على الفيديو يطلع زر تشغيل دهبي في النص، ومعه دايرتين جلاس ترجّع 10 ثواني وتقدّم 10 ثواني، وشريط جلاس تحته فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. وهو شغّال بيختفوا لوحدهم بعد حوالي 4 ثواني؛ دوس على الفيديو تاني ترجّعهم. والقائمة (التلات نقط) لسه فيها السرعة والترجمة والجودة.\n\nلو الفيديو مش شغّال الصندوق بيجرّب الأول يشغّل الفيديو في مشغّل التطبيق. لما يوتيوب يرفض اللينك، نفس الصندوق بيحوّل لمشغّل يوتيوب نفسه، وهناك بتدوس على الفيديو وتشغّله جوه المشغّل ده: أزرار الجلاس بتاعت WAGHA بتتنحّى وترجع لما مشغّل التطبيق يرجع. ولو مشغّل يوتيوب نفسه اترفض، استخدم زر «شغّله جوه WAGHA» يفتح الفيديو في تاب يوتيوب بتاع التطبيق، أو «افتح على يوتيوب».\n\nلو يوتيوب رفض الإمبيد لو الفيديو مش عارف يتشغّل ومشغّل يوتيوب المدمج قال إن الفيديو غير متوفر (خطأ 152-4)، WAGHA بقى يفتح صفحة الفيديو على يوتيوب جوه التطبيق، نفس الصفحة اللي تاب يوتيوب بيستخدمها. الصفحة فيها مشغّل يوتيوب وأزراره وإعلاناته.\n\nصورة القناة وفين الفيديوهات بتفتح صفحة البلاي ليست بتعرض صورة القناة الحقيقية فوق. والدوس على فيديو في البلاي ليست بيفتحه في تاب يوتيوب بتاع WAGHA، نفس الصفحة اللي يوتيوب بيفتحها جوه التطبيق؛ المشغّل المدمج مابقيناش نستخدمه لأن يوتيوب بيرد إن الفيديو غير متوفر (خطأ 152-4). والتحميل بيتم على أجزاء 10 ميجا مع الأجزاء المتوازية، وده أسرع لما الاتصال الواحد بيتحدّد سرعته.\n\nالأحجام وبدء التنزيل\nالحجم بجانب كل جودة هو حجم مساري الفيديو والصوت اللذين سيتم تنزيلهما فعلاً، مجموعين معاً. تظهر ~ لأن الملف النهائي قد يختلف قليلاً. أثناء قراءة الرابط تظهر ثلاث نقاط، والشرطة تعني أن الموقع لم يعطِ حجماً: لا يعرض WAGHA رقماً مخترعاً أبداً. حجم MP3 يفترض نحو 130 كيلوبت لأن التحويل ينشئ ملفاً جديداً (تقدير). يبدأ التنزيل بالمسارين نفسيهما. كل تنزيل يكتب أيضاً سجلاً قصيراً لبدايته في Download/VidGrab/wagha-timing.txt. يبقى على الهاتف ولا يُرسل إلا إذا أرسلته أنت.\n\nسرعة صفحة قائمة التشغيل\nقائمة فتحتها من قبل تظهر فوراً وتتحدث في الخلفية. الفيديوهات الجديدة تظهر صفاً صفاً، والصور تُحمّل أثناء التمرير وتُحفظ على الهاتف.\n\nالمشاركة برمز QR\nإذا لم يظهر الهاتف والكمبيوتر لبعضهما فافتح استلام على الجهاز المستقبِل: يعرض رمز QR وعنوانه. على الجهاز المرسِل اختر الواي فاي نفسه ثم الصف الأخير (امسح رمز QR للجهاز المستقبِل) على الهاتف، أو مسح QR في تطبيق ويندوز، ووجّه الكاميرا إلى الرمز. الرمز يحمل عناوين المستقبِل ومنفذه وبصمته الكاملة فلا حاجة للاكتشاف، والمرسِل لا يثق إلا بجهاز بصمته تطابق الرمز. يطلب الهاتف إذن الكاميرا أول مرة. صفحة المشاركة تعرض أيضاً عنوان هذا الهاتف وهل الاكتشاف يعمل.\n\nقراءة يوتيوب السريعة
+-لرابط يوتيوب يسأل التطبيق مشغّل يوتيوب نفسه عن الفيديو، وهو نفس الطلب الذي يرسله مشغّل الويب. طلب صغير واحد يعيد كل جودة مع حجمها بالبايت ورابطها المباشر، فتظهر الأحجام في لحظة بدل أن تنتظر تشغيل yt-dlp وقراءة الصفحة. ثم يبدأ التنزيل على تلك الروابط المباشرة: لا صفحة تُقرأ ولا صيغة تُرتّب ولا سكربت مشغّل يُحل، وهذا هو سبب الانتظار قبل أول بايت. الطريقة تعرض فيديو H.264 وصوت AAC فقط، لأن كل هاتف يشغّلهما ودمجهما سليم؛ والفيديو الذي جوداته الأعلى بصيغ أخرى لا تظهر جودته الأعلى هنا. وإذا رفض يوتيوب الطلب يرجع التطبيق لقراءة yt-dlp المعتادة ولا يتغير شيء آخر.\n\nالتنزيل السريع\nالفيديو والصوت في الرابط بيتنزّلوا في نفس الوقت، كل واحد على كذا اتصال، وبعدين يتضمّوا في ملف MP4 واحد على الموبايل من غير إعادة ترميز، زي ما برامج الكمبيوتر بتعمل. الاتصال الواحد لكل ستريم سهل إن شبكة الموبايل أو الموقع تبطّيه، وده اللي كان بيخلي التنزيل يقعد قبل أول بايت وبعدين يزحف. والشاشة بقت تعرض الحجم الكلي للستريمين والسرعة الحقيقية، وبتقول Downloading من أول بايت. ولو الطريقة السريعة مش عارفة تخلّص (رابط منتهي، أو ستريم الموبايل مش عارف يضمّه، أو المفتاح مقفول في الإعدادات > السرعة)، التنزيل بيكمّل بـ yt-dlp زي الأول والسبب بيتكتب في wagha-timing.txt. والكلمات مبقيتش جزء من التنزيل العادي: الفيديو بيتحفظ فيديو وصوت بس، والأغنية صوت بس. وتقدر تضيف كلمات لأي فيديو محفوظ بعدين، من قائمة الملف أو من CC في المشغّل، عربي أو إنجليزي لو موجودين، من غير ما تنزّل الفيديو تاني.</string>
++لرابط يوتيوب يسأل التطبيق مشغّل يوتيوب نفسه عن الفيديو، وهو نفس الطلب الذي يرسله مشغّل الويب. طلب صغير واحد يعيد كل جودة مع حجمها بالبايت ورابطها المباشر، فتظهر الأحجام في لحظة بدل أن تنتظر تشغيل yt-dlp وقراءة الصفحة. ثم يبدأ التنزيل على تلك الروابط المباشرة: لا صفحة تُقرأ ولا صيغة تُرتّب ولا سكربت مشغّل يُحل، وهذا هو سبب الانتظار قبل أول بايت. الطريقة تعرض فيديو H.264 وصوت AAC فقط، لأن كل هاتف يشغّلهما ودمجهما سليم؛ والفيديو الذي جوداته الأعلى بصيغ أخرى لا تظهر جودته الأعلى هنا. وإذا رفض يوتيوب الطلب يرجع التطبيق لقراءة yt-dlp المعتادة ولا يتغير شيء آخر.\n\nالتنزيل السريع\nالفيديو والصوت في الرابط بيتنزّلوا في نفس الوقت، كل واحد على كذا اتصال، وبعدين يتضمّوا في ملف MP4 واحد على الموبايل من غير إعادة ترميز، زي ما برامج الكمبيوتر بتعمل. الاتصال الواحد لكل ستريم سهل إن شبكة الموبايل أو الموقع تبطّيه، وده اللي كان بيخلي التنزيل يقعد قبل أول بايت وبعدين يزحف. والشاشة بقت تعرض الحجم الكلي للستريمين والسرعة الحقيقية، وبتقول Downloading من أول بايت. ولو الطريقة السريعة مش عارفة تخلّص (رابط منتهي، أو ستريم الموبايل مش عارف يضمّه، أو المفتاح مقفول في الإعدادات > السرعة)، التنزيل بيكمّل بـ yt-dlp زي الأول والسبب بيتكتب في wagha-timing.txt. والكلمات مبقيتش جزء من التنزيل العادي: الفيديو بيتحفظ فيديو وصوت بس، والأغنية صوت بس. وتقدر تضيف كلمات لأي فيديو محفوظ بعدين، من قائمة الملف أو من CC في المشغّل، عربي أو إنجليزي لو موجودين،  من غير ما تنزّل الفيديو تاني. عدد الاتصالات ٨ افتراضيًا وبيوصل لـ ١٦ من الإعدادات &gt; السرعة؛ والملف بيتقسم بينهم بالتساوي، وحجم الشريحة اللي في الإعدادات هو أصغر شريحة بيطلبها، فالملف الكبير مش بيتقطّع لطلبات صغيرة كتير. وحد السرعة اللي في الإعدادات بقى ساري على الطريقتين: التنزيل السريع بيقتسم ميزانية بايتات واحدة بين كل اتصالاته، وyt-dlp بياخد نفس الحد عن طريق --limit-rate. وتنزيل MP3 بيمشي دايمًا على طريق yt-dlp، لأن الطريقة السريعة بتضم فيديو مع صوت وكانت هتحفظ MP4. والاتصالات بتفتح واحد ورا التاني في ثانية أو اتنين بدل ما تفتح كلها مع بعض؛ ولو الموقع رد إنه مستلم طلبات كتير (429) بيستنى ويجرّب تاني، والرابط المرفوض (403) بينهي الطريقة السريعة على طول والتنزيل بيكمّل بـ yt-dlp.</string>
+     <string name="tab_more">المزيد</string>
+     <string name="wn_1561_1">الفيديو اللي يفضل يحمّل بقى بيسيب المحاولة بعد حوالي ١٢ ثانية ويشتغل بمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» على الفيديو.</string>
+     <string name="wn_1561_2">الشريط السفلي بقى خمس تابات واضحة: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بقت تبان كاملة.</string>
+@@ -1205,6 +1207,9 @@
+     <string name="wn_1574_2">شاشة التنزيل بتقول Downloading من أول بايت، وبتعرض الحجم الكلي (فيديو + صوت)، والسرعة الحقيقية.</string>
+     <string name="wn_1574_3">الكلمات اتشالت من التنزيل العادي: الفيديو بينزل فيديو وصوت بس، والأغنية صوت بس. وأي فيديو محفوظ تقدر تجيب كلماته بعدين من قائمة الملف (تنزيل الكلمات) أو من CC في المشغّل، عربي أو إنجليزي لو موجودين، من غير ما تنزّل الفيديو تاني.</string>
+     <string name="wn_1574_4">فيديو البلاي ليست بيفتح على طول في تاب يوتيوب بتاع واغا، وزرار الرجوع بيرجّعك لصفحة البلاي ليست، من غير صوت شغّال في الخلفية.</string>
++    <string name="wn_1576_2">التنزيل السريع بقى لروابط يوتيوب بس: أي لينك من موقع تاني بيمشي على yt-dlp من أول بايت، وده اللي المواقع دي محتاجاه. ولو الطريقة السريعة مش عارفة تخلّص لأي سبب، التنزيل بيكمّل بـ yt-dlp بدل ما يفشل. والاتصالات بقت بتفتح واحد ورا التاني، ورد تحديد المعدل بيستنى ويجرّب تاني بدل ما ينهي التنزيل.</string>
++    <string name="wn_1576_1">التنزيل السريع بقى بيفتح ٨ اتصالات افتراضيًا، ولحد ١٦ من الإعدادات &gt; السرعة، والملف بيتقسم بينهم بالتساوي فالملف الكبير مش بيتقطّع لطلبات صغيرة كتير. وحد السرعة اللي في الإعدادات بقى ساري على الطريقتين: التنزيل السريع بيقتسمه بين اتصالاته وyt-dlp بياخد نفس الحد. والطريقة السريعة بقت للفيديو بس، فتنزيل MP3 مبقاش يحفظ MP4 بالغلط.</string>
++    <string name="wn_1575_1">إعدادين لتجربة التنزيل السريع على شبكتك: عدد الاتصالات اللي بيفتحها، وحجم كل شريحة. وكمان ملف التوقيت بقى بيسجل رد الموقع على كل شريحة (206 معناها إنه احترم الشريحة، و200 معناها إنه بعت الملف كله)، والوقت اللي الشرائح خدته، ومتوسط السرعة، ووقت الضم، عشان التنزيل البطيء يتفسر بدل ما يتخمّن.</string>
+     <string name="wn_1567_1">تصليحين. الفيديوهات رجعت تشتغل من صفحات البلاي ليست وصفحة المشاهدة: أزرار الجلاس الجديدة كانت قاعدة فوق مشغّل يوتيوب اللي بيشتغل لما الفيديو ميتشغّلش وبتاخد اللمسات بتاعته. والتذكير رجع يظهر كإشعار عادي؛ كارت الميديا كان بيعمل الصوت بس على بعض التليفونات، فبقى اختيار في التذكيرات > الشكل بدل ما يكون هو الافتراضي.</string>
+     <string name="wn_1566_1">أزرار المشغّل بقت بشكل الجلاس: زر تشغيل دهبي في النص، ودايرتين جلاس ترجّع وتقدّم 10 ثواني، وشريط جلاس فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. دوس على الفيديو يظهرهم أو يخفيهم، وبيختفوا لوحدهم بعد حوالي 4 ثواني وهو شغّال.</string>
+     <string name="wn_1565_1">لو فيديو مش عارف يشتغل في المشغّل، بقى فيه زر «شغّله جوه WAGHA» بيفتح نفس الفيديو في تاب يوتيوب بتاع التطبيق، جوه التطبيق. وزر «افتح على يوتيوب» فضل زي ما هو كآخر اختيار.</string>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f3049ce..d2182b3 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -274,6 +274,8 @@
+     <string name="fast_hint">On by default. Skips YouTube\'s slow JavaScript step by using a different player client. It may offer fewer qualities, and some videos (for example made for kids) will not work with it. If it fails, WAGHA retries the normal way.</string>
+     <string name="fastdl_title">Multi-connection download</string>
+     <string name="fastdl_hint">On by default. The video and the audio are fetched at the same time, each over several connections at once, then joined into one MP4 on the phone. One connection per stream is easy for the network to slow down, which is what made a download wait before the first byte and then crawl. If the fast way cannot finish (an expired link, a stream it cannot join), the download continues with yt-dlp and the reason is written to wagha-timing.txt.</string>
++    <string name="fastdl_conns">Connections for the fast download</string>
++    <string name="fastdl_chunk">Smallest range</string>
+     <string name="fast_dl_start">Starting the video and the audio together...</string>
+     <string name="fast_dl_detail">%1$s / %2$s  \u00b7  %3$s</string>
+     <string name="fast_dl_join">Joining the video and the audio...</string>
+@@ -841,7 +843,7 @@
+     <string name="fail_r_signin">The site asks for a sign-in or a check that you are not a robot.</string>
+     <string name="fail_r_format">The chosen quality is not offered for this video.</string>
+     <string name="fail_r_unavail">The video is private, removed or not available in your country.</string>
+-    <string name="fail_r_blocked">The site refused the download for now (error 403 or 429). Waiting a few minutes or updating yt-dlp often helps.</string>
++    <string name="fail_r_blocked">The site refused the download (error 403 or 429). Nothing was saved. Try again later, or update yt-dlp; a link that needs a sign-in cannot be downloaded without it.</string>
+     <string name="fail_r_empty">The download ended but no file was produced.</string>
+     <string name="fail_r_unknown">WAGHA could not tell why. Copy the details to see the exact error.</string>
+     <string name="fail_kept">What was downloaded is kept: download the same link again and it continues from there.</string>
+@@ -1159,7 +1161,7 @@
+     <string name="wn_1560_5">Videos that failed to load now play in YouTube\'s own player inside the app.</string>
+     <string name="wn_1560_6">Launcher shortcuts: long press the app icon for Player, Deeny and Learn.</string>
+     <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.\n\nBOTTOM BAR\nThe bar under the screen has five places: Download, Downloads, Player, Deeny and More. More opens a glass sheet with Educational, YouTube, Share and Settings, so every label shows in full instead of being cut short.\n\nA VIDEO THAT STAYS LOADING\nIf a video does not start playing within about 12 seconds, WAGHA stops trying and switches the same box to YouTube\'s own player. An Open on YouTube button sits at the bottom left of the video in case even that is refused.\n\nREMINDERS (DEENY TAB)\nTap Reminders in the Deeny tab. Reminder switches it on, Every picks the interval (5, 10, 15, 30, 60 or 120 minutes), Content picks azkar, ayat or both, and Show one now sends one at once so you can see it. The reminder is a normal notification that shows on top for about 10 seconds and then stays in the notification shade; a Dynamic Island is an iPhone feature and phones here do not have one. It needs notifications allowed, and on Honor the battery settings can hold it back: allow notifications and let WAGHA run in the background. Android may deliver it a little late while the phone is asleep.\n\nTHE REMINDER ITSELF\nThe reminder shows with a picture and the gold colour, WAGHA under the dhikr, and a button for another dhikr that swaps in the next one without opening WAGHA. The Look row switches between the media card and a normal notification; the media card registers a media session for about 15 seconds, asks for no audio focus and does not touch what is playing, and Honor may or may not draw it in its capsule. Its shape is decided by Android: the black pill with a progress bar that the player shows belongs to media notifications only, and a reminder is not media.\n\nPLAYER CONTROLS The player in the Player tab and the watch page now draws its own glass controls: tap the video and a gold play button appears in the middle, with two glass circles for 10 seconds back and 10 seconds forward, and a glass bar underneath with the elapsed time, the total time and the seek bar. While the video plays they hide by themselves after about four seconds; tap the video again to bring them back. The three dots still hold the speed, captions and quality options.\n\nIF A VIDEO DOES NOT PLAY The box first tries to stream the video in the app\'s own player. When YouTube refuses the stream, the same box switches to YouTube\'s own player, and there the video is tapped and played inside that player: WAGHA\'s glass controls step out of the way and come back when the app\'s own player is used again. If even YouTube\'s player is refused, use the Watch in WAGHA button to open the video in the app\'s own YouTube tab, or Open on YouTube.\n\nWHEN YOUTUBE REFUSES THE EMBED If a video cannot be streamed and YouTube\'s own embed answers that the video is unavailable (error 152-4), WAGHA now loads the video\'s page on YouTube inside the app instead, the same page the YouTube tab uses. The page carries YouTube\'s own player, its own buttons and its own ads.\n\nCHANNEL PICTURE AND WHERE VIDEOS OPEN The playlist page shows the channel\'s own picture at the top. Tapping a video in a playlist opens it in WAGHA\'s own YouTube tab, the same page YouTube opens inside the app; the embedded player is no longer used because YouTube answers that the video is unavailable (error 152-4). Downloads are fetched in 10 MB ranges on top of the parallel fragments, which is faster when one connection is throttled.\n\nSIZES AND FASTER DOWNLOAD START\nThe size next to each quality is the size of the exact video and audio streams that will be downloaded, added together. It has a ~ because the final file can differ a little. While the link is being read the rows show three dots, and a dash means the site did not give a size: WAGHA never shows a made-up number. MP3 sizes assume about 130 kbps because the conversion makes a new file (an estimate). The download starts with those same streams. Each download also writes a short timeline of its start to Download/VidGrab/wagha-timing.txt. It stays on the phone and is only sent if you send it.\n\nPLAYLIST PAGE SPEED\nA playlist you opened before shows at once and is refreshed in the background. New videos appear row by row, pictures load as you scroll and are kept on the phone.\n\nSHARING WITH A QR CODE\nIf your phone and laptop do not list each other, open Receive on the device that receives: it shows a QR code and its address. On the sending device tap Same Wi-Fi, then the last row (Scan the receiving device\'s QR code) on the phone, or Scan QR in the Windows app, and point the camera at that code. The code carries the receiver\'s addresses, port and full fingerprint, so no discovery is needed and the sender only trusts a device whose fingerprint matches the code. The phone asks for the camera the first time. The Share page also shows this phone\'s address and whether discovery is running.\n\nFAST YOUTUBE READ
+-For a YouTube link the app asks YouTube\'s own player for the video, the same request the web player makes. One small request returns every quality with its exact byte size and a direct stream link, so the sizes appear in a moment instead of after yt-dlp has started and read the page. The download then starts on those direct links: no page to read, no format to rank, no player script to solve, which is what made the wait before the first byte. Only H.264 video and AAC audio are listed this way, because every phone plays them and they merge cleanly; a video that has higher qualities only in other formats is not listed higher here. If YouTube refuses the request the app falls back to the usual yt-dlp read and nothing else changes.\n\nFAST DOWNLOAD\nThe video and the audio of a link are fetched at the same time, each over several connections at once, and joined into one MP4 on the phone without re-encoding anything, the way a desktop downloader does it. One connection per stream is easy for a mobile network or the site to slow down, and that is what made a download sit before the first byte and then crawl. The screen now shows the total size of both streams and the real speed, and it says Downloading from the first byte. If the fast way cannot finish (an expired link, a stream the phone cannot join, the switch off in Settings > Speed), the download continues with yt-dlp exactly as before and the reason is written to wagha-timing.txt. Subtitles are no longer part of a normal download: a video is saved as video and sound only, and a song as sound only. Subtitles can be added to any saved video later, from its file menu or from CC in the player, in Arabic or English when the site has them, and the video is not downloaded again.</string>
++For a YouTube link the app asks YouTube\'s own player for the video, the same request the web player makes. One small request returns every quality with its exact byte size and a direct stream link, so the sizes appear in a moment instead of after yt-dlp has started and read the page. The download then starts on those direct links: no page to read, no format to rank, no player script to solve, which is what made the wait before the first byte. Only H.264 video and AAC audio are listed this way, because every phone plays them and they merge cleanly; a video that has higher qualities only in other formats is not listed higher here. If YouTube refuses the request the app falls back to the usual yt-dlp read and nothing else changes.\n\nFAST DOWNLOAD\nThe video and the audio of a link are fetched at the same time, each over several connections at once, and joined into one MP4 on the phone without re-encoding anything, the way a desktop downloader does it. One connection per stream is easy for a mobile network or the site to slow down, and that is what made a download sit before the first byte and then crawl. The screen now shows the total size of both streams and the real speed, and it says Downloading from the first byte. If the fast way cannot finish (an expired link, a stream the phone cannot join, the switch off in Settings > Speed), the download continues with yt-dlp exactly as before and the reason is written to wagha-timing.txt. Subtitles are no longer part of a normal download: a video is saved as video and sound only, and a song as sound only. Subtitles can be added to any saved video later, from its file menu or from CC in the player, in Arabic or English when the site has them, and the video is not downloaded again. The number of connections is 8 by default and goes up to 16 in Settings &gt; Speed; the file is divided between them evenly, and the range size there is the smallest slice it will ask for, so a big file is not cut into tiny requests. A speed limit set in Settings now holds for both ways: the fast download shares one byte budget between all its connections, and yt-dlp gets the same limit through --limit-rate. An MP3 download always takes the yt-dlp path, because the fast way joins a video stream with an audio one and would save an MP4. The connections open one after another over a second or two instead of all at once; an answer that the site is receiving too many requests (429) makes it wait and try again, and a refused link (403) ends the fast way at once so the download continues with yt-dlp.</string>
+     <string name="tab_more">More</string>
+     <string name="wn_1561_1">A video that stays loading now gives up after about 12 seconds and plays in YouTube\'s own player, with an Open on YouTube button on the video.</string>
+     <string name="wn_1561_2">The bottom bar has five clear tabs: Download, Downloads, Player, Deeny and More. More holds Educational, YouTube, Share and Settings, so every label fits.</string>
+@@ -1205,6 +1207,9 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
+     <string name="wn_1574_2">The download screen says Downloading from the first byte, shows the total size of the video plus the audio, and the speed it is really going at.</string>
+     <string name="wn_1574_3">Subtitles are out of the normal download: a video is saved as video and sound only, and a song as sound only. Any saved video can get its subtitles later from its file menu (Download subtitles) or from CC in the player, in Arabic or English when the site has them, without downloading the video again.</string>
+     <string name="wn_1574_4">A playlist video opens straight in WAGHA\'s own YouTube tab and Back returns to the playlist page, with no sound left playing behind it.</string>
++    <string name="wn_1576_2">The fast download runs on YouTube links only now: a link from any other site goes to yt-dlp from the first byte, which is what those sites need. If the fast way cannot finish for any reason, the download continues with yt-dlp instead of failing. The connections also open one after another, and a rate limit answer waits and tries again instead of ending the download.</string>
++    <string name="wn_1576_1">The fast download opens 8 connections by default, up to 16 from Settings &gt; Speed, and the file is divided between them evenly, so a big file is not cut into tiny requests. A speed limit set in Settings now holds for both ways of downloading: the fast download shares it between its connections and yt-dlp gets the same limit. The fast way also runs for video only now, so an MP3 download no longer saves an MP4 by mistake.</string>
++    <string name="wn_1575_1">Two settings for trying the fast download on your own network: how many connections it opens, and the size of each range. And the download timing file now records what the site answers for each range (206 means it honoured the range, 200 means it sent the whole file), the time the ranges took, the average speed and the time the join took, so a slow download can be explained instead of guessed.</string>
+     <string name="wn_1567_1">Two fixes. Videos play again from the playlist and watch pages: the new glass controls were sitting on top of the YouTube player that takes over when a video cannot be streamed, and swallowing its taps. And the dhikr reminder shows again as a normal notification; the media card only made the sound on some phones, so it is now an option in Reminders > Look instead of the default.</string>
+     <string name="wn_1566_1">The player\'s controls are now WAGHA\'s own glass controls: a gold play button in the middle, two glass circles for 10 seconds back and forward, and a glass bar with the elapsed time, the total time and the seek bar. Tap the video to show or hide them, and they hide by themselves after about four seconds while it plays.</string>
+     <string name="wn_1565_1">If a video cannot play in the player, WAGHA now offers Watch in WAGHA: the same video opens in the app\'s own YouTube tab, inside the app. Open on YouTube stays as the last option.</string>

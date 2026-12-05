@@ -53,18 +53,25 @@ object FastDl {
      */
     fun fetch(
         part: Part, out: File, workers: Int, chunk: Long,
-        onBytes: (Long) -> Unit, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
+        onBytes: (Long) -> Unit, onCode: (Int) -> Unit = {}, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
+        budget: Budget? = null, onSlice: (Int, Long) -> Unit = { _, _ -> }, startDelayMs: Long = 0,
     ): File {
         val total = part.size
-        val w = workers.coerceIn(1, 8)
+        val w = workers.coerceIn(1, 16)
+        val limiter = budget
+        // Set when one slice is refused for good (403) or gives up: the rest stop too, instead of adding more
+        // requests to a site that is already refusing them.
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         if (total <= 0) {
             // The size is unknown: one connection, no ranges, nothing to split.
-            range(part, longArrayOf(0, -1), out, onBytes, gate, cancelled)
+            range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop)
             return out
         }
-        // Fixed-size ranges (the size from Settings) unless that would make more than a few per connection,
-        // in which case the file is split evenly between the connections.
-        val step = if (chunk in 1 until total) maxOf(chunk, (total + w - 1) / w) else (total + w - 1) / w
+        // One slice per connection, so every connection has work to do from the start. The slice is the file divided
+        // by the connections, and never smaller than the range size from Settings nor than 4 MB: that keeps the
+        // number of requests down on a big file.
+        val floor = maxOf(if (chunk > 0) chunk else 0L, 4L * 1024 * 1024)
+        val step = maxOf((total + w - 1) / w, floor).coerceAtLeast(1)
         val ranges = ArrayList<LongArray>()
         var s = 0L
         while (s < total) {
@@ -77,18 +84,25 @@ object FastDl {
         val bad = ConcurrentLinkedQueue<Throwable>()
         val threads = (0 until minOf(w, ranges.size)).map {
             Thread {
+                // Connections open one after another, not all in the same instant: a burst of range requests from one
+                // address is what gets a 429, and every attempt after it is refused too.
+                val delay = startDelayMs + minOf(it, 8) * 300L
+                if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
                 while (true) {
-                    if (cancelled()) return@Thread
+                    if (stop.get() || cancelled()) return@Thread
                     val i = next.getAndIncrement()
                     if (i >= ranges.size) return@Thread
                     val f = File(dir, "p$i")
                     val want = ranges[i][1] - ranges[i][0] + 1
                     if (f.length() == want) continue          // already here: a stopped download continues
+                    val t0 = System.currentTimeMillis()
                     try {
                         if (f.length() > want) f.delete()
-                        range(part, ranges[i], f, onBytes, gate, cancelled)
+                        range(part, ranges[i], f, onBytes, onCode, gate, cancelled, limiter, stop)
+                        onSlice(i, System.currentTimeMillis() - t0)
                     } catch (t: Throwable) {
                         bad += t
+                        stop.set(true)
                         return@Thread
                     }
                 }
@@ -120,14 +134,33 @@ object FastDl {
         return out
     }
 
+    /** One byte budget shared by every connection of one download, so the total stays under the limit the user set
+     *  in Settings instead of each connection being limited on its own. */
+    class Budget(private val bytesPerSec: Long) {
+        private val started = System.currentTimeMillis()
+        private val sent = AtomicLong(0)
+        fun await(n: Int) {
+            if (bytesPerSec <= 0) return
+            val total = sent.addAndGet(n.toLong())
+            val targetMs = total * 1000L / bytesPerSec
+            val elapsed = System.currentTimeMillis() - started
+            val sleep = targetMs - elapsed
+            if (sleep > 0) {
+                try { Thread.sleep(sleep.coerceAtMost(500)) } catch (_: InterruptedException) {}
+            }
+        }
+    }
+
     /** One range, up to three tries. A server that ignores Range and answers 200 is handled by skipping
      *  to our slice, so a plain download still works. */
     private fun range(
         part: Part, r: LongArray, f: File,
-        onBytes: (Long) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        limit: Budget? = null, stop: java.util.concurrent.atomic.AtomicBoolean? = null,
     ) {
         val whole = r[1] < 0
         var attempt = 0
+        var wait = 0L
         while (true) {
             attempt++
             val want = if (whole) -1L else r[1] - r[0] + 1
@@ -145,7 +178,11 @@ object FastDl {
                 c.setRequestProperty("Accept-Encoding", "identity")
                 if (!whole) c.setRequestProperty("Range", "bytes=$from-${r[1]}")
                 val code = c.responseCode
+                onCode(code)
                 if (code == 416) { f.delete(); return }               // nothing left in this range
+                // A refused link stays refused: asking again only adds requests. Stop the other connections too and
+                // let the caller fall back to yt-dlp, which gets its own fresh link.
+                if (code == 403) { stop?.set(true); throw Fail("HTTP 403") }
                 if (code !in 200..299) throw Fail("HTTP $code")
                 // 200 for a range request means the server ignored Range: skip forward to our slice.
                 var skip = if (!whole && code == 200) from else 0L
@@ -167,6 +204,7 @@ object FastDl {
                                 o.write(buf, off, n - off)
                                 onBytes((n - off).toLong())
                                 have += n - off
+                                limit?.await(n - off)
                             }
                             if (!whole && have >= want) break
                         }
@@ -176,13 +214,16 @@ object FastDl {
                 throw Fail("short range: $have of $want")
             } catch (e: Throwable) {
                 val msg = e.message ?: e.toString()
-                if (msg == "cancelled" || cancelled() || attempt >= 3) {
+                if (msg == "cancelled" || cancelled() || attempt >= 4 || msg.contains("403")) {
                     throw if (e is Fail) e else Fail(msg)
                 }
+                // 429 is a rate limit, not a refusal: wait longer each time instead of hammering, and keep the bytes
+                // already on disk so the retry continues where it stopped.
+                wait = if (msg.contains("429")) minOf(attempt.toLong() * attempt * 1500L, 10_000L) else 400L * attempt
             } finally {
                 try { c?.disconnect() } catch (_: Throwable) {}
             }
-            try { Thread.sleep(400L * attempt) } catch (_: InterruptedException) { return }
+            try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
         }
     }
 

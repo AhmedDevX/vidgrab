@@ -1682,6 +1682,13 @@ class MainActivity : AppCompatActivity() {
         val (card, inner) = newOptionsCard(col)
         switchLine(inner, "fast_yt", true, R.string.fast_title, R.string.fast_hint)
         switchLine(inner, "fast_dl", true, R.string.fastdl_title, R.string.fastdl_hint)
+        // For trying the fast path on a real network: more connections or a bigger range, without a new build.
+        choiceButton(inner, R.string.fastdl_conns, { DlPrefs.fastConns(this).toString() }, {
+            listOf(2, 4, 6, 8, 12, 16).map { n -> n.toString() to { DlPrefs.setFastConns(this, n) } }
+        })
+        choiceButton(inner, R.string.fastdl_chunk, { DlPrefs.fastChunk(this) }, {
+            listOf("4M", "8M", "16M", "32M").map { v -> v to { DlPrefs.setFastChunk(this, v) } }
+        })
         switchLine(inner, "prefetch_info", true, R.string.prefetch_title, R.string.prefetch_hint)
         inner.addView(com.google.android.material.button.MaterialButton(
             this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
