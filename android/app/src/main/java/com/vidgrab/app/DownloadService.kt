@@ -797,12 +797,20 @@ class DownloadService : Service() {
 
     private fun pickStreams(info: YtFast.Info, format: String): Pair<YtFast.Stream, YtFast.Stream>? {
         val video = info.streams.filter { it.height > 0 && it.size > 0 }
-        val audio = info.streams.filter { it.height <= 0 && it.size > 0 }
+        val audioAll = info.streams.filter { it.height <= 0 && it.size > 0 }
+        // A video can carry more than one audio track: YouTube adds automatic dubs of the original. The download
+        // takes the video's own audio, so a track that is not a dub comes first, then the phone's language, then the
+        // track the site marks default, and the highest bitrate only as the last resort.
+        val audio = audioAll.filter { !it.isAutoDub }.ifEmpty { audioAll }
         val ids = Regex("(?:^|[^0-9])(\\d{2,3})\\+").findAll(format).map { it.groupValues[1].toInt() }.toSet()
         val cap = Regex("height\\s*<=?\\s*(\\d{3,4})").find(format)?.groupValues?.get(1)?.toIntOrNull()
         val v = video.filter { it.itag in ids }.maxByOrNull { it.height }
             ?: video.filter { cap == null || it.height <= cap }.maxByOrNull { it.height }
-        val a = audio.maxByOrNull { it.bitrateKbps }
+        val want = java.util.Locale.getDefault().language
+        val a = audio.filter { it.trackName.contains("original", true) }.maxByOrNull { it.bitrateKbps }
+            ?: audio.filter { it.lang.equals(want, true) }.maxByOrNull { it.bitrateKbps }
+            ?: audio.filter { it.isDefault }.maxByOrNull { it.bitrateKbps }
+            ?: audio.maxByOrNull { it.bitrateKbps }
         return if (v != null && a != null) v to a else null
     }
 

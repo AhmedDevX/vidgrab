@@ -16,6 +16,8 @@ data class Fmt(
     val ext: String = "",
     val langPref: Int = 0,
     val skip: Boolean = false,
+    /** Audio language from yt-dlp ("ar", "en-US"), empty when the site gave none. */
+    val lang: String = "",
 )
 
 /** Estimated download size per quality choice, from yt-dlp's own format list
@@ -59,6 +61,7 @@ object SizeEstimate {
             acodec = a,
             ext = f.optString("ext", ""),
             langPref = f.optInt("language_preference", 0),
+            lang = f.optString("language", "").let { if (it == "null") "" else it },
             // Premium streams, DRC copies of an audio track, playlists and storyboards are never what yt-dlp picks first.
             skip = note.contains("Premium", true) || id.contains("drc", true) || proto.startsWith("m3u8") ||
                 proto.contains("mhtml") || f.optString("ext", "") == "mhtml",
@@ -97,8 +100,10 @@ object SizeEstimate {
     }
 
 
-    /** The exact streams a quality choice will download, and their total size. [video]/[audio] are format ids. */
-    class Pick(val video: String?, val audio: String?, val bytes: Long?)
+    /** The exact streams a quality choice will download, and their total size. [video]/[audio] are format ids, and
+     *  [audioLang] is the language of the audio track, which is what names it: every audio track of one video
+     *  shares the same format id. */
+    class Pick(val video: String?, val audio: String?, val bytes: Long?, val audioLang: String? = null)
 
     private fun vcodecRank(v: String): Int {
         val c = v.lowercase()
@@ -142,7 +147,7 @@ object SizeEstimate {
             val a = audioPick() ?: return null
             val src = sizeOf(a, durationSec)
             val bytes = if (audioExt == null && durationSec > 0) MP3_KBPS * 1000L / 8 * durationSec else src
-            return Pick(null, a.id, bytes.takeIf { it > 0 })
+            return Pick(null, a.id, bytes.takeIf { it > 0 }, a.lang.ifBlank { null })
         }
         val vids = usable(formats.filter { it.hasVideo && (maxHeight == null || it.height <= maxHeight) })
         if (vids.isEmpty()) return null
@@ -156,13 +161,21 @@ object SizeEstimate {
         val a = audioPick()
         val asz = a?.let { sizeOf(it, durationSec) } ?: 0L
         val total = if (vs > 0 && (a == null || asz > 0)) vs + asz else 0L
-        return Pick(v.id, a?.id, total.takeIf { it > 0 })
+        return Pick(v.id, a?.id, total.takeIf { it > 0 }, a?.lang?.ifBlank { null })
     }
 
-    /** The yt-dlp selector for one pick, with the quality's own selector as the fallback if an id has vanished. */
+    /** The yt-dlp selector for one pick, with the quality's own selector as the fallback if an id has vanished.
+     *  An audio track is named by its language, never by its id alone: a video with several tracks repeats one itag
+     *  for all of them, yt-dlp renames the repeats (140-0, 140-1, ...), and a bare id then matches nothing, so the
+     *  download silently ran on the fallback and took whichever track yt-dlp ranked first. */
     fun selector(p: Pick, fallback: String): String {
         val ids = listOfNotNull(p.video, p.audio)
         if (ids.isEmpty()) return fallback
+        val lang = p.audioLang?.takeIf { it.isNotBlank() }
+        if (p.audio != null && lang != null) {
+            val v = p.video ?: return "ba[language=" + lang + "]/" + fallback
+            return v + "+ba[language=" + lang + "]/" + fallback
+        }
         return ids.joinToString("+") + "/" + fallback
     }
 

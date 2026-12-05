@@ -28,7 +28,25 @@ object YtFast {
         val codec: String,
         val bitrateKbps: Int,
         val ext: String,
-    )
+        /** Audio only: the track's language ("ar", "en-US"), the name YouTube gives it ("Arabic original"),
+         *  whether YouTube plays it by default for this request, and whether it is an automatic dub of the
+         *  original. Empty and false on video streams. Every track of one video shares the same itag, so these
+         *  four are the only thing that tells them apart. */
+        val lang: String = "",
+        val trackName: String = "",
+        val isDefault: Boolean = false,
+        val isAutoDub: Boolean = false,
+    ) {
+        /** The same ranking yt-dlp gives a track: the original first, then the one the site marks default, and a
+         *  track the uploader made before any automatic dub. */
+        val trackPref: Int
+            get() = when {
+                isAutoDub -> if (isDefault) -1 else -2
+                trackName.contains("original", true) -> 10
+                isDefault -> 5
+                else -> 0
+            }
+    }
 
     class Info(
         val id: String,
@@ -253,6 +271,7 @@ object YtFast {
                 if (!mime.startsWith("audio/mp4")) continue
             }
             val size = f.optString("contentLength", "").toLongOrNull() ?: 0L
+            val track = if (isAudio) f.optJSONObject("audioTrack") else null
             out += Stream(
                 itag = f.optInt("itag", 0),
                 url = url,
@@ -263,6 +282,10 @@ object YtFast {
                 codec = codec,
                 bitrateKbps = (f.optInt("bitrate", 0) / 1000),
                 ext = if (isAudio) "m4a" else "mp4",
+                lang = track?.optString("id", "")?.substringBefore(".")?.trim() ?: "",
+                trackName = track?.optString("displayName", "")?.trim() ?: "",
+                isDefault = track?.optBoolean("audioIsDefault", false) == true,
+                isAutoDub = track?.optBoolean("isAutoDubbed", false) == true,
             )
         }
         if (out.none { it.height > 0 }) return null
@@ -301,6 +324,8 @@ object YtFast {
             vcodec = if (video) s.codec else "none",
             acodec = if (video) "none" else s.codec,
             ext = s.ext,
+            langPref = if (video) 0 else s.trackPref,
+            lang = s.lang,
         )
     }
 
@@ -321,6 +346,9 @@ object YtFast {
                 .put("http_headers", JSONObject().put("User-Agent", i.ua))
             if (video) o.put("height", s.height).put("fps", s.fps)
             else o.put("abr", s.bitrateKbps.toDouble())
+                .put("language", s.lang)
+                .put("format_note", s.trackName)
+                .put("language_preference", s.trackPref)
             arr.put(o)
         }
         return JSONObject()

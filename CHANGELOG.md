@@ -2,6 +2,16 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.78
+
+- A video that has more than one audio track now downloads the video's own sound. YouTube gives a video several tracks: the original and automatic dubs of it, and every track of one video shares the same format id. The download used to take whichever track the downloader ranked first, so an Arabic video could be saved with its English automatic dub while the site played the Arabic. WAGHA now keeps each track's language, name and whether it is a dub from the player's own answer, and takes the original first, then the track in the phone's language, then the one the site marks default.
+- Fix: on such a video the chosen quality was not always the one downloaded, because an audio track was named by a format id that all the tracks share. The track is named by its language now, so the video stream and the audio track asked for are the ones that get saved.
+
+## v1.5.77
+
+- Fix: a Pinterest link, and any other site whose video comes as HLS, failed every piece of the download with "Conflicting range" and ended with no file. The 10 MB range request is asked of YouTube links only now; a link from any other site is downloaded the normal way. The range flag also made yt-dlp read each piece of an HLS download in ranges, and a site that answers those inconsistently fails every piece.
+- A download that ends with an empty file now says the file was not made, instead of a message that the app could not explain the failure.
+
 ## v1.5.76
 
 - Settings > Speed has two rows for the fast download: how many range connections it opens (2, 4, 6, 8, 12 or 16; 8 by default) and the smallest range it will ask for (4M to 32M; 4M by default), so it can be tried on a real network without a new build. The file is divided evenly between the connections and a slice is never smaller than that range, so a large file is not cut into tiny requests.
