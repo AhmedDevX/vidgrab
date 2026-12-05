@@ -81,9 +81,9 @@ class WidgetStyleActivity : AppCompatActivity() {
             val bgv = wv.findViewById<android.widget.ImageView>(R.id.pw_bg)
             val placeV = wv.findViewById<TextView>(R.id.pw_place)
             val clockV = wv.findViewById<TextView>(R.id.pw_clock)
-            val nextV = wv.findViewById<TextView>(R.id.pw_next)
+            val nextV = wv.findViewById<TextView>(R.id.pw_ar)
             val leftV = wv.findViewById<android.widget.Chronometer>(R.id.pw_left)
-            val leftLabel = wv.findViewById<TextView>(R.id.pw_left_label)
+            val nextTimeV = wv.findViewById<TextView>(R.id.pw_next_time)
             val gearV = wv.findViewById<android.widget.ImageView>(R.id.pw_gear)
             val nameIds = intArrayOf(R.id.pw_n0, R.id.pw_n1, R.id.pw_n2, R.id.pw_n3, R.id.pw_n4)
             val timeIds = intArrayOf(R.id.pw_t0, R.id.pw_t1, R.id.pw_t2, R.id.pw_t3, R.id.pw_t4)
@@ -91,7 +91,8 @@ class WidgetStyleActivity : AppCompatActivity() {
             val fmt = java.text.SimpleDateFormat("h:mm", java.util.Locale.getDefault())
             placeV.text = try { PrayerWidget.place(this).name } catch (_: Throwable) { "" }
             if (info != null) {
-                nextV.text = getString(R.string.pr_next, getString(PrayerWidget.prayerNameId(info.second)))
+                nextV.text = getString(PrayerWidget.prayerNameId(info.second))
+                nextTimeV.text = fmt.format(java.util.Date(info.first[info.second]))
                 leftV.isCountDown = true
                 leftV.base = android.os.SystemClock.elapsedRealtime() + (info.third - System.currentTimeMillis())
                 leftV.start()
@@ -100,7 +101,6 @@ class WidgetStyleActivity : AppCompatActivity() {
                     wv.findViewById<TextView>(timeIds[i]).text = fmt.format(java.util.Date(info.first[i]))
                 }
             }
-            leftLabel.text = getString(R.string.pr_left)
             prayerPreview = {
                 bgv.setColorFilter(bg or 0xFF000000.toInt())
                 bgv.imageAlpha = alpha.coerceIn(0, 255)
@@ -108,9 +108,9 @@ class WidgetStyleActivity : AppCompatActivity() {
                 fun sz(v: TextView, base: Float) = v.setTextSize(TypedValue.COMPLEX_UNIT_SP, base * f)
                 placeV.setTextColor(text); sz(placeV, 13f)
                 clockV.setTextColor(text); sz(clockV, 13f)
-                nextV.setTextColor(accent); sz(nextV, 20f)
+                nextV.setTextColor(text); sz(nextV, 34f)
                 leftV.setTextColor(text); sz(leftV, 26f)
-                leftLabel.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xB3)); sz(leftLabel, 11f)
+                nextTimeV.setTextColor(accent); sz(nextTimeV, 15f)
                 for (i in 0 until 5) {
                     val nv: TextView = wv.findViewById(nameIds[i])
                     val tv: TextView = wv.findViewById(timeIds[i])

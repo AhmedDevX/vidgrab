@@ -1,0 +1,883 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 928d96f..43652e3 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -75,6 +75,13 @@
+             </intent-filter>
+             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_prayer_info" />
+         </receiver>
++        <receiver android:name=".AyahWidget" android:exported="false">
++            <intent-filter>
++                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
++                <action android:name="com.vidgrab.app.AYAH_NEXT" />
++            </intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ayah_info" />
++        </receiver>
+         <activity android:name=".WidgetStyleActivity" android:exported="false" />
+         <activity
+             android:name=".PrayerConfigActivity"
+@@ -284,5 +291,11 @@
+             android:name=".ReceiveService"
+             android:exported="false"
+             android:foregroundServiceType="dataSync" />
++        <receiver android:name=".AyahBootReceiver" android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
++            </intent-filter>
++        </receiver>
+     </application>
+ </manifest>
+diff --git a/android/app/src/main/java/com/vidgrab/app/AyahWidget.kt b/android/app/src/main/java/com/vidgrab/app/AyahWidget.kt
+new file mode 100644
+index 0000000..d0d9ca9
+--- /dev/null
++++ b/android/app/src/main/java/com/vidgrab/app/AyahWidget.kt
+@@ -0,0 +1,97 @@
++package com.vidgrab.app
++
++import android.app.AlarmManager
++import android.app.PendingIntent
++import android.appwidget.AppWidgetManager
++import android.appwidget.AppWidgetProvider
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.widget.RemoteViews
++
++/**
++ * Ayah widget: one verse in ornate brackets with its meaning underneath, on a glass card, changing by itself every few
++ * hours. The verses are the same ones the reminder uses; the Arabic is the Uthmani text the app already carries, and the
++ * meanings are plain English written for this widget. Tap the widget for the next verse.
++ */
++class AyahWidget : AppWidgetProvider() {
++    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) { refreshAll(context) }
++
++    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) { refreshAll(context) }
++
++    override fun onReceive(context: Context, intent: Intent) {
++        super.onReceive(context, intent)
++        if (intent.action == ACT_NEXT) { step(context); refreshAll(context) }
++    }
++
++    companion object {
++        const val ACT_NEXT = "com.vidgrab.app.AYAH_NEXT"
++        private const val PREFS = "wagha_ayah"
++        /** How long one verse stays: three hours. A launcher refresh also brings a new one. */
++        private const val EVERY_MS = 3L * 60 * 60 * 1000
++
++        private val AYAT = arrayOf(
++            "أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ",
++            "وَاذْكُر رَّبَّكَ إِذَا نَسِيتَ",
++            "إِنَّ مَعَ الْعُسْرِ يُسْرًا",
++            "وَمَن يَتَوَكَّلْ عَلَى اللَّهِ فَهُوَ حَسْبُهُ",
++            "رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً",
++            "فَاذْكُرُونِي أَذْكُرْكُمْ",
++            "وَقُل رَّبِّ زِدْنِي عِلْمًا"
++        )
++        private val WHERE = arrayOf(
++            "Ar-Ra'd 28", "Al-Kahf 24", "Ash-Sharh 6", "At-Talaq 3", "Al-Baqarah 201", "Al-Baqarah 152", "Ta-Ha 114"
++        )
++        private val MEANING = arrayOf(
++            "Truly, in the remembrance of Allah hearts find rest.",
++            "And remember your Lord when you forget.",
++            "Indeed, with hardship comes ease.",
++            "And whoever relies on Allah, He is enough for him.",
++            "Our Lord, give us good in this world and good in the Hereafter.",
++            "So remember Me, and I will remember you.",
++            "And say: my Lord, increase me in knowledge."
++        )
++
++        private fun idx(ctx: Context): Int {
++            val i = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("i", 0)
++            return if (i in AYAT.indices) i else 0
++        }
++
++        private fun step(ctx: Context) {
++            val next = (idx(ctx) + 1) % AYAT.size
++            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("i", next).apply()
++        }
++
++        fun refreshAll(ctx: Context) {
++            val mgr = AppWidgetManager.getInstance(ctx)
++            val ids = mgr.getAppWidgetIds(ComponentName(ctx, AyahWidget::class.java))
++            if (ids.isEmpty()) return
++            val i = idx(ctx)
++            ids.forEach { id ->
++                val rv = RemoteViews(ctx.packageName, R.layout.widget_ayah)
++                rv.setTextViewText(R.id.wa_ayah, "\uFD3F " + AYAT[i] + " \uFD3E")
++                rv.setTextViewText(R.id.wa_trans, MEANING[i] + "  \u2022  " + WHERE[i])
++                rv.setOnClickPendingIntent(R.id.wa_ayah, PendingIntent.getBroadcast(ctx, 31,
++                    Intent(ctx, AyahWidget::class.java).setAction(ACT_NEXT),
++                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
++                val f = WidgetStyle.sizeFactor(mgr, id, 250f, 90f)
++                rv.setTextViewTextSize(R.id.wa_ayah, android.util.TypedValue.COMPLEX_UNIT_SP, 19f * f)
++                rv.setTextViewTextSize(R.id.wa_trans, android.util.TypedValue.COMPLEX_UNIT_SP, 12f * f)
++                mgr.updateAppWidget(id, rv)
++            }
++            // The next verse arrives on its own, and again when the phone reboots (see AyahBootReceiver).
++            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
++            am.set(AlarmManager.RTC, System.currentTimeMillis() + EVERY_MS, PendingIntent.getBroadcast(ctx, 32,
++                Intent(ctx, AyahWidget::class.java).setAction(ACT_NEXT),
++                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
++        }
++    }
++}
++
++/** Android forgets the next-verse alarm when the phone restarts; this puts it back. */
++class AyahBootReceiver : android.content.BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent?) {
++        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == "android.intent.action.QUICKBOOT_POWERON")
++            AyahWidget.refreshAll(context)
++    }
++}
+diff --git a/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt b/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt
+index 2efea5f..00431e2 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DlPrefs.kt
+@@ -30,6 +30,15 @@ object DlPrefs {
+     /** Parallel fragments inside one download (yt-dlp --concurrent-fragments); saved value "frag_n", default 4. */
+     fun fragments(c: Context): Int = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getInt("frag_n", 4).coerceIn(1, 16)
+ 
++    /** HTTP range chunk size for a plain (non-fragmented) download: yt-dlp --http-chunk-size, saved value "chunk",
++     *  default "10M". A single connection is often throttled; asking for the file in ranges uses several. "0" turns it off. */
++    fun chunk(c: Context): String {
++        val v = p(c).getString("chunk", "10M") ?: "10M"
++        return if (v == "0" || v.matches(Regex("\\d+[KMG]"))) v else "10M"
++    }
++
++    fun setChunk(c: Context, v: String) { p(c).edit().putString("chunk", v).apply() }
++
+     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+ 
+     fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }
+diff --git a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+index 426b3ed..e138b67 100644
+--- a/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
++++ b/android/app/src/main/java/com/vidgrab/app/DownloadService.kt
+@@ -509,6 +509,9 @@ class DownloadService : Service() {
+                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
+                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
+                         req.addOption("--concurrent-fragments", DlPrefs.fragments(this).toString())
++                        // A plain HTTP download is one connection, and one connection is easy to throttle. Asking for the
++                        // file in ranges gets several at once; yt-dlp documents --http-chunk-size for exactly this.
++                        DlPrefs.chunk(this).let { if (it != "0") req.addOption("--http-chunk-size", it) }
+                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
+                         // Bounded retries: yt-dlp's default of 10 per fragment turns one refused link into minutes of waiting.
+                         req.addOption("--retries", "3")
+diff --git a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+index 8dac02c..f2e3346 100644
+--- a/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/LibraryPage.kt
+@@ -2296,21 +2296,43 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
+         val newName = FileNames.limit(clean + ext)
+         if (newName == item.name) return
+         Thread {
+-            var newUri: Uri? = null
+-            try {
+-                if (item.saf) newUri = android.provider.DocumentsContract.renameDocument(context.contentResolver, item.uri, newName)
++            var last: Exception? = null
++            fun attempt(): Uri? = try {
++                if (item.saf) android.provider.DocumentsContract.renameDocument(context.contentResolver, item.uri, newName)
+                 else {
+                     val v = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+-                    if (context.contentResolver.update(item.uri, v, null, null) > 0) newUri = item.uri
++                    if (context.contentResolver.update(item.uri, v, null, null) > 0) item.uri else null
++                }
++            } catch (e: Exception) { last = e; null }
++
++            var newUri = attempt()
++            // A file made by another app (a recorder, a camera) is not ours to rename on Android 11+. The system asks the
++            // user to allow the change; while that dialog is open this keeps retrying, and the rename goes through when
++            // the answer is yes. Without this the update threw and the app only said "could not rename".
++            if (newUri == null && !item.saf && android.os.Build.VERSION.SDK_INT >= 29) {
++                val rse = last as? android.app.RecoverableSecurityException
++                if (rse != null) {
++                    ui.post {
++                        try {
++                            (context as? android.app.Activity)?.startIntentSenderForResult(
++                                rse.userAction.actionIntent.intentSender, 4711, null, 0, 0, 0)
++                        } catch (_: Exception) { }
++                    }
++                    var i = 0
++                    while (i < 24 && newUri == null) { try { Thread.sleep(1200) } catch (_: InterruptedException) {} ; last = null; newUri = attempt(); i++ }
+                 }
+-            } catch (_: Exception) {}
++            }
++            val why = last?.let { (it.message ?: it.javaClass.simpleName).take(90) }
+             val done = newUri
+             if (done != null) {
+                 if (done != item.uri) Favs.move(context, item.uri, done)
+                 Covers.moveKeyed(context, item.name, newName)
+             }
+             ui.post {
+-                Toast.makeText(context, if (done != null) R.string.rename_done else R.string.rename_fail, Toast.LENGTH_LONG).show()
++                Toast.makeText(context,
++                    if (done != null) context.getString(R.string.rename_done)
++                    else context.getString(R.string.rename_fail) + (if (why.isNullOrBlank()) "" else " (" + why + ")"),
++                    Toast.LENGTH_LONG).show()
+                 refresh()
+             }
+         }.start()
+diff --git a/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt b/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
+index 6938233..5133cf4 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PlaylistPage.kt
+@@ -25,6 +25,37 @@ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ import java.util.concurrent.ConcurrentHashMap
+ 
++/** Channel avatar pictures, keyed by channel id, kept for the session. */
++private val avatarCache = HashMap<String, android.graphics.Bitmap>()
++
++/** The channel's avatar: the og:image of the channel page. Any failure leaves the letter that is already there, so this
++ *  can never make the header worse. Runs off the main thread and reports back on it. */
++private fun loadChannelAvatar(channelId: String, onReady: (android.graphics.Bitmap) -> Unit) {
++    if (channelId.isBlank()) return
++    avatarCache[channelId]?.let { onReady(it); return }
++    Thread {
++        var bmp: android.graphics.Bitmap? = null
++        try {
++            val c = java.net.URL("https://www.youtube.com/channel/" + channelId).openConnection() as java.net.HttpURLConnection
++            c.connectTimeout = 8000; c.readTimeout = 8000
++            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
++            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
++            val html = c.inputStream.bufferedReader().use { it.readText().take(400_000) }
++            c.disconnect()
++            val pic = Regex("<meta property=\"og:image\" content=\"([^\"]+)\"").find(html)?.groupValues?.get(1)
++            if (pic != null) {
++                val i = java.net.URL(pic).openConnection() as java.net.HttpURLConnection
++                i.connectTimeout = 8000; i.readTimeout = 8000
++                bmp = android.graphics.BitmapFactory.decodeStream(i.inputStream)
++                i.disconnect()
++            }
++        } catch (_: Throwable) { }
++        val b = bmp
++        if (b != null) avatarCache[channelId] = b
++        android.os.Handler(android.os.Looper.getMainLooper()).post { if (b != null) onReady(b) }
++    }.start()
++}
++
+ /** One playlist as the app needs it: its name, its channel, its description and its videos, read with one yt-dlp
+  *  request (a single JSON with the playlist and its entries) and kept in memory so reopening is instant. */
+ object PlaylistData {
+@@ -111,12 +142,19 @@ object PlaylistPage {
+         var info: PlaylistData.Info? = null
+         var current: FeedItem? = null
+         lateinit var playInline: (FeedItem) -> Unit
+-        val rows = VideoRows(ctx, onOpen = { item -> playInline(item) }, onDownload = { item -> onDownload(item) })
++        // Tapping a video opens it in WAGHA's own YouTube tab, the way YouTube opens inside the app. The embedded
++        // player is not used for this any more: YouTube refuses it with error 152-4 on the phone.
++        val rows = VideoRows(ctx, onOpen = { item ->
++            try { dlg.dismiss() } catch (_: Exception) {}
++            WatchPage.openInApp(ctx, item)
++        }, onDownload = { item -> onDownload(item) })
+ 
+         // ---- the page's own player
+         val pv = PlayerView(ctx).apply { useController = false; setBackgroundColor(android.graphics.Color.BLACK) }
+         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
+-        val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
++        // Videos open in WAGHA's own YouTube tab now, so the page has no player of its own to show: the box stays
++        // hidden instead of sitting there black with dead controls.
++        val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK); visibility = View.GONE }
+         var webView: android.webkit.WebView? = null
+         var controls: GlassControls? = null
+         fun dropWeb() {
+@@ -208,7 +246,20 @@ object PlaylistPage {
+             orientation = LinearLayout.HORIZONTAL
+             setPadding(px(14), px(12), px(14), px(6))
+         }
+-        head.addView(avatar, LinearLayout.LayoutParams(px(38), px(38)).apply { topMargin = px(2) })
++        val avatarImg = ImageView(ctx).apply {
++            visibility = View.GONE
++            scaleType = ImageView.ScaleType.CENTER_CROP
++            clipToOutline = true
++            outlineProvider = object : android.view.ViewOutlineProvider() {
++                override fun getOutline(v: android.view.View, o: android.graphics.Outline) {
++                    o.setOval(0, 0, v.width, v.height)
++                }
++            }
++        }
++        head.addView(FrameLayout(ctx).apply {
++            addView(avatar, FrameLayout.LayoutParams(-1, -1))
++            addView(avatarImg, FrameLayout.LayoutParams(-1, -1))
++        }, LinearLayout.LayoutParams(px(38), px(38)).apply { topMargin = px(2) })
+         head.addView(LinearLayout(ctx).apply {
+             orientation = LinearLayout.VERTICAL
+             setPadding(px(12), 0, 0, 0)
+@@ -313,6 +364,10 @@ object PlaylistPage {
+             if (got.title.isNotBlank() && name.isBlank()) titleView.text = got.title
+             chanName.text = got.channel.ifBlank { got.title }
+             avatar.text = (got.channel.ifBlank { got.title }).take(1).uppercase()
++            // The channel's real picture replaces the letter when it can be read; if it cannot, the letter stays.
++            loadChannelAvatar(got.channelId) { bmp ->
++                try { avatarImg.setImageBitmap(bmp); avatarImg.visibility = View.VISIBLE } catch (_: Exception) {}
++            }
+             desc.text = got.description.lines().firstOrNull { it.isNotBlank() }?.take(180)
+                 ?: ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
+             countView.text = ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
+diff --git a/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt b/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt
+index 98d5e73..9743c13 100644
+--- a/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt
++++ b/android/app/src/main/java/com/vidgrab/app/PrayerWidget.kt
+@@ -118,16 +118,27 @@ class PrayerWidget : AppWidgetProvider() {
+             val look = WidgetStyle.look(ctx, WidgetStyle.KIND_PRAYER)
+             val nameIds = intArrayOf(R.id.pw_n0, R.id.pw_n1, R.id.pw_n2, R.id.pw_n3, R.id.pw_n4)
+             val timeIds = intArrayOf(R.id.pw_t0, R.id.pw_t1, R.id.pw_t2, R.id.pw_t3, R.id.pw_t4)
++            val arNames = arrayOf("الفجر", "الظهر", "العصر", "المغرب", "العشاء")
++            val cellIds = intArrayOf(R.id.pw_c0, R.id.pw_c1, R.id.pw_c2, R.id.pw_c3, R.id.pw_c4)
++            // The prayer we are inside now: the last one whose time has passed. Before Fajr that is yesterday's Isha.
++            var cur = today.indexOfLast { it <= now }
++            if (cur < 0) cur = 4
++            val from = if (today[cur] <= now) today[cur] else today[cur] - 24L * 60 * 60 * 1000
++            val span = (nextAt - from).coerceAtLeast(1L)
++            val pct = (((now - from).toDouble() / span) * 100.0).toInt().coerceIn(0, 100)
+             ids.forEach { id ->
+                 val rv = RemoteViews(ctx.packageName, R.layout.widget_prayer)
+-                rv.setTextViewText(R.id.pw_place, pl.name)
+-                rv.setTextViewText(R.id.pw_next, ctx.getString(R.string.pr_next, ctx.getString(NAMES[next])))
+-                rv.setTextViewText(R.id.pw_left_label, ctx.getString(R.string.pr_left))
++                rv.setTextViewText(R.id.pw_place, "\u25B4 " + pl.name)
++                rv.setTextViewText(R.id.pw_ar, arNames[cur])
++                rv.setTextViewText(R.id.pw_next_time, fmt.format(java.util.Date(today[cur])))
+                 rv.setChronometerCountDown(R.id.pw_left, true)
+                 rv.setChronometer(R.id.pw_left, SystemClock.elapsedRealtime() + (nextAt - now), null, true)
++                rv.setProgressBar(R.id.pw_bar, 100, pct, false)
+                 for (i in 0 until 5) {
+                     rv.setTextViewText(nameIds[i], ctx.getString(NAMES[i]))
+                     rv.setTextViewText(timeIds[i], fmt.format(java.util.Date(today[i])))
++                    // The prayer we are in sits in a pill, the way the phone's own prayer widget shows it.
++                    rv.setInt(cellIds[i], "setBackgroundResource", if (i == cur) R.drawable.widget_pill else R.drawable.widget_pill_off)
+                 }
+                 rv.setOnClickPendingIntent(R.id.pw_place, PendingIntent.getActivity(ctx, 11,
+                     Intent(ctx, PrayerConfigActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+@@ -141,9 +152,9 @@ class PrayerWidget : AppWidgetProvider() {
+                 WidgetStyle.background(rv, R.id.pw_bg, look)
+                 WidgetStyle.text(rv, R.id.pw_place, 13f, f, look, look.text)
+                 WidgetStyle.text(rv, R.id.pw_clock, 13f, f, look, look.text)
+-                WidgetStyle.text(rv, R.id.pw_next, 20f, f, look, look.accent)
+-                WidgetStyle.text(rv, R.id.pw_left, 26f, f, look, look.text)
+-                WidgetStyle.text(rv, R.id.pw_left_label, 11f, f, look, (look.text and 0x00FFFFFF) or 0xB3000000.toInt())
++                WidgetStyle.text(rv, R.id.pw_ar, 34f, f, look, look.text)
++                WidgetStyle.text(rv, R.id.pw_next_time, 15f, f, look, look.accent)
++                WidgetStyle.text(rv, R.id.pw_left, 32f, f, look, look.text)
+                 for (i in 0 until 5) {
+                     WidgetStyle.text(rv, nameIds[i], 11f, f, look, look.accent)
+                     WidgetStyle.text(rv, timeIds[i], 12f, f, look, look.text)
+diff --git a/android/app/src/main/java/com/vidgrab/app/WatchPage.kt b/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
+index 9a51a2a..433308c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WatchPage.kt
+@@ -137,8 +137,14 @@ object WatchPage {
+     }
+ 
+ 
+-    /** The YouTube page's own player in a WebView, used when no stream link could be read (YouTube often refuses the link reader with a
+-     *  "confirm you are not a bot" answer). It is the same mechanism the YouTube tab already uses, so it needs no stream link. */
++    /** The YouTube page's own player in a WebView, used when no stream link could be read (YouTube often refuses the link
++     *  reader with a "confirm you are not a bot" answer).
++     *
++     *  It loads the video's page on m.youtube.com, the same site and the same settings the app's own YouTube tab uses and
++     *  plays, instead of an /embed iframe. The iframe was refused on the phone with YouTube error 152-4 ("this video is
++     *  unavailable") even though the video plays on YouTube's site: an embed is a different player with its own rules
++     *  (embedding allowed, origin and referrer, client). Hypothesis, not verified on a device: that the watch page avoids
++     *  it. If the page itself fails to load, the iframe embed is tried as a second attempt. */
+     @android.annotation.SuppressLint("SetJavaScriptEnabled")
+     fun embedWeb(ctx: Context, item: FeedItem): android.webkit.WebView {
+         val id = Regex("(?:v=|/shorts/|youtu\\.be/|/embed/)([A-Za-z0-9_-]{11})").find(item.url)?.groupValues?.get(1)
+@@ -147,19 +153,36 @@ object WatchPage {
+         web.setBackgroundColor(Color.BLACK)
+         web.settings.apply {
+             javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false
++            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+             userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s"), "")
+         }
++        try {
++            android.webkit.CookieManager.getInstance().apply {
++                setAcceptCookie(true); setAcceptThirdPartyCookies(web, true)
++            }
++        } catch (_: Throwable) { }
+         web.webChromeClient = android.webkit.WebChromeClient()
++        val embedHtml = "<html><body style='margin:0;background:#000'><iframe width='100%' height='100%' " +
++            "style='position:absolute;inset:0;border:0' " +
++            "src='https://www.youtube.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1" +
++            "&origin=https://www.youtube.com' " +
++            "allow='autoplay; encrypted-media; picture-in-picture; fullscreen' allowfullscreen></iframe></body></html>"
++        var triedEmbed = false
+         web.webViewClient = object : android.webkit.WebViewClient() {
+             override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                 val h = request.url.host ?: ""
+                 return !(h.endsWith("youtube.com") || h.endsWith("youtube-nocookie.com") || h.endsWith("google.com") || h.endsWith("gstatic.com") || h.endsWith("ytimg.com"))
+             }
++
++            override fun onReceivedError(view: android.webkit.WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
++                // The watch page itself did not load (offline, refused): fall back to the plain embed once.
++                if (request.isForMainFrame && !triedEmbed) {
++                    triedEmbed = true
++                    try { view.loadDataWithBaseURL("https://www.youtube.com/", embedHtml, "text/html", "utf-8", null) } catch (_: Throwable) { }
++                }
++            }
+         }
+-        val html = "<html><body style='margin:0;background:#000'><iframe width='100%' height='100%' style='position:absolute;inset:0;border:0' " +
+-            "src='https://www.youtube.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1' " +
+-            "allow='autoplay; encrypted-media; picture-in-picture; fullscreen' allowfullscreen></iframe></body></html>"
+-        web.loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
++        web.loadUrl("https://m.youtube.com/watch?v=" + id)
+         return web
+     }
+ 
+@@ -358,16 +381,14 @@ object WatchPage {
+         val main = android.os.Handler(android.os.Looper.getMainLooper())
+         var watch: Runnable? = null
+         fun webPlay() {
+-            // No stream link could be read or played: the YouTube page's own player takes over inside the same box.
++            // No stream link could be read or played: the video opens in WAGHA's own YouTube tab, where YouTube plays it
++            // normally. The embedded player is no longer used here (it answered error 152-4 on the phone).
+             try { player?.release() } catch (_: Exception) {}
+             player = null; pv.player = null
+             spin.visibility = View.GONE; msg.visibility = View.GONE; pv.visibility = View.GONE
+-            // Our overlay must come off: it is above the embedded player and its tap catcher would block it.
+             try { controls.hideNow() } catch (_: Exception) {}
+-            val w = WatchPage.embedWeb(ctx, item)
+-            webView = w
+-            stage.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
+-            openYt.visibility = View.VISIBLE; inApp.visibility = View.VISIBLE
++            try { dlg.dismiss() } catch (_: Exception) {}
++            openInApp(ctx, item)
+         }
+ 
+         /** A player that stays stuck buffering is not an error the player reports, so it is timed here too. */
+diff --git a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+index 9b695c3..712786c 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WhatsNew.kt
+@@ -15,6 +15,7 @@ object WhatsNew {
+ 
+     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
+     private val entries = listOf(
++        Entry("1.5.70", listOf(R.string.wn_1570_1, R.string.wn_1570_2)),
+         Entry("1.5.67", listOf(R.string.wn_1567_1)),
+         Entry("1.5.66", listOf(R.string.wn_1566_1)),
+         Entry("1.5.65", listOf(R.string.wn_1565_1)),
+diff --git a/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt b/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt
+index 8dd6bc0..10da487 100644
+--- a/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt
++++ b/android/app/src/main/java/com/vidgrab/app/WidgetStyleActivity.kt
+@@ -81,9 +81,9 @@ class WidgetStyleActivity : AppCompatActivity() {
+             val bgv = wv.findViewById<android.widget.ImageView>(R.id.pw_bg)
+             val placeV = wv.findViewById<TextView>(R.id.pw_place)
+             val clockV = wv.findViewById<TextView>(R.id.pw_clock)
+-            val nextV = wv.findViewById<TextView>(R.id.pw_next)
++            val nextV = wv.findViewById<TextView>(R.id.pw_ar)
+             val leftV = wv.findViewById<android.widget.Chronometer>(R.id.pw_left)
+-            val leftLabel = wv.findViewById<TextView>(R.id.pw_left_label)
++            val nextTimeV = wv.findViewById<TextView>(R.id.pw_next_time)
+             val gearV = wv.findViewById<android.widget.ImageView>(R.id.pw_gear)
+             val nameIds = intArrayOf(R.id.pw_n0, R.id.pw_n1, R.id.pw_n2, R.id.pw_n3, R.id.pw_n4)
+             val timeIds = intArrayOf(R.id.pw_t0, R.id.pw_t1, R.id.pw_t2, R.id.pw_t3, R.id.pw_t4)
+@@ -91,7 +91,8 @@ class WidgetStyleActivity : AppCompatActivity() {
+             val fmt = java.text.SimpleDateFormat("h:mm", java.util.Locale.getDefault())
+             placeV.text = try { PrayerWidget.place(this).name } catch (_: Throwable) { "" }
+             if (info != null) {
+-                nextV.text = getString(R.string.pr_next, getString(PrayerWidget.prayerNameId(info.second)))
++                nextV.text = getString(PrayerWidget.prayerNameId(info.second))
++                nextTimeV.text = fmt.format(java.util.Date(info.first[info.second]))
+                 leftV.isCountDown = true
+                 leftV.base = android.os.SystemClock.elapsedRealtime() + (info.third - System.currentTimeMillis())
+                 leftV.start()
+@@ -100,7 +101,6 @@ class WidgetStyleActivity : AppCompatActivity() {
+                     wv.findViewById<TextView>(timeIds[i]).text = fmt.format(java.util.Date(info.first[i]))
+                 }
+             }
+-            leftLabel.text = getString(R.string.pr_left)
+             prayerPreview = {
+                 bgv.setColorFilter(bg or 0xFF000000.toInt())
+                 bgv.imageAlpha = alpha.coerceIn(0, 255)
+@@ -108,9 +108,9 @@ class WidgetStyleActivity : AppCompatActivity() {
+                 fun sz(v: TextView, base: Float) = v.setTextSize(TypedValue.COMPLEX_UNIT_SP, base * f)
+                 placeV.setTextColor(text); sz(placeV, 13f)
+                 clockV.setTextColor(text); sz(clockV, 13f)
+-                nextV.setTextColor(accent); sz(nextV, 20f)
++                nextV.setTextColor(text); sz(nextV, 34f)
+                 leftV.setTextColor(text); sz(leftV, 26f)
+-                leftLabel.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xB3)); sz(leftLabel, 11f)
++                nextTimeV.setTextColor(accent); sz(nextTimeV, 15f)
+                 for (i in 0 until 5) {
+                     val nv: TextView = wv.findViewById(nameIds[i])
+                     val tv: TextView = wv.findViewById(timeIds[i])
+diff --git a/android/app/src/main/res/drawable/widget_pill.xml b/android/app/src/main/res/drawable/widget_pill.xml
+new file mode 100644
+index 0000000..acbb5df
+--- /dev/null
++++ b/android/app/src/main/res/drawable/widget_pill.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#33FFFFFF" />
++    <corners android:radius="12dp" />
++</shape>
+diff --git a/android/app/src/main/res/drawable/widget_pill_off.xml b/android/app/src/main/res/drawable/widget_pill_off.xml
+new file mode 100644
+index 0000000..67744cb
+--- /dev/null
++++ b/android/app/src/main/res/drawable/widget_pill_off.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#00000000" />
++    <corners android:radius="12dp" />
++</shape>
+diff --git a/android/app/src/main/res/layout/widget_ayah.xml b/android/app/src/main/res/layout/widget_ayah.xml
+new file mode 100644
+index 0000000..533da76
+--- /dev/null
++++ b/android/app/src/main/res/layout/widget_ayah.xml
+@@ -0,0 +1,42 @@
++<?xml version="1.0" encoding="utf-8"?>
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent">
++    <ImageView
++        android:id="@+id/wa_bg"
++        android:layout_width="match_parent"
++        android:layout_height="match_parent"
++        android:scaleType="fitXY"
++        android:src="@drawable/widget_bg_solid" />
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="match_parent"
++        android:gravity="center"
++        android:orientation="vertical"
++        android:paddingStart="16dp"
++        android:paddingEnd="16dp"
++        android:paddingTop="10dp"
++        android:paddingBottom="10dp">
++
++        <TextView
++            android:id="@+id/wa_ayah"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:gravity="center"
++            android:maxLines="3"
++            android:ellipsize="end"
++            android:textColor="#FFFFFFFF"
++            android:textSize="19sp" />
++
++        <TextView
++            android:id="@+id/wa_trans"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="6dp"
++            android:gravity="center"
++            android:maxLines="2"
++            android:ellipsize="end"
++            android:textColor="#B3FFFFFF"
++            android:textSize="12sp" />
++    </LinearLayout>
++</FrameLayout>
+diff --git a/android/app/src/main/res/layout/widget_prayer.xml b/android/app/src/main/res/layout/widget_prayer.xml
+index 1f8758e..0410238 100644
+--- a/android/app/src/main/res/layout/widget_prayer.xml
++++ b/android/app/src/main/res/layout/widget_prayer.xml
+@@ -8,110 +8,133 @@
+         android:layout_height="match_parent"
+         android:scaleType="fitXY"
+         android:src="@drawable/widget_bg_solid" />
+-<LinearLayout android:id="@+id/pw_root"
+-    android:layout_width="match_parent"
+-    android:layout_height="match_parent"
+-    android:orientation="vertical"
+-    android:padding="12dp">
+-
+-    <LinearLayout
++    <LinearLayout android:id="@+id/pw_root"
+         android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:gravity="center_vertical"
+-        android:orientation="horizontal">
++        android:layout_height="match_parent"
++        android:orientation="vertical"
++        android:paddingStart="14dp"
++        android:paddingEnd="14dp"
++        android:paddingTop="10dp"
++        android:paddingBottom="8dp">
+ 
+-        <TextView
+-            android:id="@+id/pw_place"
+-            android:layout_width="0dp"
++        <LinearLayout
++            android:layout_width="match_parent"
+             android:layout_height="wrap_content"
+-            android:layout_weight="1"
+-            android:maxLines="1"
+-            android:textColor="#FFFFFFFF"
+-            android:textSize="13sp" />
++            android:gravity="center_vertical"
++            android:orientation="horizontal">
+ 
+-        <TextClock
+-            android:id="@+id/pw_clock"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:format12Hour="h:mm a"
+-            android:format24Hour="HH:mm"
+-            android:textColor="#FFFFFFFF"
+-            android:textSize="13sp"
+-            android:textStyle="bold" />
+-    </LinearLayout>
++            <TextView
++                android:id="@+id/pw_place"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:maxLines="1"
++                android:ellipsize="end"
++                android:textColor="#FFFFFFFF"
++                android:textSize="13sp" />
+ 
+-    <LinearLayout
+-        android:layout_width="match_parent"
+-        android:layout_height="0dp"
+-        android:layout_weight="1"
+-        android:gravity="center"
+-        android:orientation="vertical">
++            <TextClock
++                android:id="@+id/pw_clock"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:format12Hour="h:mm a"
++                android:format24Hour="HH:mm"
++                android:textColor="#FFFFFFFF"
++                android:textSize="13sp"
++                android:textStyle="bold" />
++        </LinearLayout>
+ 
+-        <TextView
+-            android:id="@+id/pw_next"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:textColor="#FFD9BC90"
+-            android:textSize="20sp"
+-            android:textStyle="bold" />
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="0dp"
++            android:layout_weight="1"
++            android:gravity="center_vertical"
++            android:orientation="horizontal">
+ 
+-        <Chronometer
+-            android:id="@+id/pw_left"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:textColor="#FFFFFFFF"
+-            android:textSize="26sp"
+-            android:textStyle="bold" />
++            <LinearLayout
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:orientation="vertical">
+ 
+-        <TextView
+-            android:id="@+id/pw_left_label"
+-            android:layout_width="wrap_content"
+-            android:layout_height="wrap_content"
+-            android:textColor="#B3FFFFFF"
+-            android:textSize="11sp" />
+-    </LinearLayout>
++                <Chronometer
++                    android:id="@+id/pw_left"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:textColor="#FFFFFFFF"
++                    android:textSize="32sp"
++                    android:textStyle="bold" />
+ 
+-    <LinearLayout
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:orientation="horizontal">
+-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+-            android:gravity="center" android:orientation="vertical">
+-            <TextView android:id="@+id/pw_n0" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFD9BC90" android:textSize="11sp" />
+-            <TextView android:id="@+id/pw_t0" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFFFFFFF" android:textSize="12sp" />
+-        </LinearLayout>
+-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+-            android:gravity="center" android:orientation="vertical">
+-            <TextView android:id="@+id/pw_n1" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFD9BC90" android:textSize="11sp" />
+-            <TextView android:id="@+id/pw_t1" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFFFFFFF" android:textSize="12sp" />
+-        </LinearLayout>
+-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+-            android:gravity="center" android:orientation="vertical">
+-            <TextView android:id="@+id/pw_n2" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFD9BC90" android:textSize="11sp" />
+-            <TextView android:id="@+id/pw_t2" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFFFFFFF" android:textSize="12sp" />
+-        </LinearLayout>
+-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+-            android:gravity="center" android:orientation="vertical">
+-            <TextView android:id="@+id/pw_n3" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFD9BC90" android:textSize="11sp" />
+-            <TextView android:id="@+id/pw_t3" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFFFFFFF" android:textSize="12sp" />
++                <TextView
++                    android:id="@+id/pw_next_time"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:textColor="#FFD9BC90"
++                    android:textSize="15sp" />
++            </LinearLayout>
++
++            <TextView
++                android:id="@+id/pw_ar"
++                android:layout_width="wrap_content"
++                android:layout_height="wrap_content"
++                android:gravity="end"
++                android:maxLines="1"
++                android:paddingStart="8dp"
++                android:textColor="#FFFFFFFF"
++                android:textSize="34sp"
++                android:textStyle="bold" />
+         </LinearLayout>
+-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+-            android:gravity="center" android:orientation="vertical">
+-            <TextView android:id="@+id/pw_n4" android:layout_width="wrap_content" android:layout_height="wrap_content"
++
++        <LinearLayout
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="horizontal">
++            <LinearLayout android:id="@+id/pw_c0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
++                android:padding="2dp" android:gravity="center" android:orientation="vertical">
++                <TextView android:id="@+id/pw_n0" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFD9BC90" android:textSize="11sp" />
++                <TextView android:id="@+id/pw_t0" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFFFFFFF" android:textSize="12sp" />
++            </LinearLayout>
++            <LinearLayout android:id="@+id/pw_c1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
++                android:padding="2dp" android:gravity="center" android:orientation="vertical">
++                <TextView android:id="@+id/pw_n1" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFD9BC90" android:textSize="11sp" />
++                <TextView android:id="@+id/pw_t1" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFFFFFFF" android:textSize="12sp" />
++            </LinearLayout>
++            <LinearLayout android:id="@+id/pw_c2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
++                android:padding="2dp" android:gravity="center" android:orientation="vertical">
++                <TextView android:id="@+id/pw_n2" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFD9BC90" android:textSize="11sp" />
++                <TextView android:id="@+id/pw_t2" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFFFFFFF" android:textSize="12sp" />
++            </LinearLayout>
++            <LinearLayout android:id="@+id/pw_c3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
++                android:padding="2dp" android:gravity="center" android:orientation="vertical">
++                <TextView android:id="@+id/pw_n3" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFD9BC90" android:textSize="11sp" />
++                <TextView android:id="@+id/pw_t3" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFFFFFFF" android:textSize="12sp" />
++            </LinearLayout>
++            <LinearLayout android:id="@+id/pw_c4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
++                android:padding="2dp" android:gravity="center" android:orientation="vertical">
++                <TextView android:id="@+id/pw_n4" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                 android:textColor="#FFD9BC90" android:textSize="11sp" />
+-            <TextView android:id="@+id/pw_t4" android:layout_width="wrap_content" android:layout_height="wrap_content"
+-                android:textColor="#FFFFFFFF" android:textSize="12sp" />
++                <TextView android:id="@+id/pw_t4" android:layout_width="wrap_content" android:layout_height="wrap_content"
++                    android:textColor="#FFFFFFFF" android:textSize="12sp" />
++            </LinearLayout>
+         </LinearLayout>
++
++        <ProgressBar
++            android:id="@+id/pw_bar"
++            style="?android:attr/progressBarStyleHorizontal"
++            android:layout_width="match_parent"
++            android:layout_height="3dp"
++            android:layout_marginTop="6dp"
++            android:max="100"
++            android:progress="0" />
+     </LinearLayout>
+-</LinearLayout>
+     <ImageView
+         android:id="@+id/pw_gear"
+         android:layout_width="26dp"
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 007f823..d908b9a 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -1023,6 +1023,7 @@
+     <string name="widget_tasbih_name">سبحة</string>
+     <string name="widget_tasbih_desc">سبحة إلكترونية: اضغط للعدّ وبدّل الذكر.</string>
+     <string name="widget_prayer_name">مواقيت الصلاة</string>
++    <string name="widget_ayah_desc">آية على كارت جلاس مع معناها، بتتغير كل كام ساعة. دوس عليها تجيب اللي بعدها.</string>
+     <string name="widget_prayer_desc">الصلاة القادمة مع عدّاد تنازلي ومواقيت اليوم. يعمل بدون إنترنت.</string>
+     <string name="pr_fajr">الفجر</string>
+     <string name="pr_dhuhr">الظهر</string>
+@@ -1136,7 +1137,7 @@
+     <string name="wn_1560_4">الودجت بشكل الزجاج افتراضياً، بألوان وشفافية وحجم تختارهم انت.</string>
+     <string name="wn_1560_5">الفيديوهات اللي مكانتش بتشتغل بقت تشتغل بمشغّل يوتيوب نفسه جوه التطبيق.</string>
+     <string name="wn_1560_6">اختصارات: اضغط أيقونة التطبيق مطولاً للمشغّل وديني وتعليمي.</string>
+-    <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.\n\nالشريط السفلي\nالشريط اللي تحت الشاشة فيه خمس أماكن: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد بيفتح شيت زجاج فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بتبان كاملة بدل ما تتقص.\n\nفيديو بيفضل يحمّل\nلو الفيديو ماشتغلش في خلال حوالي ١٢ ثانية، التطبيق بيسيب المحاولة وبيحوّل نفس المكان لمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» تحت شمال الفيديو لو ده كمان اتمنع.\n\nتذكير (تاب ديني)\nاضغط «تذكير» في تاب ديني. «التذكير» بيفتحه ويقفله، و«كل» بتختار المدة (٥ أو ١٠ أو ١٥ أو ٣٠ أو ٦٠ أو ١٢٠ دقيقة)، و«المحتوى» تختار أذكار أو آيات أو الاتنين، و«اعرض واحد دلوقتي» بيبعت واحد على طول تشوفه. التذكير إشعار عادي بيظهر فوق حوالي ١٠ ثواني وبعدها بيفضل في شريط الإشعارات؛ الـ Dynamic Island حاجة في الآيفون ومش موجودة هنا. محتاج إذن الإشعارات، وفي هونر إعدادات البطارية ممكن تعطّله: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية. وأندرويد ممكن يوصّله متأخر شوية والتليفون نايم.\n\nالتذكير نفسه\nالتذكير بيظهر بصورة واللون الذهبي، وWAGHA تحت الذكر، وفيه زر «ذكر تاني» بيجيب اللي بعده من غير ما تفتح التطبيق. وصف «الشكل» بيبدّل بين كارت الميديا والإشعار العادي؛ كارت الميديا بيسجّل جلسة ميديا حوالي ١٥ ثانية، ومن غير ما يطلب تركيز الصوت ومش بيأثر على اللي شغال، ومش مضمون إن هونر هتعرضه في الكبسولة. شكل الكارت الأسود بالشريط اللي بيظهر في المشغّل خاص بإشعارات الميديا بس، والتذكير مش ميديا.\n\nأزرار المشغّل المشغّل في تاب Player وصفحة المشاهدة بقى بيرسم أزراره بنفسه بشكل الجلاس: دوس على الفيديو يطلع زر تشغيل دهبي في النص، ومعه دايرتين جلاس ترجّع 10 ثواني وتقدّم 10 ثواني، وشريط جلاس تحته فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. وهو شغّال بيختفوا لوحدهم بعد حوالي 4 ثواني؛ دوس على الفيديو تاني ترجّعهم. والقائمة (التلات نقط) لسه فيها السرعة والترجمة والجودة.\n\nلو الفيديو مش شغّال الصندوق بيجرّب الأول يشغّل الفيديو في مشغّل التطبيق. لما يوتيوب يرفض اللينك، نفس الصندوق بيحوّل لمشغّل يوتيوب نفسه، وهناك بتدوس على الفيديو وتشغّله جوه المشغّل ده: أزرار الجلاس بتاعت WAGHA بتتنحّى وترجع لما مشغّل التطبيق يرجع. ولو مشغّل يوتيوب نفسه اترفض، استخدم زر «شغّله جوه WAGHA» يفتح الفيديو في تاب يوتيوب بتاع التطبيق، أو «افتح على يوتيوب».</string>
++    <string name="help_body_3">تاب تعليمي تاب جنب ديني فيه كورسات، كلها قوائم تشغيل من يوتيوب. لغات: إنجليزي وفرنساوي وإسباني وألماني وإيطالي، كل واحدة زر كبير بقائمة كورس كاملة. برمجة: سي، سي بلس بلس، سي شارب، بايثون، HTML، CSS، جافاسكريبت وقواعد بيانات (SQL)، كل واحدة بقائمة كورس. تجويد: قوائم في أحكام التجويد. يوسي ماس: حساب ذهني بالسوروبان للأطفال. المزيد: إكسل والشطرنج. اضغط أي كورس وهيسألك نفس سؤال ديني: تحمّله ولا تشوفه أونلاين. أونلاين بيشغّل القائمة جوه التطبيق، والتحميل بيفتح شيت اختيار الجودة. القوائم اتاختارت من يوتيوب بالاسم والحجم والقناة، ومن غير مشاهدة فيديو فيديو، فممكن الكورس يناسبك وممكن لأ.\n\nصور في تاب المشغّل، الصف تحت الأقسام فيه زر «صور» بعد «أغاني». اضغطه: أول مرة أندرويد هيطلب إذن الصور. صورك بتظهر تلاتة في السطر، و«عرض المزيد» بيجيب اللي بعدهم. اضغط صورة تفتحها بحجم الشاشة، قرّب بإصبعين، واسحب جانباً للتنقل بينها. «خلفية» بتخليها خلفية الشاشة الرئيسية أو شاشة القفل أو الاتنين. «تعديل» بيفتح المحرر: تدوير يمين وشمال، انعكاس، قص بالأصل أو مربع أو 4:3 أو 3:4 أو 16:9 أو 9:16، فلتر (أبيض وأسود، سيبيا، دافي، بارد)، وسلايدرز للسطوع والتباين والألوان. «احفظ نسخة» بيكتب JPEG جديد في Pictures/VidGrab، والصورة الأصلية مش بتتغير.\n\nتحميل المصحف ملف المصحف حوالي ١٤٣ ميجا ومش متضمّن جوه التطبيق. لما تضغط «استخدم صور صفحات المصحف من ملف PDF» ومفيش ملف مختار، التطبيق بيعرض حاجتين: «حمّله» بينزّل مصحف المدينة ٦٤٠ صفحة (حفص) من النت جوه التطبيق بشريط تقدّم، و«اختار ملف» بيفتح اختيار الملفات لو الملف عندك. التطبيق بيقبل الملف ده بس: بيتأكد إنه PDF وعدد صفحاته صح، ويرفض أي حاجة تانية.\n\nشكل الودجت الودجت الاتنين بشكل الزجاج افتراضياً: لوح شفاف بنص أبيض ولمسة ذهبية. اضغط الترس الصغير على الودجت تغيّر لون الخلفية والنص والتمييز، وشفافية الخلفية، والحجم، أو ترجع للشكل الافتراضي. وتغيير الحجم من اللانشر نفسه (اضغط الودجت مطولاً واسحب الأطراف) بيكبّره أو يصغّره، والنص بيكبر معاه. وودجت الصلاة بيعرض الساعة كمان.\n\nاختصارات اضغط أيقونة التطبيق مطولاً في الشاشة الرئيسية وهتلاقي اختصارات: الصق لينك، المشغّل، ديني، تعليمي. كل واحد بيفتح التطبيق على التاب بتاعه.\n\nلما الفيديو مش بيشتغل فيه فيديوهات يوتيوب بيرفضها جوه التطبيقات (رسالة تأكيد إنك مش بوت، أو خطأ 403). التطبيق بقى بيسيب المحاولة بعد وقت محدد بدل ما يفضل يلف، وبعدها بيشغّل الفيديو بمشغّل يوتيوب المدمج جوه التطبيق، مع زر «افتح على يوتيوب» لو ده كمان اتمنع. التشغيل بالطريقة دي محتاج نت وبيظهر مشغّل يوتيوب نفسه، فإعلاناته وأزراره بتظهر.\n\nالشريط السفلي\nالشريط اللي تحت الشاشة فيه خمس أماكن: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد بيفتح شيت زجاج فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بتبان كاملة بدل ما تتقص.\n\nفيديو بيفضل يحمّل\nلو الفيديو ماشتغلش في خلال حوالي ١٢ ثانية، التطبيق بيسيب المحاولة وبيحوّل نفس المكان لمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» تحت شمال الفيديو لو ده كمان اتمنع.\n\nتذكير (تاب ديني)\nاضغط «تذكير» في تاب ديني. «التذكير» بيفتحه ويقفله، و«كل» بتختار المدة (٥ أو ١٠ أو ١٥ أو ٣٠ أو ٦٠ أو ١٢٠ دقيقة)، و«المحتوى» تختار أذكار أو آيات أو الاتنين، و«اعرض واحد دلوقتي» بيبعت واحد على طول تشوفه. التذكير إشعار عادي بيظهر فوق حوالي ١٠ ثواني وبعدها بيفضل في شريط الإشعارات؛ الـ Dynamic Island حاجة في الآيفون ومش موجودة هنا. محتاج إذن الإشعارات، وفي هونر إعدادات البطارية ممكن تعطّله: اسمح بالإشعارات وخلي التطبيق يشتغل في الخلفية. وأندرويد ممكن يوصّله متأخر شوية والتليفون نايم.\n\nالتذكير نفسه\nالتذكير بيظهر بصورة واللون الذهبي، وWAGHA تحت الذكر، وفيه زر «ذكر تاني» بيجيب اللي بعده من غير ما تفتح التطبيق. وصف «الشكل» بيبدّل بين كارت الميديا والإشعار العادي؛ كارت الميديا بيسجّل جلسة ميديا حوالي ١٥ ثانية، ومن غير ما يطلب تركيز الصوت ومش بيأثر على اللي شغال، ومش مضمون إن هونر هتعرضه في الكبسولة. شكل الكارت الأسود بالشريط اللي بيظهر في المشغّل خاص بإشعارات الميديا بس، والتذكير مش ميديا.\n\nأزرار المشغّل المشغّل في تاب Player وصفحة المشاهدة بقى بيرسم أزراره بنفسه بشكل الجلاس: دوس على الفيديو يطلع زر تشغيل دهبي في النص، ومعه دايرتين جلاس ترجّع 10 ثواني وتقدّم 10 ثواني، وشريط جلاس تحته فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. وهو شغّال بيختفوا لوحدهم بعد حوالي 4 ثواني؛ دوس على الفيديو تاني ترجّعهم. والقائمة (التلات نقط) لسه فيها السرعة والترجمة والجودة.\n\nلو الفيديو مش شغّال الصندوق بيجرّب الأول يشغّل الفيديو في مشغّل التطبيق. لما يوتيوب يرفض اللينك، نفس الصندوق بيحوّل لمشغّل يوتيوب نفسه، وهناك بتدوس على الفيديو وتشغّله جوه المشغّل ده: أزرار الجلاس بتاعت WAGHA بتتنحّى وترجع لما مشغّل التطبيق يرجع. ولو مشغّل يوتيوب نفسه اترفض، استخدم زر «شغّله جوه WAGHA» يفتح الفيديو في تاب يوتيوب بتاع التطبيق، أو «افتح على يوتيوب».\n\nلو يوتيوب رفض الإمبيد لو الفيديو مش عارف يتشغّل ومشغّل يوتيوب المدمج قال إن الفيديو غير متوفر (خطأ 152-4)، WAGHA بقى يفتح صفحة الفيديو على يوتيوب جوه التطبيق، نفس الصفحة اللي تاب يوتيوب بيستخدمها. الصفحة فيها مشغّل يوتيوب وأزراره وإعلاناته.\n\nصورة القناة وفين الفيديوهات بتفتح صفحة البلاي ليست بتعرض صورة القناة الحقيقية فوق. والدوس على فيديو في البلاي ليست بيفتحه في تاب يوتيوب بتاع WAGHA، نفس الصفحة اللي يوتيوب بيفتحها جوه التطبيق؛ المشغّل المدمج مابقيناش نستخدمه لأن يوتيوب بيرد إن الفيديو غير متوفر (خطأ 152-4). والتحميل بيتم على أجزاء 10 ميجا مع الأجزاء المتوازية، وده أسرع لما الاتصال الواحد بيتحدّد سرعته.</string>
+     <string name="tab_more">المزيد</string>
+     <string name="wn_1561_1">الفيديو اللي يفضل يحمّل بقى بيسيب المحاولة بعد حوالي ١٢ ثانية ويشتغل بمشغّل يوتيوب نفسه، وفيه زر «افتح على يوتيوب» على الفيديو.</string>
+     <string name="wn_1561_2">الشريط السفلي بقى خمس تابات واضحة: تنزيل، التنزيلات، المشغّل، ديني، المزيد. والمزيد فيه تعليمي ويوتيوب ومشاركة والإعدادات، فكل الأسماء بقت تبان كاملة.</string>
+@@ -1171,6 +1172,8 @@
+     <string name="dhikr_look_banner">إشعار عادي</string>
+     <string name="wn_1564_2">مفتاح في التذكير: يظهر ككارت ميديا (نفس كارت المشغّل) أو كإشعار عادي.</string>
+     <string name="watch_in_app">شغّله جوه WAGHA</string>
++    <string name="wn_1570_2">ودجت الصلاة بقى شكله جديد: كارت جلاس فيه المكان وسهم، وعدّاد كبير وتحته وقت الصلاة، واسم الصلاة بخط عربي كبير على اليمين، والخمس صلوات في صف واللي إحنا فيه في بلكة، وشريط رفيع للوقت الباقي. وفيه ودجت جديد للأذكار: آية على كارت جلاس مع معناها، بتتغير كل 3 ساعات، ودوس عليها تجيب اللي بعدها.</string>
++    <string name="wn_1570_1">الفيديوهات من صفحات البلاي ليست والمشاهدة بقت تفتح في تاب يوتيوب بتاع WAGHA، زي ما يوتيوب بيفتح جوه التطبيق، بدل المشغّل المدمج اللي كان بيقول إن الفيديو غير متوفر. وصورة القناة في رأس الصفحة بقت صورتها الحقيقية بدل الحرف. والتحميل بقى يطلب الملف من يوتيوب على أجزاء (10 ميجا للجزء) مع الأجزاء المتوازية، وده أسرع على الاتصال البطيء. وتغيير اسم تسجيل معمول من تطبيق تاني بقى يطلب إذن أندرويد وبعدين يغيّره، ولو معرفش بيقول السبب.</string>
+     <string name="wn_1567_1">تصليحين. الفيديوهات رجعت تشتغل من صفحات البلاي ليست وصفحة المشاهدة: أزرار الجلاس الجديدة كانت قاعدة فوق مشغّل يوتيوب اللي بيشتغل لما الفيديو ميتشغّلش وبتاخد اللمسات بتاعته. والتذكير رجع يظهر كإشعار عادي؛ كارت الميديا كان بيعمل الصوت بس على بعض التليفونات، فبقى اختيار في التذكيرات > الشكل بدل ما يكون هو الافتراضي.</string>
+     <string name="wn_1566_1">أزرار المشغّل بقت بشكل الجلاس: زر تشغيل دهبي في النص، ودايرتين جلاس ترجّع وتقدّم 10 ثواني، وشريط جلاس فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. دوس على الفيديو يظهرهم أو يخفيهم، وبيختفوا لوحدهم بعد حوالي 4 ثواني وهو شغّال.</string>
+     <string name="wn_1565_1">لو فيديو مش عارف يشتغل في المشغّل، بقى فيه زر «شغّله جوه WAGHA» بيفتح نفس الفيديو في تاب يوتيوب بتاع التطبيق، جوه التطبيق. وزر «افتح على يوتيوب» فضل زي ما هو كآخر اختيار.</string>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 8e9da88..95ed64f 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1023,6 +1023,7 @@
+     <string name="widget_tasbih_name">Tasbih</string>
+     <string name="widget_tasbih_desc">Electronic tasbih: tap to count, switch the phrase.</string>
+     <string name="widget_prayer_name">Prayer times</string>
++    <string name="widget_ayah_desc">A verse on a glass card, with its meaning, changing every few hours. Tap for the next one.</string>
+     <string name="widget_prayer_desc">Next prayer with a countdown and today\'s times. Works offline.</string>
+     <string name="pr_fajr">Fajr</string>
+     <string name="pr_dhuhr">Dhuhr</string>
+@@ -1136,7 +1137,7 @@
+     <string name="wn_1560_4">Widgets: glass look by default, with colours, opacity and size you choose.</string>
+     <string name="wn_1560_5">Videos that failed to load now play in YouTube\'s own player inside the app.</string>
+     <string name="wn_1560_6">Launcher shortcuts: long press the app icon for Player, Deeny and Learn.</string>
+-    <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.\n\nBOTTOM BAR\nThe bar under the screen has five places: Download, Downloads, Player, Deeny and More. More opens a glass sheet with Educational, YouTube, Share and Settings, so every label shows in full instead of being cut short.\n\nA VIDEO THAT STAYS LOADING\nIf a video does not start playing within about 12 seconds, WAGHA stops trying and switches the same box to YouTube\'s own player. An Open on YouTube button sits at the bottom left of the video in case even that is refused.\n\nREMINDERS (DEENY TAB)\nTap Reminders in the Deeny tab. Reminder switches it on, Every picks the interval (5, 10, 15, 30, 60 or 120 minutes), Content picks azkar, ayat or both, and Show one now sends one at once so you can see it. The reminder is a normal notification that shows on top for about 10 seconds and then stays in the notification shade; a Dynamic Island is an iPhone feature and phones here do not have one. It needs notifications allowed, and on Honor the battery settings can hold it back: allow notifications and let WAGHA run in the background. Android may deliver it a little late while the phone is asleep.\n\nTHE REMINDER ITSELF\nThe reminder shows with a picture and the gold colour, WAGHA under the dhikr, and a button for another dhikr that swaps in the next one without opening WAGHA. The Look row switches between the media card and a normal notification; the media card registers a media session for about 15 seconds, asks for no audio focus and does not touch what is playing, and Honor may or may not draw it in its capsule. Its shape is decided by Android: the black pill with a progress bar that the player shows belongs to media notifications only, and a reminder is not media.\n\nPLAYER CONTROLS The player in the Player tab and the watch page now draws its own glass controls: tap the video and a gold play button appears in the middle, with two glass circles for 10 seconds back and 10 seconds forward, and a glass bar underneath with the elapsed time, the total time and the seek bar. While the video plays they hide by themselves after about four seconds; tap the video again to bring them back. The three dots still hold the speed, captions and quality options.\n\nIF A VIDEO DOES NOT PLAY The box first tries to stream the video in the app\'s own player. When YouTube refuses the stream, the same box switches to YouTube\'s own player, and there the video is tapped and played inside that player: WAGHA\'s glass controls step out of the way and come back when the app\'s own player is used again. If even YouTube\'s player is refused, use the Watch in WAGHA button to open the video in the app\'s own YouTube tab, or Open on YouTube.</string>
++    <string name="help_body_3">LEARN TAB A tab next to Deeny with courses, all from YouTube playlists. Languages: English, French, Spanish, German and Italian, each a big button with one full course playlist. Programming: C, C++, C#, Python, HTML, CSS, JavaScript and databases (SQL), each with one course playlist. Tajweed: playlists on the rules of recitation. UCMAS: mental arithmetic with the abacus for children. More: Excel and chess. Tap a course and WAGHA asks the same question as Deeny: download it, or watch it online. Online plays the playlist inside the app; download opens the pick-and-download sheet. The playlists were chosen from YouTube by their name, size and channel, not watched one by one, so a course may suit you or may not.\n\nPICTURES In the Player tab, the row under the categories has a Pictures button after Songs. Tap it: the first time Android asks for the photos permission. Your pictures show three in a line; Show more adds the next ones. Tap a picture to open it full screen, pinch to zoom, swipe sideways to move between them. Wallpaper sets it as the home screen, lock screen or both. Edit opens the editor: rotate left and right, flip, crop to the original shape, square, 4:3, 3:4, 16:9 or 9:16, a filter (black and white, sepia, warm, cool) and sliders for brightness, contrast and colour. Save a copy writes a new JPEG in Pictures/VidGrab; the original is never changed.\n\nMUSHAF DOWNLOAD The mushaf PDF is about 143 MB and is not shipped inside the app. When you tap Use mushaf page images from a PDF file and no file is chosen yet, WAGHA offers two things: Download it gets the 640-page Madinah mushaf (Hafs) from the internet into the app with a progress bar, and Pick a file opens the file picker if you already have it. Only that PDF is accepted: WAGHA checks that the file is a PDF and that it has the right number of pages, and refuses anything else.\n\nWIDGET LOOK Both widgets are glass by default: a translucent panel with white text and a gold accent. Tap the small gear on the widget to change the background, text and accent colours, the background opacity and the size, or to go back to the default look. The launcher\'s own resize (long press the widget, then drag its corners) makes the widget bigger or smaller as well, and the text grows with it. Prayer widget also shows the clock.\n\nSHORTCUTS Long press the WAGHA icon on the home screen to see shortcuts: Paste a link, Player, Deeny and Learn. Each one opens WAGHA straight on that tab.\n\nWHEN A VIDEO DOES NOT PLAY Some videos are refused by YouTube inside apps (a message about confirming you are not a bot, or an error 403). WAGHA now gives up on a stuck attempt after a fixed time instead of spinning forever, and then plays the video in YouTube\'s own embedded player inside the app, with an Open on YouTube button in case even that is blocked. Playing that way needs the internet and shows YouTube\'s player, so its own ads and buttons appear.\n\nBOTTOM BAR\nThe bar under the screen has five places: Download, Downloads, Player, Deeny and More. More opens a glass sheet with Educational, YouTube, Share and Settings, so every label shows in full instead of being cut short.\n\nA VIDEO THAT STAYS LOADING\nIf a video does not start playing within about 12 seconds, WAGHA stops trying and switches the same box to YouTube\'s own player. An Open on YouTube button sits at the bottom left of the video in case even that is refused.\n\nREMINDERS (DEENY TAB)\nTap Reminders in the Deeny tab. Reminder switches it on, Every picks the interval (5, 10, 15, 30, 60 or 120 minutes), Content picks azkar, ayat or both, and Show one now sends one at once so you can see it. The reminder is a normal notification that shows on top for about 10 seconds and then stays in the notification shade; a Dynamic Island is an iPhone feature and phones here do not have one. It needs notifications allowed, and on Honor the battery settings can hold it back: allow notifications and let WAGHA run in the background. Android may deliver it a little late while the phone is asleep.\n\nTHE REMINDER ITSELF\nThe reminder shows with a picture and the gold colour, WAGHA under the dhikr, and a button for another dhikr that swaps in the next one without opening WAGHA. The Look row switches between the media card and a normal notification; the media card registers a media session for about 15 seconds, asks for no audio focus and does not touch what is playing, and Honor may or may not draw it in its capsule. Its shape is decided by Android: the black pill with a progress bar that the player shows belongs to media notifications only, and a reminder is not media.\n\nPLAYER CONTROLS The player in the Player tab and the watch page now draws its own glass controls: tap the video and a gold play button appears in the middle, with two glass circles for 10 seconds back and 10 seconds forward, and a glass bar underneath with the elapsed time, the total time and the seek bar. While the video plays they hide by themselves after about four seconds; tap the video again to bring them back. The three dots still hold the speed, captions and quality options.\n\nIF A VIDEO DOES NOT PLAY The box first tries to stream the video in the app\'s own player. When YouTube refuses the stream, the same box switches to YouTube\'s own player, and there the video is tapped and played inside that player: WAGHA\'s glass controls step out of the way and come back when the app\'s own player is used again. If even YouTube\'s player is refused, use the Watch in WAGHA button to open the video in the app\'s own YouTube tab, or Open on YouTube.\n\nWHEN YOUTUBE REFUSES THE EMBED If a video cannot be streamed and YouTube\'s own embed answers that the video is unavailable (error 152-4), WAGHA now loads the video\'s page on YouTube inside the app instead, the same page the YouTube tab uses. The page carries YouTube\'s own player, its own buttons and its own ads.\n\nCHANNEL PICTURE AND WHERE VIDEOS OPEN The playlist page shows the channel\'s own picture at the top. Tapping a video in a playlist opens it in WAGHA\'s own YouTube tab, the same page YouTube opens inside the app; the embedded player is no longer used because YouTube answers that the video is unavailable (error 152-4). Downloads are fetched in 10 MB ranges on top of the parallel fragments, which is faster when one connection is throttled.</string>
+     <string name="tab_more">More</string>
+     <string name="wn_1561_1">A video that stays loading now gives up after about 12 seconds and plays in YouTube\'s own player, with an Open on YouTube button on the video.</string>
+     <string name="wn_1561_2">The bottom bar has five clear tabs: Download, Downloads, Player, Deeny and More. More holds Educational, YouTube, Share and Settings, so every label fits.</string>
+@@ -1171,6 +1172,8 @@
+     <string name="dhikr_look_banner">Normal notification</string>
+     <string name="wn_1564_2">A switch in Reminders: show the reminder in the media card (the same card the player gets), or as a normal notification.</string>
+     <string name="watch_in_app">Watch in WAGHA</string>
++    <string name="wn_1570_2">The prayer widget has a new shape: a glass card with the place and an arrow, a big countdown with the prayer time under it, the prayer\'s name in large Arabic on the right, the five prayers in a row with the current one in a pill, and a thin progress bar for the time left. There is a new Ayah widget too: a verse on a glass card with its meaning, changing every three hours, tap for the next one.</string>
++    <string name="wn_1570_1">Videos from the playlist and watch pages now open in WAGHA\'s own YouTube tab, the way YouTube opens inside the app, instead of the embedded player that kept saying the video is unavailable. The playlist header shows the channel\'s real picture instead of a letter. Downloads ask YouTube for the file in ranges (10 MB chunks) on top of the parallel fragments, which is faster on a throttled connection. Renaming a recording made by another app now asks Android for permission and then renames it, and if it still cannot, the reason is shown.</string>
+     <string name="wn_1567_1">Two fixes. Videos play again from the playlist and watch pages: the new glass controls were sitting on top of the YouTube player that takes over when a video cannot be streamed, and swallowing its taps. And the dhikr reminder shows again as a normal notification; the media card only made the sound on some phones, so it is now an option in Reminders > Look instead of the default.</string>
+     <string name="wn_1566_1">The player\'s controls are now WAGHA\'s own glass controls: a gold play button in the middle, two glass circles for 10 seconds back and forward, and a glass bar with the elapsed time, the total time and the seek bar. Tap the video to show or hide them, and they hide by themselves after about four seconds while it plays.</string>
+     <string name="wn_1565_1">If a video cannot play in the player, WAGHA now offers Watch in WAGHA: the same video opens in the app\'s own YouTube tab, inside the app. Open on YouTube stays as the last option.</string>
+diff --git a/android/app/src/main/res/xml/widget_ayah_info.xml b/android/app/src/main/res/xml/widget_ayah_info.xml
+new file mode 100644
+index 0000000..734c220
+--- /dev/null
++++ b/android/app/src/main/res/xml/widget_ayah_info.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="@string/widget_ayah_desc"
++    android:initialLayout="@layout/widget_ayah"
++    android:minWidth="250dp"
++    android:minHeight="90dp"
++    android:minResizeWidth="180dp"
++    android:minResizeHeight="70dp"
++    android:resizeMode="horizontal|vertical"
++    android:updatePeriodMillis="1800000"
++    android:widgetCategory="home_screen" />

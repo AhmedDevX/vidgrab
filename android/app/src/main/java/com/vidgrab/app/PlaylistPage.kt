@@ -25,6 +25,37 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
+/** Channel avatar pictures, keyed by channel id, kept for the session. */
+private val avatarCache = HashMap<String, android.graphics.Bitmap>()
+
+/** The channel's avatar: the og:image of the channel page. Any failure leaves the letter that is already there, so this
+ *  can never make the header worse. Runs off the main thread and reports back on it. */
+private fun loadChannelAvatar(channelId: String, onReady: (android.graphics.Bitmap) -> Unit) {
+    if (channelId.isBlank()) return
+    avatarCache[channelId]?.let { onReady(it); return }
+    Thread {
+        var bmp: android.graphics.Bitmap? = null
+        try {
+            val c = java.net.URL("https://www.youtube.com/channel/" + channelId).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            val html = c.inputStream.bufferedReader().use { it.readText().take(400_000) }
+            c.disconnect()
+            val pic = Regex("<meta property=\"og:image\" content=\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+            if (pic != null) {
+                val i = java.net.URL(pic).openConnection() as java.net.HttpURLConnection
+                i.connectTimeout = 8000; i.readTimeout = 8000
+                bmp = android.graphics.BitmapFactory.decodeStream(i.inputStream)
+                i.disconnect()
+            }
+        } catch (_: Throwable) { }
+        val b = bmp
+        if (b != null) avatarCache[channelId] = b
+        android.os.Handler(android.os.Looper.getMainLooper()).post { if (b != null) onReady(b) }
+    }.start()
+}
+
 /** One playlist as the app needs it: its name, its channel, its description and its videos, read with one yt-dlp
  *  request (a single JSON with the playlist and its entries) and kept in memory so reopening is instant. */
 object PlaylistData {
@@ -111,12 +142,19 @@ object PlaylistPage {
         var info: PlaylistData.Info? = null
         var current: FeedItem? = null
         lateinit var playInline: (FeedItem) -> Unit
-        val rows = VideoRows(ctx, onOpen = { item -> playInline(item) }, onDownload = { item -> onDownload(item) })
+        // Tapping a video opens it in WAGHA's own YouTube tab, the way YouTube opens inside the app. The embedded
+        // player is not used for this any more: YouTube refuses it with error 152-4 on the phone.
+        val rows = VideoRows(ctx, onOpen = { item ->
+            try { dlg.dismiss() } catch (_: Exception) {}
+            WatchPage.openInApp(ctx, item)
+        }, onDownload = { item -> onDownload(item) })
 
         // ---- the page's own player
         val pv = PlayerView(ctx).apply { useController = false; setBackgroundColor(android.graphics.Color.BLACK) }
         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
-        val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        // Videos open in WAGHA's own YouTube tab now, so the page has no player of its own to show: the box stays
+        // hidden instead of sitting there black with dead controls.
+        val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK); visibility = View.GONE }
         var webView: android.webkit.WebView? = null
         var controls: GlassControls? = null
         fun dropWeb() {
@@ -208,7 +246,20 @@ object PlaylistPage {
             orientation = LinearLayout.HORIZONTAL
             setPadding(px(14), px(12), px(14), px(6))
         }
-        head.addView(avatar, LinearLayout.LayoutParams(px(38), px(38)).apply { topMargin = px(2) })
+        val avatarImg = ImageView(ctx).apply {
+            visibility = View.GONE
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: android.view.View, o: android.graphics.Outline) {
+                    o.setOval(0, 0, v.width, v.height)
+                }
+            }
+        }
+        head.addView(FrameLayout(ctx).apply {
+            addView(avatar, FrameLayout.LayoutParams(-1, -1))
+            addView(avatarImg, FrameLayout.LayoutParams(-1, -1))
+        }, LinearLayout.LayoutParams(px(38), px(38)).apply { topMargin = px(2) })
         head.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(12), 0, 0, 0)
@@ -313,6 +364,10 @@ object PlaylistPage {
             if (got.title.isNotBlank() && name.isBlank()) titleView.text = got.title
             chanName.text = got.channel.ifBlank { got.title }
             avatar.text = (got.channel.ifBlank { got.title }).take(1).uppercase()
+            // The channel's real picture replaces the letter when it can be read; if it cannot, the letter stays.
+            loadChannelAvatar(got.channelId) { bmp ->
+                try { avatarImg.setImageBitmap(bmp); avatarImg.visibility = View.VISIBLE } catch (_: Exception) {}
+            }
             desc.text = got.description.lines().firstOrNull { it.isNotBlank() }?.take(180)
                 ?: ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)
             countView.text = ctx.getString(R.string.pl_page_videos_meta, got.items.size, got.channel)

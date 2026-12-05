@@ -509,6 +509,9 @@ class DownloadService : Service() {
                         // Startup/speed: keep yt-dlp's player/signature cache between runs, and fetch fragments in parallel.
                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         req.addOption("--concurrent-fragments", DlPrefs.fragments(this).toString())
+                        // A plain HTTP download is one connection, and one connection is easy to throttle. Asking for the
+                        // file in ranges gets several at once; yt-dlp documents --http-chunk-size for exactly this.
+                        DlPrefs.chunk(this).let { if (it != "0") req.addOption("--http-chunk-size", it) }
                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
                         // Bounded retries: yt-dlp's default of 10 per fragment turns one refused link into minutes of waiting.
                         req.addOption("--retries", "3")

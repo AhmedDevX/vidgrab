@@ -2296,21 +2296,43 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val newName = FileNames.limit(clean + ext)
         if (newName == item.name) return
         Thread {
-            var newUri: Uri? = null
-            try {
-                if (item.saf) newUri = android.provider.DocumentsContract.renameDocument(context.contentResolver, item.uri, newName)
+            var last: Exception? = null
+            fun attempt(): Uri? = try {
+                if (item.saf) android.provider.DocumentsContract.renameDocument(context.contentResolver, item.uri, newName)
                 else {
                     val v = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
-                    if (context.contentResolver.update(item.uri, v, null, null) > 0) newUri = item.uri
+                    if (context.contentResolver.update(item.uri, v, null, null) > 0) item.uri else null
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { last = e; null }
+
+            var newUri = attempt()
+            // A file made by another app (a recorder, a camera) is not ours to rename on Android 11+. The system asks the
+            // user to allow the change; while that dialog is open this keeps retrying, and the rename goes through when
+            // the answer is yes. Without this the update threw and the app only said "could not rename".
+            if (newUri == null && !item.saf && android.os.Build.VERSION.SDK_INT >= 29) {
+                val rse = last as? android.app.RecoverableSecurityException
+                if (rse != null) {
+                    ui.post {
+                        try {
+                            (context as? android.app.Activity)?.startIntentSenderForResult(
+                                rse.userAction.actionIntent.intentSender, 4711, null, 0, 0, 0)
+                        } catch (_: Exception) { }
+                    }
+                    var i = 0
+                    while (i < 24 && newUri == null) { try { Thread.sleep(1200) } catch (_: InterruptedException) {} ; last = null; newUri = attempt(); i++ }
+                }
+            }
+            val why = last?.let { (it.message ?: it.javaClass.simpleName).take(90) }
             val done = newUri
             if (done != null) {
                 if (done != item.uri) Favs.move(context, item.uri, done)
                 Covers.moveKeyed(context, item.name, newName)
             }
             ui.post {
-                Toast.makeText(context, if (done != null) R.string.rename_done else R.string.rename_fail, Toast.LENGTH_LONG).show()
+                Toast.makeText(context,
+                    if (done != null) context.getString(R.string.rename_done)
+                    else context.getString(R.string.rename_fail) + (if (why.isNullOrBlank()) "" else " (" + why + ")"),
+                    Toast.LENGTH_LONG).show()
                 refresh()
             }
         }.start()

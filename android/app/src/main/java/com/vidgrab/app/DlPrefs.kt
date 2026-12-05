@@ -30,6 +30,15 @@ object DlPrefs {
     /** Parallel fragments inside one download (yt-dlp --concurrent-fragments); saved value "frag_n", default 4. */
     fun fragments(c: Context): Int = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getInt("frag_n", 4).coerceIn(1, 16)
 
+    /** HTTP range chunk size for a plain (non-fragmented) download: yt-dlp --http-chunk-size, saved value "chunk",
+     *  default "10M". A single connection is often throttled; asking for the file in ranges uses several. "0" turns it off. */
+    fun chunk(c: Context): String {
+        val v = p(c).getString("chunk", "10M") ?: "10M"
+        return if (v == "0" || v.matches(Regex("\\d+[KMG]"))) v else "10M"
+    }
+
+    fun setChunk(c: Context, v: String) { p(c).edit().putString("chunk", v).apply() }
+
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
 
     fun treeUri(c: Context): String? = p(c).getString("dl_tree", null)?.takeIf { it.isNotBlank() }

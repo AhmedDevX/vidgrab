@@ -137,8 +137,14 @@ object WatchPage {
     }
 
 
-    /** The YouTube page's own player in a WebView, used when no stream link could be read (YouTube often refuses the link reader with a
-     *  "confirm you are not a bot" answer). It is the same mechanism the YouTube tab already uses, so it needs no stream link. */
+    /** The YouTube page's own player in a WebView, used when no stream link could be read (YouTube often refuses the link
+     *  reader with a "confirm you are not a bot" answer).
+     *
+     *  It loads the video's page on m.youtube.com, the same site and the same settings the app's own YouTube tab uses and
+     *  plays, instead of an /embed iframe. The iframe was refused on the phone with YouTube error 152-4 ("this video is
+     *  unavailable") even though the video plays on YouTube's site: an embed is a different player with its own rules
+     *  (embedding allowed, origin and referrer, client). Hypothesis, not verified on a device: that the watch page avoids
+     *  it. If the page itself fails to load, the iframe embed is tried as a second attempt. */
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     fun embedWeb(ctx: Context, item: FeedItem): android.webkit.WebView {
         val id = Regex("(?:v=|/shorts/|youtu\\.be/|/embed/)([A-Za-z0-9_-]{11})").find(item.url)?.groupValues?.get(1)
@@ -147,19 +153,36 @@ object WatchPage {
         web.setBackgroundColor(Color.BLACK)
         web.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s"), "")
         }
+        try {
+            android.webkit.CookieManager.getInstance().apply {
+                setAcceptCookie(true); setAcceptThirdPartyCookies(web, true)
+            }
+        } catch (_: Throwable) { }
         web.webChromeClient = android.webkit.WebChromeClient()
+        val embedHtml = "<html><body style='margin:0;background:#000'><iframe width='100%' height='100%' " +
+            "style='position:absolute;inset:0;border:0' " +
+            "src='https://www.youtube.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1" +
+            "&origin=https://www.youtube.com' " +
+            "allow='autoplay; encrypted-media; picture-in-picture; fullscreen' allowfullscreen></iframe></body></html>"
+        var triedEmbed = false
         web.webViewClient = object : android.webkit.WebViewClient() {
             override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
                 val h = request.url.host ?: ""
                 return !(h.endsWith("youtube.com") || h.endsWith("youtube-nocookie.com") || h.endsWith("google.com") || h.endsWith("gstatic.com") || h.endsWith("ytimg.com"))
             }
+
+            override fun onReceivedError(view: android.webkit.WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                // The watch page itself did not load (offline, refused): fall back to the plain embed once.
+                if (request.isForMainFrame && !triedEmbed) {
+                    triedEmbed = true
+                    try { view.loadDataWithBaseURL("https://www.youtube.com/", embedHtml, "text/html", "utf-8", null) } catch (_: Throwable) { }
+                }
+            }
         }
-        val html = "<html><body style='margin:0;background:#000'><iframe width='100%' height='100%' style='position:absolute;inset:0;border:0' " +
-            "src='https://www.youtube.com/embed/" + id + "?autoplay=1&playsinline=1&rel=0&modestbranding=1' " +
-            "allow='autoplay; encrypted-media; picture-in-picture; fullscreen' allowfullscreen></iframe></body></html>"
-        web.loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
+        web.loadUrl("https://m.youtube.com/watch?v=" + id)
         return web
     }
 
@@ -358,16 +381,14 @@ object WatchPage {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         var watch: Runnable? = null
         fun webPlay() {
-            // No stream link could be read or played: the YouTube page's own player takes over inside the same box.
+            // No stream link could be read or played: the video opens in WAGHA's own YouTube tab, where YouTube plays it
+            // normally. The embedded player is no longer used here (it answered error 152-4 on the phone).
             try { player?.release() } catch (_: Exception) {}
             player = null; pv.player = null
             spin.visibility = View.GONE; msg.visibility = View.GONE; pv.visibility = View.GONE
-            // Our overlay must come off: it is above the embedded player and its tap catcher would block it.
             try { controls.hideNow() } catch (_: Exception) {}
-            val w = WatchPage.embedWeb(ctx, item)
-            webView = w
-            stage.addView(w, 0, FrameLayout.LayoutParams(-1, -1))
-            openYt.visibility = View.VISIBLE; inApp.visibility = View.VISIBLE
+            try { dlg.dismiss() } catch (_: Exception) {}
+            openInApp(ctx, item)
         }
 
         /** A player that stays stuck buffering is not an error the player reports, so it is timed here too. */

@@ -75,6 +75,13 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_prayer_info" />
         </receiver>
+        <receiver android:name=".AyahWidget" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.vidgrab.app.AYAH_NEXT" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ayah_info" />
+        </receiver>
         <activity android:name=".WidgetStyleActivity" android:exported="false" />
         <activity
             android:name=".PrayerConfigActivity"
@@ -284,5 +291,11 @@
             android:name=".ReceiveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <receiver android:name=".AyahBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
