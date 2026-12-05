@@ -2,6 +2,13 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.80
+
+- Fix: a video from a link that keeps its sound in a separate stream could be saved with no sound at all, and nothing said so. On such a link the downloader needs two streams and a merge; when the sound stream could not be fetched it fell back to a single video-only stream and the run still counted as a success. A Pinterest link did exactly that. WAGHA now checks the file it made: no audio track means the sound is fetched on its own and joined to the video, and if that fails too the finished download says it was saved without sound.
+- Fix: that same file jumped back to 0:00 whenever the bar was moved. It is a fragmented MP4 with no index, so a player has nothing to seek with and every seek lands at the start. A produced file with no index is rebuilt as a plain MP4, the streams copied and not re-encoded, so seeking works.
+- The download timeline written to Download/VidGrab/wagha-timing.txt now records the produced file's audio track count, whether it has an index, and its size.
+- A file that already has sound and an index is left exactly as it was made.
+
 ## v1.5.79
 
 - Fix: a download from a site that does not say how long it will take sat at 0.0% for the whole download while the file was arriving, and the size under it kept dropping back. A Pinterest link, and any other HLS download, was affected. The bundled downloader only reports a percentage on a line that also carries a time left, and an HLS line carries Unknown instead, so the app showed zero for the whole run. WAGHA reads the percentage from the download line itself now, and keeps the highest percentage of the file in hand, so the bar only moves forward.

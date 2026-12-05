@@ -64,6 +64,8 @@ class DownloadService : Service() {
         @Volatile var forcedName: String? = null
         @Volatile var nightlyTried = false
         @Volatile var subsNote = ""
+        /** Set when a video was saved with no sound: shown with the finished download, never hidden. */
+        @Volatile var soundNote = ""
         @Volatile var curPhase = 0
         @Volatile var percent = 0f
         /** Highest percentage shown in the current yt-dlp file pass: an estimated HLS total must not walk the bar back. */
@@ -426,15 +428,15 @@ class DownloadService : Service() {
             }
             if (urls.size > 1) job.batchLabel = ""
             if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
-            val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + job.subsNote
+            val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + job.subsNote + job.soundNote
             else getString(R.string.dl_done_many, ok, urls.size) +
                 (if (failed > 0) " " + getString(R.string.dl_n_failed, failed) else "")
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
-            if (urls.size == 1 && job.subsNote.isNotBlank()) {
-                val note = job.subsNote.trim()
+            if (urls.size == 1 && (job.subsNote.isNotBlank() || job.soundNote.isNotBlank())) {
+                val note = (job.subsNote + job.soundNote).trim()
                 Handler(Looper.getMainLooper()).post { Toast.makeText(applicationContext, note, Toast.LENGTH_LONG).show() }
             }
-            notifyDone(getString(R.string.dl_complete_title), if (urls.size == 1) lastName else summary)
+            notifyDone(getString(R.string.dl_complete_title), (if (urls.size == 1) lastName else summary) + job.soundNote)
         } catch (e: Exception) {
             if (job.cancelled()) {
                 // Stopped by the user: remove the partial files and say so, no error.
@@ -475,6 +477,7 @@ class DownloadService : Service() {
     private fun downloadOneInner(job: Job, url: String, subs: SubSel? = null): String {
             val format = job.format; val audioOnly = job.audioOnly; val audioFmt = job.audioFmt
             job.subsNote = ""
+            job.soundNote = ""
             // The temp folder is named after the link and format (not the job number), so downloading the same link again
             // after a failure continues the partial files instead of starting from zero.
             var key = "k" + Integer.toHexString((url + "|" + format + "|" + audioOnly + "|" + audioFmt).hashCode())
@@ -724,11 +727,22 @@ class DownloadService : Service() {
                 runWithFormatFallback()
             }
 
-            val produced0 = fastFile ?: (tmpDir.listFiles()?.filter {
+            var produced0 = fastFile ?: (tmpDir.listFiles()?.filter {
                 !Covers.isSidecar(it) && it.length() > 0 &&
                     !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") && !it.name.contains(".part-Frag")
             }?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("No output file produced"))
+            // A link that keeps the sound of a video in its own stream can end with a silent file, and that file comes
+            // as a fragmented MP4 with no index, so seeking snaps back to 0:00. Check what was made and repair it; a
+            // file that already has sound and an index comes back untouched.
+            if (!audioOnly) {
+                try {
+                    produced0 = AudioFix.repair(this, url, produced0, tmpDir, infoFile ?: playerFile)
+                    DlTiming.mark(job, "produced tracks=" + AudioFix.audioTracks(produced0) +
+                        " fragmented=" + AudioFix.fragmented(produced0) + " bytes=" + produced0.length())
+                    if (AudioFix.audioTracks(produced0) == 0) job.soundNote = " " + getString(R.string.dl_silent_note)
+                } catch (_: Throwable) {}
+            }
             val produced = shortenName(produced0, tmpDir)
             val savedName = copyToDownloads(produced)
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref)) } catch (_: Exception) {}

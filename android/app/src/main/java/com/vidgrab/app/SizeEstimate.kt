@@ -49,10 +49,16 @@ object SizeEstimate {
         val proto = f.optString("protocol", "")
         val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
         val abr = f.optDouble("abr", 0.0).let { if (it.isNaN()) 0.0 else it }
+        val asr = f.optDouble("asr", 0.0).let { if (it.isNaN()) 0.0 else it }
+        val res = f.optString("resolution", "")
         return Fmt(
             height = height,
             hasVideo = v != "none" && v != "null" && v.isNotEmpty() && height > 0,
-            hasAudio = a != "none" && a != "null" && a.isNotEmpty(),
+            hasAudio = (a != "none" && a != "null" && a.isNotEmpty()) ||
+                // An HLS audio rendition comes back without a codec yt-dlp could probe: acodec is none or missing and the
+                // stream is marked audio only. The shape of the stream decides, or a Pinterest read looks like a video
+                // with no sound anywhere in it, and the saved-info selector then asks for the picture alone.
+                (v == "none" && height <= 0 && (res == "audio only" || abr > 0 || asr > 0)),
             size = size,
             tbrKbps = (if (tbr > 0) tbr else abr).toInt(),
             id = id,
@@ -161,7 +167,10 @@ object SizeEstimate {
         val a = audioPick()
         val asz = a?.let { sizeOf(it, durationSec) } ?: 0L
         val total = if (vs > 0 && (a == null || asz > 0)) vs + asz else 0L
-        return Pick(v.id, a?.id, total.takeIf { it > 0 }, a?.lang?.ifBlank { null })
+        // A picture that carries no sound of its own needs one asked for. The stream is named when the read lists it;
+        // otherwise ask for the best audio stream rather than download the picture alone and save a silent file.
+        val audioId = a?.id ?: if (formats.any { !it.hasVideo && it.vcodec == "none" }) "ba" else null
+        return Pick(v.id, audioId, total.takeIf { it > 0 }, a?.lang?.ifBlank { null })
     }
 
     /** The yt-dlp selector for one pick, with the quality's own selector as the fallback if an id has vanished.
@@ -186,6 +195,16 @@ object SizeEstimate {
         val arr = o.optJSONArray("formats")
         val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { fromJson(it) }
         pick(fmts, maxHeight, audioOnly, audioExt, dur)?.let { selector(it, fallback) }
+    } catch (_: Exception) { null }
+
+    /** The audio-only stream of a saved read, when the link keeps the sound of a video in its own stream.
+     *  Null when the read lists none. */
+    fun audioIdFromInfo(json: String): String? = try {
+        val o = org.json.JSONObject(json)
+        val arr = o.optJSONArray("formats")
+        val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { fromJson(it) }
+        val dur = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0L else it.toLong() }
+        pick(fmts, null, false, null, dur)?.audio
     } catch (_: Exception) { null }
 
     fun maxHeightOf(format: String): Int? = Regex("height<=(\\d+)").find(format)?.groupValues?.get(1)?.toInt()
