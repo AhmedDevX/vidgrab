@@ -2,6 +2,13 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.5.81
+
+- A shared or copied link now opens the quality choices by itself: the sheet appears as soon as the link is in the box, once per link, and a link you paste or type in the box yourself stays a plain paste. A playlist link still waits for a tap, and a link that points straight at a file goes to the direct save.
+- Downloads take the plain route by default: one connection per stream, which is what stays fast on a normal network. The multi-connection download is unchanged and still in Settings > Speed, off unless it is turned on.
+- Why: on a real video it was measured fast to about half the file and then crawling, at 120 KB/s and then 72 KB/s. More connections only moved the point where it slowed, from about 50% of the file to about 65%, and a bigger range made it slower from the start. One connection finished the same video fast end to end. The site limits each of several connections in parallel, so the multi-connection download is kept for a network that slows a single connection down, not as the default.
+- The hint next to that switch now says what it does and when it helps, instead of promising that several connections avoid a slowdown.
+
 ## v1.5.80
 
 - Fix: a video from a link that keeps its sound in a separate stream could be saved with no sound at all, and nothing said so. On such a link the downloader needs two streams and a merge; when the sound stream could not be fetched it fell back to a single video-only stream and the run still counted as a success. A Pinterest link did exactly that. WAGHA now checks the file it made: no audio track means the sound is fetched on its own and joined to the video, and if that fails too the finished download says it was saved without sound.

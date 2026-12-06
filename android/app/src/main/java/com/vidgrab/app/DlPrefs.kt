@@ -40,8 +40,10 @@ object DlPrefs {
     fun setChunk(c: Context, v: String) { p(c).edit().putString("chunk", v).apply() }
 
     /** The multi-connection downloader (FastDl): the same streams, fetched over several range connections at
-     *  once and joined into one file, instead of one connection per stream. Saved value "fast_dl", on by default. */
-    fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", true)
+     *  once and joined into one file, instead of one connection per stream. Saved value "fast_dl", off by default:
+     *  a site limits each of several connections in parallel, so on a normal network one connection is the faster
+     *  way, and this is kept for a network that slows a single connection down. */
+    fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", false)
 
     /** How many range connections the fast downloader opens for the video stream. "fast_conns", 8 by default. */
     fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 8).coerceIn(2, 16)

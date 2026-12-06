@@ -49,6 +49,8 @@ class MainActivity : AppCompatActivity() {
         const val OPEN_YT_ACTION = "com.vidgrab.app.OPEN_YT"
         const val OPEN_TAB_EXTRA = "tab"
         const val OPEN_YT_EXTRA = "url"
+        /** Links the user shared or copied that already opened the quality sheet, so a dismissed sheet stays dismissed. */
+        private val autoOpened = java.util.LinkedHashSet<String>()
 
         private const val GITHUB_URL = "https://github.com/AhmedDevX"
         private const val FACEBOOK_URL = "https://www.facebook.com/share/1Bf8gwKPaJ/"
@@ -1681,7 +1683,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildSpeedCard(col: LinearLayout): View {
         val (card, inner) = newOptionsCard(col)
         switchLine(inner, "fast_yt", true, R.string.fast_title, R.string.fast_hint)
-        switchLine(inner, "fast_dl", true, R.string.fastdl_title, R.string.fastdl_hint)
+        switchLine(inner, "fast_dl", false, R.string.fastdl_title, R.string.fastdl_hint)
         // For trying the fast path on a real network: more connections or a bigger range, without a new build.
         choiceButton(inner, R.string.fastdl_conns, { DlPrefs.fastConns(this).toString() }, {
             listOf(2, 4, 6, 8, 12, 16).map { n -> n.toString() to { DlPrefs.setFastConns(this, n) } }
@@ -2308,7 +2310,11 @@ class MainActivity : AppCompatActivity() {
         }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
-                urlRegex.find(text)?.let { urlInput.setText(it.value) }
+                urlRegex.find(text)?.let {
+                    urlInput.setText(it.value)
+                    try { if (::navBar.isInitialized) selectPage(0) } catch (_: Throwable) { }
+                    autoOpenPicker(it.value)
+                }
             }
         }
     }
@@ -2388,6 +2394,9 @@ class MainActivity : AppCompatActivity() {
                     "Could not read this link: ${e.message}"
                 }
             }
+            // The sheet can now be asked for without a tap (a shared or copied link), so he may have left the screen
+            // while the link was being read: never show a dialog over an activity that is going away.
+            if (isFinishing || isDestroyed) return@launch
             infoText.text = result
             if (!result.startsWith("Could not") && !result.startsWith("Engine failed")) showQualityPicker()
         }
@@ -2498,6 +2507,30 @@ class MainActivity : AppCompatActivity() {
         directUrl = null
         qualityChosen = false; updateDownloadButton()
         toast(getString(R.string.pasted_toast))
+        autoOpenPicker(url)
+    }
+
+    /** Open the quality sheet for a link the user shared or copied, so the only tap left is the quality itself.
+     *  Once per link: a sheet he closed does not come back for the same link. A link he pasted or typed in the box
+     *  himself never comes through here, a playlist still waits for his tap, and a link that points straight at a
+     *  file has no quality to pick. */
+    private fun autoOpenPicker(url: String) {
+        if (url.isBlank() || !::urlInput.isInitialized) return
+        if (urlRegex.find(urlInput.text.toString())?.value != url) return
+        if (qualityDialog?.isShowing == true) return
+        if (isPlaylistUrl(url) || looksLikeFileLink(url)) return
+        if (!autoOpened.add(url)) return
+        if (autoOpened.size > 20) autoOpened.remove(autoOpened.first())
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (urlRegex.find(urlInput.text.toString())?.value == url) fetchInfo()
+        }, 300L)
+    }
+
+    /** A link that ends at a media file: the direct save path takes it, so there is no quality to choose. */
+    private fun looksLikeFileLink(u: String): Boolean {
+        val path = u.substringBefore('?').substringBefore('#').lowercase()
+        return listOf(".mp4", ".m4v", ".mov", ".webm", ".mkv", ".mp3", ".m4a", ".aac", ".opus", ".flac", ".wav",
+            ".zip", ".pdf", ".apk", ".jpg", ".png").any { path.endsWith(it) }
     }
 
     private fun startDownload() {
