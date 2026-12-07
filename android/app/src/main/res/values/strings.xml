@@ -384,7 +384,6 @@
     <string name="lock_use_phone">Use phone lock instead</string>
     <string name="lock_change_pin">Change PIN</string>
     <string name="lock_confirm_title">Confirm it is you</string>
-    <string name="lock_wait">Too many tries. Wait 30 seconds.</string>
     <string name="lock_method_phone">On. Unlocks with your phone fingerprint or screen lock.</string>
     <string name="lock_method_pin">On. Unlocks with your own PIN.</string>
     <string name="ringtone_set">Set as ringtone</string>

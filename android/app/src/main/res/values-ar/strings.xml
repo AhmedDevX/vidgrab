@@ -384,7 +384,6 @@
     <string name="lock_use_phone">استخدم قفل الهاتف بدلا من ذلك</string>
     <string name="lock_change_pin">تغيير الرقم السري</string>
     <string name="lock_confirm_title">تأكيد هويتك</string>
-    <string name="lock_wait">محاولات كثيرة. انتظر 30 ثانية.</string>
     <string name="lock_method_phone">يعمل. يفتح ببصمة الهاتف أو قفل الشاشة.</string>
     <string name="lock_method_pin">يعمل. يفتح برقمك السري.</string>
     <string name="ringtone_set">تعيين كنغمة رنين</string>
