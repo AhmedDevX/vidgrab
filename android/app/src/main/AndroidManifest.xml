@@ -86,6 +86,9 @@
         </receiver>
         <activity android:name=".WidgetStyleActivity" android:exported="false" />
         <activity android:name=".ScanActivity" android:exported="false" android:screenOrientation="portrait" />
+        <!-- Stays exported and unlocked on purpose: the home-screen widget opens it to set the city, and a PIN
+             prompt there would block adding the widget. ScanActivity and WidgetStyleActivity are exported="false",
+             so they can only be reached from inside the app, which is already behind the lock. -->
         <activity
             android:name=".PrayerConfigActivity"
             android:exported="true">

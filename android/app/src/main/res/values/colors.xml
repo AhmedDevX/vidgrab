@@ -30,4 +30,15 @@
     <color name="ic_bg_rose">#8A4F5F</color>
     <color name="ic_bg_green">#3F6B4F</color>
     <color name="ic_bg_dark">#1A1512</color>
+
+    <!-- Sky theme: dark blue-grey surfaces with the cyan to blue accent. -->
+    <color name="sky_bg">#FF08090D</color>
+    <color name="sky_card">#FF12151E</color>
+    <color name="sky_card_high">#FF1B1E27</color>
+    <color name="sky_border">#FF14202A</color>
+    <color name="sky_accent">#FF34B1EB</color>
+    <color name="sky_accent2">#FF4E88EC</color>
+    <color name="sky_on_accent">#FFF2F5FC</color>
+    <color name="sky_text">#FFF2F5FC</color>
+    <color name="sky_text_sub">#FFC1C2C4</color>
 </resources>

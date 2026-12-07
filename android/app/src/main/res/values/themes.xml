@@ -41,6 +41,31 @@
         <item name="textInputStyle">@style/Widget.VidGrab.Input</item>
     </style>
 
+    <!-- Sky: the dark blue-grey palette with the cyan accent. Same layout and same widgets as Dark, colours only. -->
+    <style name="Theme.VidGrab.Sky" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/sky_accent</item>
+        <item name="colorSecondary">@color/sky_accent</item>
+        <item name="colorTertiary">@color/sky_accent2</item>
+        <item name="colorOnPrimary">@color/sky_on_accent</item>
+        <item name="android:colorBackground">@color/sky_bg</item>
+        <item name="colorSurface">@color/sky_card</item>
+        <item name="colorSurfaceVariant">@color/sky_card_high</item>
+        <item name="colorOnSurface">@color/sky_text</item>
+        <item name="colorOnSurfaceVariant">@color/sky_text_sub</item>
+        <item name="colorOutline">@color/sky_border</item>
+        <item name="android:statusBarColor">@color/sky_bg</item>
+        <item name="android:navigationBarColor">@color/sky_bg</item>
+        <item name="materialCardViewStyle">@style/Widget.VidGrab.Card.Sky</item>
+        <item name="materialButtonStyle">@style/Widget.VidGrab.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.VidGrab.Button.Outlined</item>
+        <item name="textInputStyle">@style/Widget.VidGrab.Input</item>
+    </style>
+
+    <style name="Widget.VidGrab.Card.Sky">
+        <item name="cardBackgroundColor">@color/sky_card</item>
+        <item name="strokeColor">@color/sky_border</item>
+    </style>
+
     <style name="Widget.VidGrab.Card" parent="Widget.Material3.CardView.Filled">
         <item name="cardBackgroundColor">@color/card_fill</item>
         <item name="strokeColor">@color/card_stroke</item>

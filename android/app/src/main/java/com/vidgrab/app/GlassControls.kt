@@ -78,11 +78,11 @@ class GlassControls(
         val gold = Ui.gold(ctx)
         val white = Color.WHITE
 
-        val rewind = icon(R.drawable.ic_replay, px(46), white, circle(0x33FFFFFF, 0x55FFFFFF, px(46)))
-        val forward = icon(R.drawable.ic_replay, px(46), white, circle(0x33FFFFFF, 0x55FFFFFF, px(46)), flip = true)
+        val rewind = icon(R.drawable.ic_replay, px(46), white, circle(Ui.stroke(ctx), Ui.strokeStrong(ctx), px(46)))
+        val forward = icon(R.drawable.ic_replay, px(46), white, circle(Ui.stroke(ctx), Ui.strokeStrong(ctx), px(46)), flip = true)
         playBtn.setImageResource(R.drawable.ic_play)
         playBtn.setColorFilter(0xFF1E1A16.toInt())
-        playBtn.background = circle(gold, 0x66FFFFFF, px(64))
+        playBtn.background = circle(gold, Ui.strokePill(ctx), px(64))
         playBtn.setPadding(px(18), px(18), px(18), px(18))
         playBtn.isClickable = true
         playBtn.layoutParams = LinearLayout.LayoutParams(px(64), px(64)).apply {
@@ -97,7 +97,7 @@ class GlassControls(
 
         bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundRect(0x66101418, 20, 0x33FFFFFF)
+            background = roundRect(0x66101418, 20, Ui.stroke(ctx))
             setPadding(px(14), px(8), px(14), px(8))
         }
         val times = LinearLayout(ctx).apply {
@@ -113,7 +113,7 @@ class GlassControls(
             max = 1000
             progressTintList = android.content.res.ColorStateList.valueOf(gold)
             thumbTintList = android.content.res.ColorStateList.valueOf(gold)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Ui.strokeStrong(ctx))
             setPadding(0, 0, 0, 0)
         }
         bottom.addView(times, LinearLayout.LayoutParams(-1, -2))

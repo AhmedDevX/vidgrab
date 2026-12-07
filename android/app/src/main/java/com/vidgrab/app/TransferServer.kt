@@ -40,6 +40,10 @@ private class Offer(
 ) {
     @Volatile var status = "pending" // pending -> accepted|declined|expired -> uploading -> done|failed
     val createdAt = System.currentTimeMillis()
+    /** When the user accepted; the accepted state expires OFFER_TTL_MILLIS after this, like pending does. */
+    @Volatile var acceptedAt = 0L
+    /** The upload token is handed out once, on the first status poll after acceptance. */
+    var tokenIssued = false
 }
 
 /** Callbacks the receiver side surfaces to the user (service/activity). */
@@ -160,12 +164,8 @@ class TransferServer(
             offer?.let {
                 // Apply the TTL here too, so a stale offer the sender stopped
                 // polling cannot block every later offer with a 409 forever.
-                if (it.status == "pending" &&
-                    System.currentTimeMillis() - it.createdAt > OFFER_TTL_MILLIS
-                ) {
-                    it.status = "expired"
-                }
-                if (it.status == "pending" || it.status == "uploading") {
+                if (isExpired(it)) it.status = "expired"
+                if (it.status == "pending" || it.status == "accepted" || it.status == "uploading") {
                     return json(409, JSONObject().put("error", "another offer is pending"))
                 }
             }
@@ -180,29 +180,47 @@ class TransferServer(
         }
         ui.decideOffer(newOffer.senderName, newOffer.filename, newOffer.size) { accepted ->
             synchronized(lock) {
-                if (newOffer.status == "pending") {
-                    newOffer.status = if (accepted) "accepted" else "declined"
+                if (newOffer.status == "pending" && !isExpired(newOffer)) {
+                    if (accepted) {
+                        newOffer.acceptedAt = System.currentTimeMillis()
+                        newOffer.status = "accepted"
+                    } else newOffer.status = "declined"
                 }
             }
         }
         return json(202, JSONObject().put("offer_id", newOffer.id))
     }
 
+    /** Pending expires from creation, accepted from acceptance: an accepted offer the sender never
+     *  uploads must not keep a live token until some later offer overwrites it. Caller holds [lock]
+     *  (or the offer is not published yet). */
+    private fun isExpired(o: Offer): Boolean {
+        val now = System.currentTimeMillis()
+        return (o.status == "pending" && now - o.createdAt > OFFER_TTL_MILLIS) ||
+            (o.status == "accepted" && now - o.acceptedAt > OFFER_TTL_MILLIS)
+    }
+
     private fun offerStatus(id: String): Response {
-        val o = offer
-        if (o == null || o.id != id) return json(404, JSONObject().put("error", "no such offer"))
-        if (o.status == "pending" && System.currentTimeMillis() - o.createdAt > OFFER_TTL_MILLIS) {
-            o.status = "expired"
+        synchronized(lock) {
+            val o = offer
+            if (o == null || o.id != id) return json(404, JSONObject().put("error", "no such offer"))
+            if (isExpired(o)) o.status = "expired"
+            val out = JSONObject().put("status", o.status)
+            // One-time hand-out: whoever polls first after acceptance gets the token; later polls
+            // (even with the offer id) do not. A sender that loses that response must re-offer.
+            if (o.status == "accepted" && !o.tokenIssued) {
+                o.tokenIssued = true
+                out.put("upload_token", o.token)
+            }
+            return json(200, out)
         }
-        val out = JSONObject().put("status", o.status)
-        if (o.status == "accepted") out.put("upload_token", o.token)
-        return json(200, out)
     }
 
     private fun upload(token: String, session: IHTTPSession): Response {
         val o: Offer
         synchronized(lock) {
             val cur = offer
+            if (cur != null && isExpired(cur)) cur.status = "expired"
             if (cur == null || cur.status != "accepted" || cur.token != token || uploadActive) {
                 return json(404, JSONObject().put("error", "no such upload"))
             }

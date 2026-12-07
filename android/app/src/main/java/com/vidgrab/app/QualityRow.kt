@@ -38,7 +38,7 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
         val tile = FrameLayout(ctx).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(0x33FFFFFF)
+                setColor(Ui.stroke(ctx))
                 setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldDeep(ctx), 0x66))
             }
             elevation = 2 * dp
@@ -81,7 +81,7 @@ class QualityRow(private val ctx: Context, q: Quality, onClick: () -> Unit) {
         right.addView(size, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val badges = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
         val hd = Regex("(\\d+)").find(q.label)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val blue = 0xFFC9A97A.toInt()
+        val blue = Ui.accentMid(ctx)
         if (q.label.startsWith("Best")) badges.addView(Ui.badge(ctx, ctx.getString(R.string.q_best), blue))
         else if (hd >= 720 && !q.audioOnly) badges.addView(Ui.badge(ctx, ctx.getString(R.string.q_hd), blue))
         right.addView(badges, LinearLayout.LayoutParams(

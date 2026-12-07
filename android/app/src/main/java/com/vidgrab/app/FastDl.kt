@@ -234,6 +234,7 @@ object FastDl {
         var ve: MediaExtractor? = null
         var ae: MediaExtractor? = null
         var started = false
+        var done = false
         try {
             ve = MediaExtractor().apply { setDataSource(video.absolutePath) }
             ae = MediaExtractor().apply { setDataSource(audio.absolutePath) }
@@ -252,7 +253,8 @@ object FastDl {
             started = false
             muxer.release()
             muxer = null
-            return out.length() > 0
+            done = out.length() > 0
+            return done
         } catch (_: Throwable) {
             return false
         } finally {
@@ -260,7 +262,8 @@ object FastDl {
             try { muxer?.release() } catch (_: Throwable) {}
             try { ve?.release() } catch (_: Throwable) {}
             try { ae?.release() } catch (_: Throwable) {}
-            if (out.length() == 0L) out.delete()
+            // A mux that did not finish must not leave a half-written MP4 where the next attempt would find it.
+            if (!done) out.delete()
         }
     }
 

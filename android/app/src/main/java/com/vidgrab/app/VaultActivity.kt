@@ -103,7 +103,7 @@ class VaultActivity : AppCompatActivity() {
             FileKind.OTHER -> R.drawable.tile_purple to R.drawable.ic_file
         }
         val t = FrameLayout(this).apply { setBackgroundResource(tile) }
-        t.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(0xFF2A1F14.toInt()) },
+        t.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(Ui.ink(this@VaultActivity)) },
             FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
         line.addView(t, LinearLayout.LayoutParams(px(48), px(48)))
         val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

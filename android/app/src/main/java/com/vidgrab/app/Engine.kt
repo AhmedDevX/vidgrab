@@ -14,8 +14,10 @@ object Engine {
         return if (qjs.canExecute()) "--js-runtimes" to "quickjs:${qjs.absolutePath}" else null
     }
 
-    /** Opt-in "Fast YouTube mode": use the android_vr player client, which needs no JS challenge solving.
-     *  Off by default because it can offer fewer formats and some videos are not available with it. */
+    /** "Fast YouTube mode": use the android_vr player client, which needs no JS challenge solving.
+     *  ON by default (the Settings switch defaults on too): it can offer fewer formats and some
+     *  videos are not available with it, which is why the fallback clients exist. Turning the
+     *  default off is a product choice, not a code fix: change it here and in Settings together. */
     fun fastModeEnabled(context: Context): Boolean =
         context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getBoolean("fast_yt", true)
 
@@ -49,12 +51,17 @@ object Engine {
             ?: YoutubeDL.getInstance().version(context.applicationContext) ?: "unknown"
     } catch (e: Exception) { "unknown" }
 
+    /** Serializes yt-dlp updates (manual and nightly) against each other and against init.
+     *  It cannot by itself keep an update out of a running download: downloads do not hold
+     *  this lock, so the download side would have to take it around each engine run. */
+    private val updateLock = Any()
+
     /** Update yt-dlp; returns a human line with real status and version. */
-    fun update(context: Context, nightly: Boolean): String {
+    fun update(context: Context, nightly: Boolean): String = synchronized(updateLock) {
         val ch = if (nightly) YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
         val st = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, ch)
         val name = if (nightly) "nightly" else "stable"
-        return when (st) {
+        when (st) {
             YoutubeDL.UpdateStatus.DONE -> "Updated ($name). yt-dlp ${version(context)}"
             YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Already up to date ($name). yt-dlp ${version(context)}"
             else -> "Update finished ($name). yt-dlp ${version(context)}"
@@ -69,15 +76,26 @@ object Engine {
     var error: String? = null
         private set
 
+    /** Last failed init attempt; a failure is retried after a pause instead of sticking
+     *  for the life of the process (a transient storage/extract failure used to disable
+     *  every download until the app was force-stopped). */
+    private var lastInitFailAt = 0L
+    private const val INIT_RETRY_GAP_MS = 30_000L
+
     @Synchronized
     fun ensureInit(context: Context) {
-        if (ready || error != null) return
+        if (ready) return
+        if (error != null && System.currentTimeMillis() - lastInitFailAt < INIT_RETRY_GAP_MS) return
         try {
-            YoutubeDL.getInstance().init(context.applicationContext)
-            FFmpeg.getInstance().init(context.applicationContext)
+            synchronized(updateLock) {
+                YoutubeDL.getInstance().init(context.applicationContext)
+                FFmpeg.getInstance().init(context.applicationContext)
+            }
+            error = null
             ready = true
         } catch (e: Exception) {
             error = e.message ?: e.toString()
+            lastInitFailAt = System.currentTimeMillis()
         }
     }
 }

@@ -47,23 +47,41 @@ class ShareServerService : Service() {
         when (intent?.action) {
             ACTION_STOP -> stopSharing()
             ACTION_START -> {
-                val uris = intent.getStringArrayListExtra(EXTRA_URIS)?.map { Uri.parse(it) }
-                if (uris.isNullOrEmpty()) stopSelf() else startSharing(uris)
+                // startForegroundService gives us a few seconds to call
+                // startForeground; do it before any work that can throw or
+                // block (parsing extras, entryFor, starting the server), or
+                // Android 12+ kills us with
+                // ForegroundServiceDidNotStartInTimeException. The real
+                // notification replaces this provisional one once we are up.
+                startForeground(NOTIF_ID, provisionalNotification())
+                startSharing(intent)
             }
-            else -> stopSelf()
+            else -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
         return START_STICKY
     }
 
-    private fun startSharing(uris: List<Uri>) {
+    private fun startSharing(intent: Intent) {
         stopServerOnly()
         try {
+            val uris = intent.getStringArrayListExtra(EXTRA_URIS)?.map { Uri.parse(it) }
+            if (uris.isNullOrEmpty()) {
+                ShareBus.post(ShareBus.State(false, null, 0, error = "No files to share"))
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
             val entries = uris.map { entryFor(contentResolver, it) }
             val token = randomToken(16)
             expiresAt = System.currentTimeMillis() + EXPIRY_MILLIS
             val srv = ShareServer(0, contentResolver, entries, token, expiresAt)
-            srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            // Assign before start() so the catch below can stop a
+            // half-started server instead of leaking its socket.
             server = srv
+            srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             val url = "http://${lanIp()}:${srv.listeningPort}/$token/"
             ShareBus.post(ShareBus.State(true, url, entries.size))
             startForeground(NOTIF_ID, notification(entries.size))
@@ -72,8 +90,28 @@ class ShareServerService : Service() {
                 .apply { acquire(EXPIRY_MILLIS + 60_000L) }
             watchExpiry()
         } catch (e: Exception) {
+            stopServerOnly()
             ShareBus.post(ShareBus.State(false, null, 0, error = e.message ?: e.toString()))
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+        }
+    }
+
+    /** Minimal notification shown only until the server is up (or fails). */
+    private fun provisionalNotification(): android.app.Notification {
+        return try {
+            Notifs.ensureChannel(this)
+            Notifs.builder(this)
+                .setContentTitle(getString(R.string.share_notif_title))
+                .setContentText(getString(R.string.share_notif_starting))
+                .setOngoing(true)
+                .build()
+        } catch (_: Exception) {
+            androidx.core.app.NotificationCompat.Builder(this, Notifs.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_vidgrab)
+                .setContentTitle(getString(R.string.share_notif_title))
+                .setOngoing(true)
+                .build()
         }
     }
 
@@ -94,7 +132,7 @@ class ShareServerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return Notifs.builder(this)
-            .setContentTitle("WAGHA sharing $fileCount file(s)")
+            .setContentTitle(getString(R.string.share_notif_files, fileCount))
             .setContentText("On for 10 minutes. Tap Stop to end now.")
             .setOngoing(true)
             .addAction(0, "Stop", stopIntent)

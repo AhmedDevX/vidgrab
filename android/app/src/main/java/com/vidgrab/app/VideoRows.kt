@@ -125,7 +125,7 @@ class VideoRows(
 
     /** The 16:9 picture with its length badge; [playlist] adds the dark strip with the count. */
     private fun thumb(item: FeedItem, width: Int, playlist: Boolean): FrameLayout {
-        val box = FrameLayout(ctx).apply { background = round(0x22FFFFFF, px(10)) }
+        val box = FrameLayout(ctx).apply { background = round(Ui.surfaceSoft(ctx), px(10)) }
         corner(box, px(10))
         val pic = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         box.addView(pic, FrameLayout.LayoutParams(-1, -1))
@@ -237,7 +237,7 @@ class VideoRows(
             setOnClickListener { onOpen(item) }
         }
         val w = ctx.resources.displayMetrics.widthPixels - px(24)
-        val box = FrameLayout(ctx).apply { background = round(0x22FFFFFF, px(12)) }
+        val box = FrameLayout(ctx).apply { background = round(Ui.surfaceSoft(ctx), px(12)) }
         corner(box, px(12))
         val pic = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         box.addView(pic, FrameLayout.LayoutParams(-1, -1))
@@ -275,10 +275,10 @@ class VideoRows(
             setPadding(px(12), px(7), px(8), px(7))
         }
         val tw = px(140)
-        row.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(10)) }, LinearLayout.LayoutParams(tw, tw * 9 / 16))
+        row.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(10)) }, LinearLayout.LayoutParams(tw, tw * 9 / 16))
         val c = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(6), px(4), 0) }
-        c.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(4)) }, LinearLayout.LayoutParams(-1, px(11)))
-        c.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(4)) }, LinearLayout.LayoutParams(px(90), px(11)).apply { topMargin = px(8) })
+        c.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(4)) }, LinearLayout.LayoutParams(-1, px(11)))
+        c.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(4)) }, LinearLayout.LayoutParams(px(90), px(11)).apply { topMargin = px(8) })
         row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
         return row
     }

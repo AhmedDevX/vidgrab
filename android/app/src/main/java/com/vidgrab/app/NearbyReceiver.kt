@@ -43,6 +43,9 @@ class NearbyReceiver(
     @Volatile private var offered = false
     private val queue = ArrayDeque<Pair<String, Long>>()
     private val names = HashMap<Long, String>()
+    /** The endpoint whose offer the user accepted. Nothing is written for any other endpoint, and nothing at
+     *  all before an offer is accepted: the accept is the only thing that opens the door. */
+    @Volatile private var acceptedEndpoint: String? = null
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
@@ -127,6 +130,8 @@ class NearbyReceiver(
             return
         }
         if (json.optString("type") != "offer") return
+        // Only the peer this receiver is connected to may offer anything.
+        if (endpoint != null && endpointId != endpoint) return
         val files = json.optJSONArray("files") ?: return
         if (files.length() == 0) return
         val first = files.getJSONObject(0)
@@ -146,6 +151,7 @@ class NearbyReceiver(
         offered = true
         val sender = json.optString("sender", "unknown device").take(60)
         ui.decideOffer(sender, label, totalSize) { accepted ->
+            acceptedEndpoint = if (accepted) endpointId else null
             val reply = JSONObject().put("accept", accepted)
             try {
                 client.sendPayload(endpointId, Payload.fromBytes(reply.toString().toByteArray()))
@@ -160,18 +166,28 @@ class NearbyReceiver(
 
     /** A file payload: copy it out as the bytes arrive, then commit. */
     private fun onFile(endpointId: String, payload: Payload) {
+        // A file payload is only taken from the endpoint whose offer the user accepted, and only while that
+        // acceptance is the current one. Anything else (before an offer, after a decline, from another peer) is
+        // dropped and the peer is disconnected, so a sender cannot write into this phone on its own word.
+        if (acceptedEndpoint == null || acceptedEndpoint != endpointId) {
+            try { client.disconnectFromEndpoint(endpointId) } catch (_: Exception) { }
+            return
+        }
         val file = payload.asFile() ?: return
-        val meta = synchronized(queue) { queue.removeFirstOrNull() } ?: ("received-file" to file.size)
+        val meta = synchronized(queue) { queue.removeFirstOrNull() } ?: run {
+            try { client.disconnectFromEndpoint(endpointId) } catch (_: Exception) { }
+            return
+        }
         val name = sanitizeFilename(meta.first)
         names[payload.id] = name
         val target = openTarget(name, meta.second)
         scope.launch {
             try {
                 val descriptor: ParcelFileDescriptor = file.asParcelFileDescriptor()
+                var received = 0L
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                     target.open().use { out ->
                         val buffer = ByteArray(1 shl 20)
-                        var received = 0L
                         while (true) {
                             val n = input.read(buffer)
                             if (n < 0) break
@@ -182,6 +198,10 @@ class NearbyReceiver(
                         (out as? java.io.FileOutputStream)?.fd?.sync()
                     }
                 }
+                // The bytes on disk must be the bytes the user agreed to. A stream that stopped early used to be
+                // committed as a finished file; throwing here takes the same abort-and-report path as a broken
+                // transfer.
+                if (received != meta.second) throw java.io.IOException("stopped early: $received of ${meta.second}")
                 val saved = target.commit()
                 names.remove(payload.id)
                 ui.onDone(name, saved)

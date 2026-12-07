@@ -27,6 +27,8 @@ import java.net.URL
 
 /** Checks the latest GitHub release of the app's own repo and offers an in-app update (Android APK). */
 object Updater {
+    /** Ceiling for an update download whose size the release did not state (APK or delta). */
+    private const val MAX_UPDATE_BYTES = 2_000_000_000L
     private const val API = "https://api.github.com/repos/AhmedDevX/vidgrab/releases/latest"
     private var checked = false
 
@@ -165,7 +167,7 @@ object Updater {
         val bar = GlowProgress(act)
         val label = TextView(act).apply {
             text = act.getString(R.string.update_downloading, 0)
-            setTextColor(0xFFD9CDBF.toInt()); textSize = 14f
+            setTextColor(Ui.bodyText(act)); textSize = 14f
             setPadding(0, 0, 0, (10 * act.resources.displayMetrics.density).toInt())
         }
         var job: Job? = null
@@ -203,7 +205,7 @@ object Updater {
                         if (!fetchTo(url, tmp, rel.apkSize) { onPct(it, false) }) { tmp.delete(); return@withContext false }
                         // Check the file before the install screen can open.
                         if (want != null && hex(DeltaPatch.sha256(tmp)) != want) { tmp.delete(); badHash = true; return@withContext false }
-                        file.delete(); tmp.renameTo(file)
+                        file.delete(); tmp.renameTo(file) && file.length() > 0
                     } catch (_: Exception) { false }
                 }
             }
@@ -226,8 +228,20 @@ object Updater {
                 setRequestProperty("User-Agent", "VidGrab-app")
                 instanceFollowRedirects = true
             }
-            if (c.responseCode != 200) null
-            else Regex("[0-9a-fA-F]{64}").find(c.inputStream.bufferedReader().use { it.readText().take(4096) })?.value?.lowercase()
+            if (c.responseCode != 200) null else {
+                // Read at most 4 KiB: the sidecar is one hash line, and a server must not be
+                // able to make the app buffer an unbounded body just to find it.
+                val buf = ByteArray(4096)
+                var got = 0
+                c.inputStream.use { ins ->
+                    while (got < buf.size) {
+                        val n = ins.read(buf, got, buf.size - got)
+                        if (n < 0) break
+                        got += n
+                    }
+                }
+                Regex("[0-9a-fA-F]{64}").find(String(buf, 0, got))?.value?.lowercase()
+            }
         } catch (_: Exception) { null }
     }
 
@@ -248,7 +262,7 @@ object Updater {
             onPct(0, true)
             DeltaPatch.apply(base, part, built, { onPct(it, true) }, { isActive })   // throws if hashes differ
             if (want != null && hex(DeltaPatch.sha256(built)) != want) return false  // not the file the release published: use the full download
-            file.delete(); built.renameTo(file)
+            file.delete(); built.renameTo(file) && file.length() > 0
         } catch (_: Throwable) { false
         } finally { part.delete(); built.delete() }
     }
@@ -261,6 +275,11 @@ object Updater {
             instanceFollowRedirects = true
         }
         if (c.responseCode != 200) return false
+        // The release API size is the contract: a different Content-Length, or a body that
+        // runs past it (or past a sane ceiling when no size is known), fails instead of
+        // filling the disk. The checksum/signature still decides what may install.
+        val cap = if (expected > 0) expected else MAX_UPDATE_BYTES
+        if (c.contentLengthLong > cap) return false
         val total = if (c.contentLengthLong > 0) c.contentLengthLong else expected
         var done = 0L; var lastPct = -1
         c.inputStream.use { ins ->
@@ -269,15 +288,16 @@ object Updater {
                 while (isActive) {
                     val n = ins.read(buf)
                     if (n < 0) break
+                    if (done + n > cap) return false
                     out.write(buf, 0, n); done += n
                     if (total > 0) {
-                        val pct = (done * 100 / total).toInt()
+                        val pct = minOf(100, (done * 100 / total).toInt())
                         if (pct != lastPct) { lastPct = pct; onPct(pct) }
                     }
                 }
             }
         }
-        return isActive && !(total > 0 && done != total)
+        return isActive && done > 0 && (expected <= 0 || done == expected) && !(total > 0 && done != total)
     }
 
     private fun install(act: AppCompatActivity, file: File) {

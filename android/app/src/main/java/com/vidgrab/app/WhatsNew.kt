@@ -141,7 +141,7 @@ object WhatsNew {
                 setTextColor(Ui.goldLight(act)); setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
             })
             for (id in e.items) col.addView(TextView(act).apply {
-                text = "\u2022  " + act.getString(id); textSize = 14.5f; setTextColor(0xFFD9CDBF.toInt())
+                text = "\u2022  " + act.getString(id); textSize = 14.5f; setTextColor(Ui.bodyText(act))
                 setPadding(0, (5 * dp).toInt(), 0, (5 * dp).toInt())
             })
         }

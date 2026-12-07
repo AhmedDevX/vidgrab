@@ -550,10 +550,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 MediaStore.Downloads.DATE_ADDED, MediaStore.MediaColumns.DURATION,
                 MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
                 MediaStore.MediaColumns.RELATIVE_PATH)
+            // Exact folder (and subfolders), not a prefix: "Download/VidGrab%" also
+            // matched a sibling folder like Download/VidGrab2.
+            val folder = if (trash) TRASH_PATH else LIVE_PATH
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
-                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING}=0",
-                arrayOf(if (trash) "Download/.VidGrabTrash%" else "Download/VidGrab%"),
+                "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?) " +
+                    "AND ${MediaStore.Downloads.IS_PENDING}=0",
+                arrayOf(folder, "$folder%"),
                 "${MediaStore.Downloads.DATE_ADDED} DESC",
             )?.use { c ->
                 while (c.moveToNext()) {
@@ -569,19 +573,28 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 }
             }
             if (!trash) {
+                // The same physical file can be listed twice (Downloads + picked folder, or
+                // Downloads + the phone media index) under different addresses, so name+size
+                // is the only shared key. It is matched one-to-one (a count, not a set): a
+                // second, genuinely different file with the same name and size still shows.
+                fun unseen(candidates: List<LibItem>): List<LibItem> {
+                    val counts = HashMap<String, Int>()
+                    out.forEach { counts.merge(it.name + "|" + it.size, 1, Int::plus) }
+                    return candidates.filter { item ->
+                        val k = item.name + "|" + item.size
+                        val left = counts[k] ?: 0
+                        if (left > 0) { counts[k] = left - 1; false } else true
+                    }
+                }
                 // Files in the folder picked in Settings > Downloads (when it is not the default one).
                 DlPrefs.treeUri(context)?.let { t ->
-                    val have = out.map { it.name + "|" + it.size }.toSet()
-                    out += SaveTarget.listTree(context, Uri.parse(t)).filter { (it.name + "|" + it.size) !in have }
+                    out += unseen(SaveTarget.listTree(context, Uri.parse(t)))
                 }
                 // Optional: the songs and videos already on the phone, so nothing has to be imported by hand.
                 // Player tab only - a video filmed with the camera must never appear on the Downloads page.
                 if (withDevice && DeviceMedia.enabled(context) && DeviceMedia.granted(context)) {
-                    val have = out.map { it.name + "|" + it.size }.toSet()
                     val hidden = DeviceMedia.hidden(context)
-                    out += deviceMedia(context).filter {
-                        it.uri.toString() !in hidden && (it.name + "|" + it.size) !in have
-                    }
+                    out += unseen(deviceMedia(context).filter { it.uri.toString() !in hidden })
                 }
             }
             return out
@@ -823,12 +836,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             orientation = LinearLayout.VERTICAL
             setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 22 * dp; setColor(0xFF2A1F14.toInt()); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context))
+                cornerRadius = 22 * dp; setColor(Ui.ink(context)); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context))
             }
             elevation = 10 * dp
             visibility = View.GONE
         }
-        selCount.apply { textSize = 17f; paint.isFakeBoldText = true; setTextColor(0xFFF1E3CC.toInt()) }
+        selCount.apply { textSize = 17f; paint.isFakeBoldText = true; setTextColor(Ui.strongText(context)) }
         fun selBtn(text: Int, danger: Boolean = false, onClick: () -> Unit): Button = Button(context).apply {
             this.text = context.getString(text); isAllCaps = false; maxLines = 1
             minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = (44 * dp).toInt()
@@ -858,7 +871,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val selQueue = selBtn(R.string.queue_add) { addSelectedToQueue() }
         selFav = selBtn(R.string.fav_add) { addSelectedToFavorites() }
         val btnCancel = selBtn(android.R.string.cancel) { selecting = false; exportMode = false; selected.clear(); render() }.apply {
-            setTextColor(0xFFF1E3CC.toInt())
+            setTextColor(Ui.strongText(context))
             background = GradientDrawable().apply { cornerRadius = 16 * dp; setColor(0x00000000); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context)) }
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
             minimumHeight = (38 * dp).toInt()
@@ -1019,7 +1032,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             if (compact) setPadding(px(12), px(8), px(12), px(8)) else setPadding(px(16), px(16), px(if (wide) 20 else 16), px(16))
             background = GradientDrawable().apply {
                 cornerRadius = (if (compact) 14 else 28) * dp
-                colors = intArrayOf(0x33FFFFFF, 0x14FFFFFF); orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                colors = intArrayOf(Ui.stroke(context), Ui.faint(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT
                 setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.alpha(Ui.goldLight(context), 0x88))
             }
             elevation = 4 * dp
@@ -1398,7 +1411,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val field = EditText(context).apply {
             hint = context.getString(R.string.topic_hint); setSingleLine()
             setText(OrganizeStore.manualTopic(context, item.name) ?: "")
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(context))
         }
         val parts = GlassDialog.build(context, context.getString(R.string.topic_set), context.getString(R.string.topic_set_msg),
             context.getString(android.R.string.ok), { OrganizeStore.setManualTopic(context, item.name, field.text.toString()); render() },
@@ -1412,7 +1425,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private fun newPlaylistDialog(then: ((String) -> Unit)? = null) {
         val field = EditText(context).apply {
             hint = context.getString(R.string.pl_name_hint); setSingleLine()
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(context))
         }
         val parts = GlassDialog.build(context, context.getString(R.string.pl_new), null,
             context.getString(android.R.string.ok), {
@@ -1499,7 +1512,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (files.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
         val field = EditText(context).apply {
             hint = context.getString(R.string.topic_hint); setSingleLine()
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(context))
         }
         val parts = GlassDialog.build(context, context.getString(R.string.topic_set), context.getString(R.string.topic_set_msg),
             context.getString(android.R.string.ok), {
@@ -1770,7 +1783,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setImageResource(R.drawable.ic_order); setColorFilter(Color.WHITE)
             setPadding((11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt())
             contentDescription = context.getString(R.string.pl_sort)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.surface(context)); setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.strokeStrong(context)) }
             setOnClickListener {
                 fun pick(k: String) { sp.edit().putString(sortKey, k).apply(); render() }
                 GlassMenu.show(context, context.getString(R.string.pl_sort), listOf(
@@ -1798,7 +1811,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 background = GradientDrawable().apply {
                     cornerRadius = 22 * dp
                     if (primary) { colors = intArrayOf(Ui.goldLight(context), Ui.goldDeep(context)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
-                    else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
+                    else { setColor(Ui.surface(context)); setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.strokeStrong(context)) }
                 }
                 addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
                     LinearLayout.LayoutParams((18 * dp).toInt(), (18 * dp).toInt()))
@@ -1889,7 +1902,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
         val sub = TextView(context).apply {
-            textSize = 12f; maxLines = 1; setTextColor(0xAAFFFFFF.toInt()); ellipsize = android.text.TextUtils.TruncateAt.END
+            textSize = 12f; maxLines = 1; setTextColor(Ui.subText(context)); ellipsize = android.text.TextUtils.TruncateAt.END
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
         val tick = ImageView(context).apply { setImageResource(R.drawable.ic_check); setColorFilter(Ui.gold(context)); visibility = View.INVISIBLE }
@@ -1905,7 +1918,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         override fun setChecked(c: Boolean) {
             on = c; tick.visibility = if (c) View.VISIBLE else View.INVISIBLE
-            setBackgroundColor(if (c) 0x22FFFFFF else 0)
+            setBackgroundColor(if (c) Ui.surfaceSoft(context) else 0)
         }
         override fun isChecked() = on
         override fun toggle() { setChecked(!on) }
@@ -1965,7 +1978,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
                 val handle = ImageView(context).apply {
-                    setImageResource(R.drawable.ic_order); setColorFilter(0xAAFFFFFF.toInt()); setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                    setImageResource(R.drawable.ic_order); setColorFilter(Ui.subText(context)); setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
                 }
                 val del = ImageView(context).apply {
                     setImageResource(R.drawable.ic_close); setColorFilter(0xFFE58A7F.toInt()); setPadding((11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt(), (11 * dp).toInt())
@@ -1976,7 +1989,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 }
                 val cover = miniCoverView(46)
                 val sub = TextView(context).apply {
-                    textSize = 12f; maxLines = 1; setTextColor(0xAAFFFFFF.toInt()); ellipsize = android.text.TextUtils.TruncateAt.END
+                    textSize = 12f; maxLines = 1; setTextColor(Ui.subText(context)); ellipsize = android.text.TextUtils.TruncateAt.END
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
                 val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -2247,7 +2260,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             minLines = 8; maxLines = 14
             gravity = Gravity.TOP or Gravity.START
             textSize = 15f
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(context))
             background = GradientDrawable().apply {
                 cornerRadius = 16 * dp; setColor(context.getColor(R.color.card_fill))
                 setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
@@ -2281,7 +2294,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val ext = if (dot > 0 && item.name.length - dot <= 8) item.name.substring(dot) else ""
         val field = EditText(context).apply {
             setText(item.name.removeSuffix(ext)); setSingleLine(); setSelectAllOnFocus(true)
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(context))
         }
         val parts = GlassDialog.build(context, context.getString(R.string.rename_title), null,
             context.getString(android.R.string.ok), { doRename(item, field.text.toString(), ext) },
@@ -2325,8 +2338,18 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             val why = last?.let { (it.message ?: it.javaClass.simpleName).take(90) }
             val done = newUri
             if (done != null) {
-                if (done != item.uri) Favs.move(context, item.uri, done)
-                Covers.moveKeyed(context, item.name, newName)
+                // The name the file actually got: MediaStore/SAF may de-duplicate it
+                // ("song (1).mp3"), and everything keyed by name must follow that
+                // name, not the typed one.
+                val actual = actualName(done) ?: newName
+                if (done != item.uri) {
+                    Favs.move(context, item.uri, done)
+                    movePlaylistEntries(item.uri, done)
+                }
+                if (actual != item.name) {
+                    Covers.moveKeyed(context, item.name, actual)
+                    OrganizeStore.rename(context, item.name, actual)
+                }
             }
             ui.post {
                 Toast.makeText(context,
@@ -2338,18 +2361,24 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }.start()
     }
 
-    private fun moveToVault(item: LibItem) {
-        if (!AppLock.enabled(context)) { Toast.makeText(context, R.string.vault_need_lock, Toast.LENGTH_LONG).show(); return }
-        glassConfirm(context.getString(R.string.vault_move_title), context.getString(R.string.vault_move_msg, item.name),
-            context.getString(R.string.vault_move)) {
-            Thread {
-                val ok = Vault.add(context, item)
-                ui.post {
-                    Toast.makeText(context, if (ok) R.string.vault_moved else R.string.vault_move_fail, Toast.LENGTH_LONG).show()
-                    refresh()
-                }
-            }.start()
+    /** Display name of [uri] right now, or null when the provider will not say. */
+    private fun actualName(uri: Uri): String? = try {
+        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getString(0)?.ifBlank { null } else null
         }
+    } catch (_: Exception) { null }
+
+    /** Playlists store file addresses; a SAF rename changes the address, so every
+     *  playlist entry must follow it (favorites already did, playlists did not). */
+    private fun movePlaylistEntries(from: Uri, to: Uri) {
+        try {
+            Playlists.load(context).forEach { pl ->
+                if (from.toString() in pl.items) {
+                    val moved = pl.items.map { if (it == from.toString()) to.toString() else it }.distinct()
+                    Playlists.setOrder(context, pl.name, moved)
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private val thumbCache = object : android.util.LruCache<String, android.graphics.Bitmap>(80) {}
@@ -2413,7 +2442,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }, FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(0, px(6), px(6), 0) })
         if (!selecting) thumb.addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_play); setColorFilter(Color.WHITE); setPadding(px(7), px(7), px(7), px(7))
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x66FFFFFF) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), Ui.strokePill(context)) }
             contentDescription = context.getString(R.string.vid_preview)
             setOnClickListener { previewVideo(item) }
         }, FrameLayout.LayoutParams(px(34), px(34), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6), px(6)) })
@@ -2583,7 +2612,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
         }
         val tile = FrameLayout(context).apply {
-            background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(if (video) 0x33808080 else 0xFF241F1C.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(if (video) 0x33808080 else Ui.sheetBg(context)) }
             clipToOutline = true
         }
         if (video) {
@@ -2600,15 +2629,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         } else {
             val disc = FrameLayout(context).apply {
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL; setColor(0xFF0C0B0A.toInt()); setStroke(px(2), 0xFF3A3532.toInt())
+                    shape = GradientDrawable.OVAL; setColor(Ui.videoBg(context)); setStroke(px(2), Ui.ringStroke(context))
                 }
             }
             // Fine groove rings so the black part reads as a record.
             for (inset in intArrayOf(7, 12)) disc.addView(View(context).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x00000000); setStroke(1, 0x22FFFFFF) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x00000000); setStroke(1, Ui.surfaceSoft(context)) }
             }, FrameLayout.LayoutParams(px(74 - 2 * inset), px(74 - 2 * inset), Gravity.CENTER))
             val inner = FrameLayout(context).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2A2320.toInt()) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.chipBg(context)) }
                 clipToOutline = true
                 outlineProvider = object : android.view.ViewOutlineProvider() {
                     override fun getOutline(v: View, o: android.graphics.Outline) { o.setOval(0, 0, v.width, v.height) }
@@ -2705,7 +2734,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setPadding(px(12), px(12), px(8), px(12))
         }
         val (tileRes, iconRes, badgeColor) = when (item.kind) {
-            FileKind.VIDEO -> Triple(R.drawable.tile_teal, R.drawable.ic_play, 0xFFC9A97A.toInt())
+            FileKind.VIDEO -> Triple(R.drawable.tile_teal, R.drawable.ic_play, Ui.accentMid(context))
             FileKind.AUDIO -> Triple(R.drawable.tile_orange, R.drawable.ic_note, 0xFFC99A5B.toInt())
             FileKind.IMAGE -> Triple(R.drawable.tile_green, R.drawable.ic_image, 0xFF8FA68A.toInt())
             FileKind.OTHER -> Triple(R.drawable.tile_purple, R.drawable.ic_file, 0xFF9A8AA8.toInt())
@@ -2718,11 +2747,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (item.kind == FileKind.AUDIO) {
             // A song is recognised by its picture: a vinyl disc with the cover in the middle, like the reference list.
             tile.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(0xFF15120F.toInt()); setStroke(px(1), 0x44FFFFFF)
+                shape = GradientDrawable.OVAL; setColor(Ui.tileBg(context)); setStroke(px(1), Ui.strokeMid(context))
             }
             tile.clipToOutline = true
             val inner = FrameLayout(context).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2A2320.toInt()) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.chipBg(context)) }
                 clipToOutline = true
                 outlineProvider = object : android.view.ViewOutlineProvider() {
                     override fun getOutline(v: View, o: android.graphics.Outline) { o.setOval(0, 0, v.width, v.height) }

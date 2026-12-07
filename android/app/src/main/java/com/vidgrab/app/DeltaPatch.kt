@@ -69,7 +69,18 @@ object DeltaPatch {
         }
         if (baseSize != base.length()) throw Bad("base size differs")
         if (newSize <= 0 || newSize > 2_000_000_000L) throw Bad("bad new size")
-        if (lens.any { it < 0 } || HEADER + lens.sum() != patch.length()) throw Bad("patch size differs")
+        // Section lengths must add up to the patch file exactly, checked without overflow:
+        // a crafted length near Long.MAX_VALUE must not wrap the sum back to the file size.
+        var accounted = HEADER.toLong()
+        for (len in lens) {
+            if (len < 0 || len > patch.length() - accounted) throw Bad("patch size differs")
+            accounted += len
+        }
+        if (accounted != patch.length()) throw Bad("patch size differs")
+        // Fail before writing anything when the result cannot fit (the caller then uses
+        // the full download, which needs the same room and reports its own failure).
+        val usable = out.absoluteFile.parentFile?.usableSpace ?: 0L
+        if (usable in 1 until newSize) throw Bad("not enough space for the updated APK")
         if (!sha256(base).contentEquals(baseHash)) throw Bad("installed APK is not the expected one")
 
         val md = MessageDigest.getInstance("SHA-256")
@@ -84,7 +95,7 @@ object DeltaPatch {
                     while (newPos < newSize) {
                         if (!alive()) throw Bad("cancelled")
                         val x = ctrl.readLong(); val y = ctrl.readLong(); val z = ctrl.readLong()
-                        if (x < 0 || y < 0 || newPos + x + y > newSize) throw Bad("bad control")
+                        if (x < 0 || y < 0 || x > newSize - newPos || y > newSize - newPos - x) throw Bad("bad control")
                         var left = x
                         while (left > 0) {
                             val n = minOf(left, a.size.toLong()).toInt()
@@ -110,8 +121,15 @@ object DeltaPatch {
                     }
                 }
             }
+        } catch (e: Throwable) {
+            // Never leave a partial result behind for a later step to mistake for the APK.
+            try { out.delete() } catch (_: Exception) {}
+            throw e
         } finally { ctrl.close(); diff.close(); extra.close() }
-        if (out.length() != newSize || !md.digest().contentEquals(newHash)) throw Bad("result does not match")
+        if (out.length() != newSize || !md.digest().contentEquals(newHash)) {
+            try { out.delete() } catch (_: Exception) {}
+            throw Bad("result does not match")
+        }
     }
 
     private data class Header(val baseSize: Long, val baseHash: ByteArray, val newSize: Long, val newHash: ByteArray, val lens: LongArray)

@@ -57,7 +57,7 @@ class PrayerConfigActivity : AppCompatActivity() {
             paint.isFakeBoldText = gold
             background = GradientDrawable().apply {
                 cornerRadius = px(22).toFloat()
-                if (gold) setColor(Ui.gold(this@PrayerConfigActivity)) else { setColor(0x26FFFFFF); setStroke(px(1), 0x66D9BC90) }
+                if (gold) setColor(Ui.gold(this@PrayerConfigActivity)) else { setColor(Ui.surfaceHigh(this@PrayerConfigActivity)); setStroke(px(1), 0x66D9BC90) }
             }
             setPadding(px(16), px(14), px(16), px(14))
             setOnClickListener { onClick() }

@@ -35,8 +35,11 @@ object ReceiveBus {
     )
     val state = MutableStateFlow(State())
 
-    /** The offer currently awaiting the user's decision, if any. */
-    var pendingRespond: ((Boolean) -> Unit)? = null
+    /** Each pending decision is held under its own id, so a second offer, or a second pairing code, can never
+     *  take the first one's answer. Holding a new one declines the older one explicitly instead of overwriting it:
+     *  that is what used to leave a sender waiting forever and let the Accept button answer the wrong offer. */
+    private val offers = java.util.LinkedHashMap<String, (Boolean) -> Unit>()
+    private val codes = java.util.LinkedHashMap<String, (Boolean) -> Unit>()
     var pendingOfferText: String? = null
 
     /** Non-null while an offer awaits a decision; the receive page shows an
@@ -46,7 +49,33 @@ object ReceiveBus {
 
     /** Non-null while a nearby phone asks to connect: name to 4-digit code. */
     val pendingCode = MutableStateFlow<Pair<String, String>?>(null)
-    var pendingCodeRespond: ((Boolean) -> Unit)? = null
+
+    fun holdOffer(id: String, respond: (Boolean) -> Unit) = synchronized(offers) {
+        offers.values.toList().forEach { r -> try { r(false) } catch (_: Throwable) { } }
+        offers.clear()
+        offers[id] = respond
+    }
+
+    /** Answer the offer [id], or the newest one when id is null. False when nothing was pending. */
+    fun answerOffer(id: String?, accepted: Boolean): Boolean = synchronized(offers) {
+        val key = id ?: offers.keys.lastOrNull() ?: return false
+        val r = offers.remove(key) ?: return false
+        try { r(accepted) } catch (_: Throwable) { }
+        true
+    }
+
+    fun holdCode(id: String, respond: (Boolean) -> Unit) = synchronized(codes) {
+        codes.values.toList().forEach { r -> try { r(false) } catch (_: Throwable) { } }
+        codes.clear()
+        codes[id] = respond
+    }
+
+    fun answerCode(id: String?, accepted: Boolean): Boolean = synchronized(codes) {
+        val key = id ?: codes.keys.lastOrNull() ?: return false
+        val r = codes.remove(key) ?: return false
+        try { r(accepted) } catch (_: Throwable) { }
+        true
+    }
 }
 
 /**
@@ -95,10 +124,10 @@ class ReceiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopReceiving()
-            ACTION_ACCEPT -> resolveOffer(true)
-            ACTION_DECLINE -> resolveOffer(false)
-            ACTION_CODE_ACCEPT -> resolveCode(true)
-            ACTION_CODE_DECLINE -> resolveCode(false)
+            ACTION_ACCEPT -> resolveOffer(true, intent.getStringExtra("offer_id"))
+            ACTION_DECLINE -> resolveOffer(false, intent.getStringExtra("offer_id"))
+            ACTION_CODE_ACCEPT -> resolveCode(true, intent.getStringExtra("code_id"))
+            ACTION_CODE_DECLINE -> resolveCode(false, intent.getStringExtra("code_id"))
             ACTION_START -> startReceiving()
             else -> stopSelf()
         }
@@ -140,6 +169,9 @@ class ReceiveService : Service() {
         File(getExternalFilesDir(null), "Received").also { it.mkdirs() }
 
     private fun startReceiving() {
+        // Foreground first: on Android 12+ a service started with startForegroundService that stops before
+        // startForeground crashes the app instead of showing an error, so the notification goes up before any work.
+        startForeground(NOTIF_ID, ongoingNotification(""))
         stopServerOnly()
         try {
             identity = Identity.loadOrCreate(this)
@@ -184,7 +216,9 @@ class ReceiveService : Service() {
         respond: (Boolean) -> Unit,
     ) {
         val mb = "%.1f MB".format(size / 1e6)
-        ReceiveBus.pendingRespond = respond
+        // The answer is bound to this offer's own id, carried in the notification's two buttons.
+        val offerId = java.util.UUID.randomUUID().toString()
+        ReceiveBus.holdOffer(offerId, respond)
         ReceiveBus.pendingOfferText =
             getString(R.string.offer_notification_text, senderName, filename, mb)
         ReceiveBus.pendingOffer.value = ReceiveBus.pendingOfferText
@@ -192,10 +226,12 @@ class ReceiveService : Service() {
             status = ReceiveBus.pendingOfferText)
         Notifs.ensureChannel(this)
         val accept = PendingIntent.getService(
-            this, 1, Intent(this, ReceiveService::class.java).setAction(ACTION_ACCEPT),
+            this, 1, Intent(this, ReceiveService::class.java).setAction(ACTION_ACCEPT)
+                .putExtra("offer_id", offerId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val decline = PendingIntent.getService(
-            this, 2, Intent(this, ReceiveService::class.java).setAction(ACTION_DECLINE),
+            this, 2, Intent(this, ReceiveService::class.java).setAction(ACTION_DECLINE)
+                .putExtra("offer_id", offerId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -212,9 +248,8 @@ class ReceiveService : Service() {
         nm.notify(OFFER_NOTIF_ID, notif)
     }
 
-    private fun resolveOffer(accepted: Boolean) {
-        ReceiveBus.pendingRespond?.invoke(accepted)
-        ReceiveBus.pendingRespond = null
+    private fun resolveOffer(accepted: Boolean, id: String? = null) {
+        ReceiveBus.answerOffer(id, accepted)
         ReceiveBus.pendingOfferText = null
         ReceiveBus.pendingOffer.value = null
         val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
@@ -223,7 +258,7 @@ class ReceiveService : Service() {
 
     /** A nearby phone asked to connect: show its 4-digit code for comparison. */
     private fun onCodeRequest(peerName: String, digits: String, respond: (Boolean) -> Unit) {
-        ReceiveBus.pendingCodeRespond = respond
+        ReceiveBus.holdCode(java.util.UUID.randomUUID().toString(), respond)
         ReceiveBus.pendingCode.value = peerName to digits
         ReceiveBus.state.value = ReceiveBus.state.value.copy(
             status = getString(R.string.nearby_code_status, peerName, digits))
@@ -241,9 +276,8 @@ class ReceiveService : Service() {
         nm.notify(CODE_NOTIF_ID, notif)
     }
 
-    private fun resolveCode(accepted: Boolean) {
-        ReceiveBus.pendingCodeRespond?.invoke(accepted)
-        ReceiveBus.pendingCodeRespond = null
+    private fun resolveCode(accepted: Boolean, id: String? = null) {
+        ReceiveBus.answerCode(id, accepted)
         ReceiveBus.pendingCode.value = null
         val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
         nm.cancel(CODE_NOTIF_ID)
@@ -272,7 +306,8 @@ class ReceiveService : Service() {
                     val done = ContentValues().apply {
                         put(MediaStore.Downloads.IS_PENDING, 0)
                     }
-                    resolver.update(uri, done, null, null)
+                    val rows = resolver.update(uri, done, null, null)
+                    if (rows <= 0) throw java.io.IOException("commit failed")
                     val realName = resolver.query(
                         uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME),
                         null, null, null
@@ -284,7 +319,7 @@ class ReceiveService : Service() {
         } catch (e: Exception) {
             // MediaStore unavailable: keep the file in app-private storage.
             val dir = receiveDir()
-            val tmp = File(dir, ".vidgrab-part-fallback")
+            val tmp = File(dir, ".vidgrab-part-" + java.util.UUID.randomUUID().toString().take(8))
             val target = uniqueName(dir, name)
             return object : StoreTarget {
                 override fun open(): java.io.OutputStream = java.io.FileOutputStream(tmp)

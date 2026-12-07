@@ -659,6 +659,11 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/theme_glass" />
                             <RadioButton
+                                android:id="@+id/themeSky"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/theme_sky" />
+                            <RadioButton
                                 android:id="@+id/themeBlack"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"

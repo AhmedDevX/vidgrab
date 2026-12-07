@@ -75,9 +75,20 @@ class Identity private constructor(
                 }
             }
             val created = create()
-            keyFile.writeBytes(created.privateKey.encoded)
-            certFile.writeBytes(created.certificate.encoded)
+            // Written through a temporary file, flushed and renamed: a crash between the two writes cannot leave a
+            // key without its certificate. If either write fails the next start regenerates the pair.
+            writeAtomic(keyFile, created.privateKey.encoded)
+            writeAtomic(certFile, created.certificate.encoded)
             return created
+        }
+
+        private fun writeAtomic(target: File, bytes: ByteArray) {
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            java.io.FileOutputStream(tmp).use { o -> o.write(bytes); o.flush(); o.fd.sync() }
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) throw java.io.IOException("identity: rename failed")
+            }
         }
 
         private fun load(keyBytes: ByteArray, certBytes: ByteArray): Identity {
@@ -85,9 +96,17 @@ class Identity private constructor(
             val key = kf.generatePrivate(PKCS8EncodedKeySpec(keyBytes))
             val cert = java.security.cert.CertificateFactory.getInstance("X.509")
                 .generateCertificate(certBytes.inputStream()) as X509Certificate
-            // Sanity: the stored key must match the stored certificate.
-            val pub = kf.generatePublic(X509EncodedKeySpec(cert.publicKey.encoded))
-            check(pub.encoded.contentEquals(cert.publicKey.encoded))
+            // The stored private key must be the key behind the stored certificate. Comparing the certificate's
+            // public key with itself, which is what this used to do, can never fail: sign a probe with the private
+            // key and verify it with the certificate instead. A mismatch throws, and the caller regenerates.
+            val probe = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+            val sig = java.security.Signature.getInstance("SHA256withECDSA")
+            sig.initSign(key)
+            sig.update(probe)
+            val signed = sig.sign()
+            sig.initVerify(cert.publicKey)
+            sig.update(probe)
+            check(sig.verify(signed))
             return Identity(key, cert)
         }
 

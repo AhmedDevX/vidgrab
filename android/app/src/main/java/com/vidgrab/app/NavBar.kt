@@ -39,8 +39,13 @@ class NavBar(
         // just a translucent fill so the page colour shows through.
         val theme = Ui.themeName(context)
         val light = theme == "light"
-        val fill = when (theme) { "light" -> 0xB8FFFFFF.toInt(); "glass" -> 0x33FFFFFF; else -> 0x26FFFFFF }
-        val edge = if (light) 0x26000000 else 0x38FFFFFF
+        val fill = when (theme) {
+            "light" -> 0xB8FFFFFF.toInt()
+            "glass" -> 0x33FFFFFF
+            "sky" -> 0xF212151E.toInt()
+            else -> 0x26FFFFFF
+        }
+        val edge = if (light) 0x26000000 else if (theme == "sky") 0xFF14202A.toInt() else 0x38FFFFFF
         view = MaterialCardView(context).apply {
             radius = 28 * dp
             cardElevation = 0f
@@ -101,8 +106,8 @@ class NavBar(
             setColor(ColorUtils.setAlphaComponent(accent, 0x38))
             setStroke(d.toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(accent, 0x99))
         } else {
-            setColor(0x1AFFFFFF)
-            setStroke(d.toInt().coerceAtLeast(1), 0x2EFFFFFF)
+            setColor(if (Ui.sky(context)) 0xFF1B1E27.toInt() else 0x1AFFFFFF)
+            setStroke(d.toInt().coerceAtLeast(1), if (Ui.sky(context)) 0xFF14202A.toInt() else 0x2EFFFFFF)
         }
     }
 
@@ -121,7 +126,7 @@ class NavBar(
     private fun paint(index: Int) {
         selected = index
         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
-        val inactive = 0xFF8E8A86.toInt()
+        val inactive = Ui.navInactive(context)
         cells.forEachIndexed { i, cell ->
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")

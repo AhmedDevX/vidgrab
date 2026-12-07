@@ -30,6 +30,8 @@ object AppLock {
     private const val K_METHOD = "lock_method"   // "phone" or "pin"
     private const val K_SALT = "lock_salt"
     private const val K_HASH = "lock_hash"
+    private const val K_WRONG = "lock_wrong_count"   // wrong tries since the last success
+    private const val K_BLOCK = "lock_block_until"   // millis until which a new try is refused
     private const val AUTHS = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
     @Volatile var unlocked = false
@@ -112,7 +114,7 @@ object AppLock {
     }
 
     private fun lightField(act: AppCompatActivity, hint: Int) = pinField(act, hint).apply {
-        setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+        setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(act))
     }
 
     /** Ask for a new PIN (twice) and save it. */
@@ -133,8 +135,34 @@ object AppLock {
     fun askPin(act: AppCompatActivity, onOk: () -> Unit) {
         val a = lightField(act, R.string.lock_enter_pin)
         glassBox(act, act.getString(R.string.lock_confirm_title), act.getString(android.R.string.ok), {
-            if (pinOk(act, a.text.toString())) onOk()
-            else { Toast.makeText(act, R.string.lock_wrong, Toast.LENGTH_SHORT).show(); askPin(act, onOk) }
+            val pin = a.text.toString()
+            val p = prefs(act)
+            // The cap lives in prefs, so closing and reopening the app does not hand out five more tries.
+            if (p.getLong(K_BLOCK, 0L) > System.currentTimeMillis()) {
+                Toast.makeText(act, R.string.lock_wait, Toast.LENGTH_SHORT).show()
+            } else {
+                // The check is 100k rounds of PBKDF2: it never runs on the main thread.
+                Thread {
+                    val ok = try { pinOk(act, pin) } catch (_: Throwable) { false }
+                    act.runOnUiThread {
+                        if (ok) {
+                            p.edit().putInt(K_WRONG, 0).putLong(K_BLOCK, 0L).apply()
+                            onOk()
+                        } else {
+                            val n = p.getInt(K_WRONG, 0) + 1
+                            if (n >= 5) {
+                                p.edit().putInt(K_WRONG, 0)
+                                    .putLong(K_BLOCK, System.currentTimeMillis() + 30_000L).apply()
+                                Toast.makeText(act, R.string.lock_wait, Toast.LENGTH_SHORT).show()
+                            } else {
+                                p.edit().putInt(K_WRONG, n).apply()
+                                Toast.makeText(act, R.string.lock_wrong, Toast.LENGTH_SHORT).show()
+                                if (!act.isFinishing && !act.isDestroyed) askPin(act, onOk)
+                            }
+                        }
+                    }
+                }.start()
+            }
         }, a)
     }
 
@@ -181,7 +209,7 @@ object AppLock {
             background = GradientDrawable().apply {
                 cornerRadius = 28 * dp
                 if (primary) { colors = intArrayOf(Ui.goldLight(act), Ui.goldDeep(act)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
-                else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+                else { setColor(Ui.surface(act)); setStroke(px(1), Ui.strokeStrong(act)) }
             }
             setOnClickListener { onClick() }
         }

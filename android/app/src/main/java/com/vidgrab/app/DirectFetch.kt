@@ -54,6 +54,7 @@ object DirectFetch {
     ): HttpURLConnection {
         var cur = url
         val origHost = android.net.Uri.parse(url).host
+        var secure = url.startsWith("https://")
         for (i in 0..5) {
             val c = (URL(cur).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
@@ -61,7 +62,9 @@ object DirectFetch {
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", userAgent ?: "VidGrab/1.0")
                 val sameHost = android.net.Uri.parse(cur).host == origHost
-                if (sameHost && !cookie.isNullOrEmpty()) setRequestProperty("Cookie", cookie)
+                // The session cookie only travels while the request is still on https: an https to http hop on the
+                // same host would otherwise put it on the wire in clear.
+                if (sameHost && secure && !cookie.isNullOrEmpty()) setRequestProperty("Cookie", cookie)
                 if (sameHost && !referer.isNullOrEmpty()) setRequestProperty("Referer", referer)
             }
             val code = c.responseCode
@@ -72,6 +75,7 @@ object DirectFetch {
                 cur = URL(URL(cur), loc).toString()
                 if (!cur.startsWith("http://") && !cur.startsWith("https://"))
                     throw IllegalStateException("Redirect to unsupported scheme")
+                if (!cur.startsWith("https://")) secure = false
                 continue
             }
             return c
@@ -91,7 +95,9 @@ object DirectFetch {
             // Uri.lastPathSegment percent-decodes; URL.path does not.
             name = android.net.Uri.parse(url).lastPathSegment ?: ""
         }
-        name = name.replace(Regex("[<>:\"|?*\\u0000-\\u001f]"), "_")
+        // Path separators are stripped too: a server name like a/b.mp4 or ../x must never reach the save path.
+        name = name.replace(Regex("[<>:\"|?*\\\\/\\u0000-\\u001f]"), "_")
+        name = name.substringAfterLast('/').substringAfterLast('\\')
             .trim().trimEnd('.', ' ')
         return FileNames.limit(name.ifEmpty { "download" })
     }

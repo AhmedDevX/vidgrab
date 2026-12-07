@@ -248,3 +248,53 @@ jobs:
             VidGrab-NOTICES-windows.zip
             dist/android-notices-and-source/ffmpeg-*.tar.xz
             dist/windows-notices-and-source/ffmpeg-*.tar.gz
+
+      # The app looks for "<apk name>.sha256" on the release as a fallback when the API does not
+      # return a digest (Updater.kt reads rel.assets["$name.sha256"]), so every APK gets one.
+      - name: Write a SHA-256 next to every APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist/android-apks
+          for apk in *.apk; do
+            sha256sum "$apk" | awk '{print $1}' > "$apk.sha256"
+            echo "$apk.sha256: $(cat "$apk.sha256")"
+          done
+          gh release upload "$GITHUB_REF_NAME" ./*.apk.sha256 --clobber
+
+  # Update deltas: a phone on an earlier version downloads a small patch instead of the whole APK.
+  # A failure here must never take down a release that is already published, so the job continues on error.
+  deltas:
+    name: Make update deltas
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install bsdiff4
+        run: pip install bsdiff4
+
+      - name: Make the deltas from the earlier releases and upload them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Repository variable: how many earlier releases to make a delta from. Unset = 5, which is
+          # the chosen number; it can be changed in Settings without editing this file.
+          OLD_COUNT: ${{ vars.VIDGRAB_DELTA_FROM || '5' }}
+        run: |
+          set -euo pipefail
+          # Every release except this tag, newest first, capped at OLD_COUNT.
+          mapfile -t TAGS < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName --jq '.[].tagName' | grep -v -x "$GITHUB_REF_NAME" | head -n "$OLD_COUNT")
+          if [ "${#TAGS[@]}" -eq 0 ]; then
+            echo "No earlier release to make a delta from; nothing to do."
+            exit 0
+          fi
+          echo "Making deltas from: ${TAGS[*]}"
+          python3 tools/release_deltas.py "$GITHUB_REF_NAME" "${TAGS[@]}"

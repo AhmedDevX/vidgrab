@@ -6,97 +6,130 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Favorite files, kept by file address, so a rename or a move to a playlist never loses the star. */
+/** Favorite files, kept by file address, so a rename or a move to a playlist never loses the star.
+ *  Every read-modify-write runs under one lock and commits synchronously: a download thread and
+ *  the UI toggling a star at the same moment must not lose each other's update, and a process
+ *  kill right after must not roll it back. */
 object Favs {
     private const val KEY = "fav_uris"
+    private val lock = Any()
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
-    fun all(c: Context): Set<String> = p(c).getStringSet(KEY, emptySet()) ?: emptySet()
+    fun all(c: Context): Set<String> = synchronized(lock) { p(c).getStringSet(KEY, emptySet())?.toSet() ?: emptySet() }
     fun has(c: Context, uri: Uri) = uri.toString() in all(c)
     /** Returns true when the file is now a favorite. */
-    fun toggle(c: Context, uri: Uri): Boolean {
+    fun toggle(c: Context, uri: Uri): Boolean = synchronized(lock) {
         val s = HashSet(all(c))
         val added = s.add(uri.toString())
         if (!added) s.remove(uri.toString())
-        p(c).edit().putStringSet(KEY, s).apply()
-        return added
+        p(c).edit().putStringSet(KEY, s).commit()
+        added
     }
     /** Adds many files with one write. */
     fun addMany(c: Context, uris: List<Uri>) {
-        val s = HashSet(all(c)); uris.forEach { s.add(it.toString()) }
-        p(c).edit().putStringSet(KEY, s).apply()
+        synchronized(lock) {
+            val s = HashSet(all(c)); uris.forEach { s.add(it.toString()) }
+            p(c).edit().putStringSet(KEY, s).commit()
+        }
     }
     fun move(c: Context, from: Uri, to: Uri) {
-        val s = HashSet(all(c))
-        if (s.remove(from.toString())) { s.add(to.toString()); p(c).edit().putStringSet(KEY, s).apply() }
+        synchronized(lock) {
+            val s = HashSet(all(c))
+            if (s.remove(from.toString())) { s.add(to.toString()); p(c).edit().putStringSet(KEY, s).commit() }
+        }
     }
 }
 
-/** The user's own playlists of files from the Downloads page. Stored as JSON: [{"n": name, "i": [file addresses]}]. */
+/** The user's own playlists of files from the Downloads page. Stored as JSON: [{"n": name, "i": [file addresses]}].
+ *  Same locking/commit rule as [Favs]. Bulk adds go through [addMany] (one read, one write);
+ *  callers adding a whole package song-by-song should collect the addresses and call it once. */
 object Playlists {
     class Pl(val name: String, val items: List<String>)
     private const val KEY = "playlists_json"
+    /** Where an unparseable playlists value is preserved before anything may overwrite it. */
+    private const val BACKUP_KEY = "playlists_json_unreadable_backup"
+    private val lock = Any()
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
 
-    fun load(c: Context): List<Pl> {
-        val raw = p(c).getString(KEY, null) ?: return emptyList()
-        return try {
+    /** Keeps a copy of a playlists value that no longer parses, so a later save cannot
+     *  silently erase the only copy of the user's playlists. Caller holds [lock]. */
+    private fun stashUnreadable(c: Context, raw: String) {
+        try {
+            val prefs = p(c)
+            if (prefs.getString(BACKUP_KEY, null) != raw) {
+                prefs.edit().putString(BACKUP_KEY, raw).commit()
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun load(c: Context): List<Pl> = synchronized(lock) {
+        val raw = p(c).getString(KEY, null) ?: return@synchronized emptyList()
+        try {
             val a = JSONArray(raw)
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
                 val items = o.optJSONArray("i")
                 Pl(o.getString("n"), if (items == null) emptyList() else (0 until items.length()).map { items.getString(it) })
             }
-        } catch (_: Exception) { emptyList() }
+        } catch (_: Exception) {
+            stashUnreadable(c, raw)
+            emptyList()
+        }
     }
 
     private fun save(c: Context, list: List<Pl>) {
-        val a = JSONArray()
-        list.forEach { pl -> a.put(JSONObject().put("n", pl.name).put("i", JSONArray(pl.items))) }
-        p(c).edit().putString(KEY, a.toString()).apply()
+        synchronized(lock) {
+            // If what is stored now cannot be read back, preserve it before replacing it.
+            p(c).getString(KEY, null)?.let { raw ->
+                try { JSONArray(raw) } catch (_: Exception) { stashUnreadable(c, raw) }
+            }
+            val a = JSONArray()
+            list.forEach { pl -> a.put(JSONObject().put("n", pl.name).put("i", JSONArray(pl.items))) }
+            p(c).edit().putString(KEY, a.toString()).commit()
+        }
     }
 
-    fun count(c: Context): Int {
-        val raw = p(c).getString(KEY, null) ?: return 0
-        return try { JSONArray(raw).length() } catch (_: Exception) { 0 }
+    fun count(c: Context): Int = synchronized(lock) {
+        val raw = p(c).getString(KEY, null) ?: return@synchronized 0
+        try { JSONArray(raw).length() } catch (_: Exception) { stashUnreadable(c, raw); 0 }
     }
 
-    fun create(c: Context, name: String): Boolean {
+    fun create(c: Context, name: String): Boolean = synchronized(lock) {
         val n = name.trim()
         val all = load(c)
-        if (n.isEmpty() || all.any { it.name.equals(n, ignoreCase = true) }) return false
+        if (n.isEmpty() || all.any { it.name.equals(n, ignoreCase = true) }) return@synchronized false
         save(c, all + Pl(n, emptyList()))
-        return true
+        true
     }
 
-    fun delete(c: Context, name: String) { save(c, load(c).filter { it.name != name }) }
+    fun delete(c: Context, name: String) { synchronized(lock) { save(c, load(c).filter { it.name != name }) } }
 
     /** Adds the file; false when it is already in the playlist. */
-    fun add(c: Context, name: String, uri: Uri): Boolean {
+    fun add(c: Context, name: String, uri: Uri): Boolean = synchronized(lock) {
         val all = load(c)
-        val pl = all.firstOrNull { it.name == name } ?: return false
-        if (uri.toString() in pl.items) return false
+        val pl = all.firstOrNull { it.name == name } ?: return@synchronized false
+        if (uri.toString() in pl.items) return@synchronized false
         save(c, all.map { if (it.name == name) Pl(it.name, it.items + uri.toString()) else it })
-        return true
+        true
     }
 
     /** Adds many files with one read and one write. Returns how many were new to the playlist. */
-    fun addMany(c: Context, name: String, uris: List<Uri>): Int {
+    fun addMany(c: Context, name: String, uris: List<Uri>): Int = synchronized(lock) {
         val all = load(c)
-        val pl = all.firstOrNull { it.name == name } ?: return 0
+        val pl = all.firstOrNull { it.name == name } ?: return@synchronized 0
         val have = pl.items.toHashSet()
         val fresh = uris.map { it.toString() }.filter { have.add(it) }
-        if (fresh.isEmpty()) return 0
+        if (fresh.isEmpty()) return@synchronized 0
         save(c, all.map { if (it.name == name) Pl(it.name, it.items + fresh) else it })
-        return fresh.size
+        fresh.size
     }
 
     /** Replaces the song list of one playlist (used by Manage songs: reorder and remove). */
     fun setOrder(c: Context, name: String, items: List<String>) {
-        save(c, load(c).map { if (it.name == name) Pl(it.name, items) else it })
+        synchronized(lock) { save(c, load(c).map { if (it.name == name) Pl(it.name, items) else it }) }
     }
 
     fun remove(c: Context, name: String, uri: Uri) {
-        save(c, load(c).map { if (it.name == name) Pl(it.name, it.items.filter { x -> x != uri.toString() }) else it })
+        synchronized(lock) { save(c, load(c).map { if (it.name == name) Pl(it.name, it.items.filter { x -> x != uri.toString() }) else it }) }
     }
 
     fun contains(c: Context, name: String, uri: Uri) = load(c).firstOrNull { it.name == name }?.items?.contains(uri.toString()) == true

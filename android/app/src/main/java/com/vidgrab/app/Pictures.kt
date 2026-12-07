@@ -119,7 +119,7 @@ object Pictures {
         setTextColor(if (gold) Color.BLACK else Ui.primaryText(ctx)); paint.isFakeBoldText = gold
         background = GradientDrawable().apply {
             cornerRadius = 22 * dp
-            if (gold) setColor(Ui.gold(ctx)) else { setColor(0x26FFFFFF); setStroke(dp.toInt().coerceAtLeast(1), 0x66D9BC90) }
+            if (gold) setColor(Ui.gold(ctx)) else { setColor(Ui.surfaceHigh(ctx)); setStroke(dp.toInt().coerceAtLeast(1), 0x66D9BC90) }
         }
         setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
         setOnClickListener { onClick() }
@@ -131,8 +131,8 @@ object Pictures {
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL; setPadding((22 * dp).toInt(), (22 * dp).toInt(), (22 * dp).toInt(), (18 * dp).toInt())
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xD92B221C.toInt(), 0xD91A1411.toInt())).apply {
-                cornerRadius = 28 * dp; setStroke(dp.toInt().coerceAtLeast(1), 0x55FFFFFF)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.sheetTop(ctx), Ui.sheetBottom(ctx))).apply {
+                cornerRadius = 28 * dp; setStroke(dp.toInt().coerceAtLeast(1), Ui.strokeStrong(ctx))
             }
         }
         card.addView(TextView(ctx).apply { text = title; textSize = 18f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(ctx)) })
@@ -187,7 +187,7 @@ object Pictures {
                             if (idx >= pics.size) break
                             val iv = ImageView(ctx).apply {
                                 scaleType = ImageView.ScaleType.CENTER_CROP
-                                background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(0x1FFFFFFF) }
+                                background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(Ui.surface(ctx)) }
                                 clipToOutline = true
                                 setOnClickListener { viewer(ctx, pics, idx) }
                             }

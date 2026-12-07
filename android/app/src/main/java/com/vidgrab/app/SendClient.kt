@@ -20,6 +20,9 @@ class PinChangedException(message: String) : TransferException(message)
 private const val IO_TIMEOUT_MS = 30_000
 private const val CONNECT_TIMEOUT_MS = 10_000
 private const val SEND_CHUNK = 1024 * 1024 // upload streaming chunk; bounds sender RAM
+private const val MAX_RESPONSE_BYTES = 1024 * 1024 // protocol replies are small JSON objects
+private const val MAX_LINE_BYTES = 8192
+private const val MAX_HEADERS = 100
 
 /** device-id -> SHA-256 fingerprint pins; pin changes fail closed. */
 class PinStore(context: Context) {
@@ -127,6 +130,7 @@ class SendClient(
                               onProgress: ((Long, Long) -> Unit)?,
                               openStream: () -> InputStream): JSONObject {
         if (!trusted) throw TransferException("unverified connection")
+        if (size < 0) throw TransferException("bad size")
         val out = output ?: throw TransferException("not connected")
         val head = "$method $path HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n" +
             "Content-Type: application/octet-stream\r\nContent-Length: $size\r\n\r\n"
@@ -137,17 +141,26 @@ class SendClient(
             while (true) {
                 val n = ins.read(buf)
                 if (n < 0) break
+                // Never put bytes past the offered size on the wire: the receiver saves
+                // exactly [size] bytes and would call a grown file complete while this
+                // side reports failure. Stop before the excess chunk, drop the
+                // connection, and the receiver sees a short body and discards it.
+                if (sent + n > size) {
+                    close()
+                    throw TransferException(
+                        "source grew during send (past $size bytes); connection closed")
+                }
                 out.write(buf, 0, n)
                 sent += n
                 onProgress?.invoke(sent, size)
             }
         }
-        out.flush()
         if (sent != size) {
             close()
             throw TransferException(
                 "source size changed during send ($sent != $size); connection closed")
         }
+        out.flush()
         return readResponse()
     }
 
@@ -156,12 +169,17 @@ class SendClient(
         val code = statusLine.split(" ").getOrNull(1)?.toIntOrNull()
             ?: throw TransferException("bad response: $statusLine")
         var length = 0
+        var headers = 0
         while (true) {
             val line = readLine()
             if (line.isEmpty()) break
+            if (++headers > MAX_HEADERS) throw TransferException("too many response headers")
             val idx = line.indexOf(':')
             if (idx > 0 && line.substring(0, idx).trim().equals("content-length", true)) {
-                length = line.substring(idx + 1).trim().toIntOrNull() ?: 0
+                val v = line.substring(idx + 1).trim().toLongOrNull()
+                    ?: throw TransferException("bad content-length")
+                if (v < 0 || v > MAX_RESPONSE_BYTES) throw TransferException("response too large")
+                length = v.toInt()
             }
         }
         val payload = ByteArray(length)
@@ -189,7 +207,10 @@ class SendClient(
             val c = inp.read()
             if (c < 0) throw TransferException("connection dropped")
             if (c == '\n'.code) break
-            if (c != '\r'.code) buf.append(c.toChar())
+            if (c != '\r'.code) {
+                buf.append(c.toChar())
+                if (buf.length > MAX_LINE_BYTES) throw TransferException("response line too long")
+            }
         }
         return buf.toString()
     }
@@ -213,7 +234,14 @@ class SendClient(
         while (System.currentTimeMillis() < deadline) {
             val status = request("GET", "/v1/offer/$offerId")
             when (status.getString("status")) {
-                "accepted" -> { token = status.getString("upload_token"); break }
+                "accepted" -> {
+                    // The token is handed out once (see TransferServer); an accepted reply
+                    // without it means that hand-out was already consumed, so re-offer.
+                    token = status.optString("upload_token").ifEmpty {
+                        throw TransferException("upload token already issued; send again")
+                    }
+                    break
+                }
                 "declined" -> throw TransferException("recipient declined")
                 "expired" -> throw TransferException("offer expired")
             }

@@ -35,12 +35,12 @@ object GlassDialog {
             background = GradientDrawable().apply {
                 cornerRadius = 30 * dp
                 if (primary) { colors = intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx)); orientation = GradientDrawable.Orientation.LEFT_RIGHT }
-                else { setColor(0x1FFFFFFF); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF) }
+                else { setColor(Ui.surface(ctx)); setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.strokeStrong(ctx)) }
             }
             val circle = FrameLayout(ctx).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(if (primary) 0xFF2A1F14.toInt() else 0x33FFFFFF)
+                    setColor(if (primary) Ui.ink(ctx) else Ui.stroke(ctx))
                 }
             }
             circle.addView(ImageView(ctx).apply {
@@ -83,8 +83,8 @@ object GlassDialog {
             if (centered) gravity = Gravity.CENTER_HORIZONTAL
             setPadding((24 * dp).toInt(), (26 * dp).toInt(), (24 * dp).toInt(), (22 * dp).toInt())
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xD92B221C.toInt(), 0xD91A1411.toInt())).apply {
-                cornerRadius = 32 * dp; setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x55FFFFFF)
+                intArrayOf(Ui.sheetTop(ctx), Ui.sheetBottom(ctx))).apply {
+                cornerRadius = 32 * dp; setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.strokeStrong(ctx))
             }
         }
         var pulse: ObjectAnimator? = null
@@ -111,7 +111,7 @@ object GlassDialog {
             if (centered) { gravity = Gravity.CENTER; setPadding(0, (14 * dp).toInt(), 0, 0) }
         })
         if (message != null) card.addView(TextView(ctx).apply {
-            text = message; textSize = 15f; setTextColor(0xFFD9CDBF.toInt())
+            text = message; textSize = 15f; setTextColor(Ui.bodyText(ctx))
             if (centered) gravity = Gravity.CENTER
             setPadding(0, (8 * dp).toInt(), 0, 0)
         })

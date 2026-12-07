@@ -71,7 +71,7 @@ class EduPage(
             iconSize = px(26); iconPadding = px(12)
             cornerRadius = px(30); minimumHeight = px(80)
             // Glass look: translucent fill, thin gold edge.
-            backgroundTintList = android.content.res.ColorStateList.valueOf(0x26FFFFFF)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Ui.surfaceHigh(ctx))
             strokeColor = android.content.res.ColorStateList.valueOf(Ui.gold(ctx)); strokeWidth = px(1)
             setTextColor(Ui.primaryText(ctx)); iconTint = android.content.res.ColorStateList.valueOf(Ui.gold(ctx))
             setOnClickListener { showSection(sec) }
@@ -135,7 +135,7 @@ class EduPage(
                 text = label; textSize = 18f; setTextColor(Ui.primaryText(ctx))
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setPadding(px(16), px(16), px(16), px(16))
-                background = GradientDrawable().apply { cornerRadius = px(18).toFloat(); setColor(0x1FFFFFFF); setStroke(px(1), 0x33FFFFFF) }
+                background = GradientDrawable().apply { cornerRadius = px(18).toFloat(); setColor(Ui.surface(ctx)); setStroke(px(1), Ui.stroke(ctx)) }
                 setOnClickListener { askMode(label) { mode -> openPlaylist("https://www.youtube.com/playlist?list=" + item.id, label, mode) } }
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
         }

@@ -44,12 +44,12 @@ object PlaylistSheet {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(px(14), px(8), px(14), px(8))
                 }
-                row.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(20)) }, LinearLayout.LayoutParams(px(26), px(26)))
-                row.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(8)) },
+                row.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(20)) }, LinearLayout.LayoutParams(px(26), px(26)))
+                row.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(8)) },
                     LinearLayout.LayoutParams(px(96), px(54)).apply { marginStart = px(14) })
                 val lines = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14), 0, 0, 0) }
-                lines.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(4)) }, LinearLayout.LayoutParams(-1, px(10)))
-                lines.addView(View(ctx).apply { background = round(0x1FFFFFFF, px(4)) },
+                lines.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(4)) }, LinearLayout.LayoutParams(-1, px(10)))
+                lines.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(4)) },
                     LinearLayout.LayoutParams((px(120)), px(10)).apply { topMargin = px(8) })
                 row.addView(lines, LinearLayout.LayoutParams(0, -2, 1f))
                 body.addView(row)
@@ -60,7 +60,7 @@ object PlaylistSheet {
         fun tick(on: Boolean): FrameLayout = FrameLayout(ctx).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                if (on) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), 0x66FFFFFF) }
+                if (on) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), Ui.strokePill(ctx)) }
             }
         }.also { box ->
             if (on) box.addView(ImageView(ctx).apply {
@@ -146,7 +146,7 @@ object PlaylistSheet {
                 val on = checked.isNotEmpty() && checked.all { it }
                 allTick.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    if (on) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), 0x66FFFFFF) }
+                    if (on) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), Ui.strokePill(ctx)) }
                 }
                 allTick.removeAllViews()
                 if (on) allTick.addView(ImageView(ctx).apply {
@@ -160,7 +160,7 @@ object PlaylistSheet {
                 rows.forEachIndexed { i, v -> (v.getChildAt(0) as? FrameLayout)?.let { t ->
                     t.background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        if (checked[i]) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), 0x66FFFFFF) }
+                        if (checked[i]) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), Ui.strokePill(ctx)) }
                     }
                     t.removeAllViews()
                     if (checked[i]) t.addView(ImageView(ctx).apply {
@@ -181,7 +181,7 @@ object PlaylistSheet {
                 row.addView(box, LinearLayout.LayoutParams(px(26), px(26)))
                 val tw = px(104)
                 val thumbBox = FrameLayout(ctx).apply {
-                    background = round(0x22FFFFFF, px(8))
+                    background = round(Ui.surfaceSoft(ctx), px(8))
                     outlineProvider = object : android.view.ViewOutlineProvider() {
                         override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, px(8).toFloat()) }
                     }
@@ -209,7 +209,7 @@ object PlaylistSheet {
                     val on = checked[i]
                     box.background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        if (on) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), 0x66FFFFFF) }
+                        if (on) setColor(gold) else { setColor(0x00000000); setStroke(px(1).coerceAtLeast(1), Ui.strokePill(ctx)) }
                     }
                     box.removeAllViews()
                     if (on) box.addView(ImageView(ctx).apply {

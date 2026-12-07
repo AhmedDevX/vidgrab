@@ -303,7 +303,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun glass(radius: Int) = GradientDrawable().apply {
         cornerRadius = radius * resources.displayMetrics.density
         setColor(0x24FFFFFF)
-        setStroke(px(1), 0x44FFFFFF)
+        setStroke(px(1), Ui.strokeMid(this@PlayerActivity))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -800,7 +800,7 @@ class PlayerActivity : AppCompatActivity() {
         if (video && pv != null) {
             // "Audio only": the same file keeps playing, the picture is switched off and the audio look is shown.
             val overlay = FrameLayout(this).apply {
-                setBackgroundColor(0xFF1A1512.toInt()); visibility = View.GONE
+                setBackgroundColor(Ui.deepBg(this@PlayerActivity)); visibility = View.GONE
             }
             overlay.addView(FrameLayout(this).apply {
                 background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -893,7 +893,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         head.addView(lyricHeadTitle, FrameLayout.LayoutParams(pu(303f), pu(38f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(153f) })
         lyricHeadSub = TextView(this).apply {
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(17.7f).toFloat()); setTextColor(0xFFC1C2BC.toInt()); maxLines = 1
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pu(17.7f).toFloat()); setTextColor(Ui.lyricSub(this@PlayerActivity)); maxLines = 1
             includeFontPadding = false; gravity = Gravity.CENTER_VERTICAL or Gravity.START
             ellipsize = android.text.TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG; textAlignment = View.TEXT_ALIGNMENT_TEXT_START
@@ -902,7 +902,7 @@ class PlayerActivity : AppCompatActivity() {
         lyricHeadBar = GlowProgress(this)
         head.addView(lyricHeadBar, FrameLayout.LayoutParams(pu(384f), pu(5f), Gravity.TOP or Gravity.LEFT).apply { leftMargin = pu(153f); topMargin = pu(84f) })
         lyricHeadPlay = ImageView(this).apply {
-            setImageResource(R.drawable.ic_pause); setColorFilter(0xFFEDE7DF.toInt())
+            setImageResource(R.drawable.ic_pause); setColorFilter(Ui.playerInk(this@PlayerActivity))
             contentDescription = getString(R.string.player_fullscreen)
             setOnClickListener { val pl = player ?: return@setOnClickListener; if (pl.isPlaying) pl.pause() else pl.play() }
         }
@@ -916,7 +916,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             background = GradientDrawable().apply {
                 cornerRadii = floatArrayOf(pu(36f).toFloat(), pu(36f).toFloat(), pu(36f).toFloat(), pu(36f).toFloat(), 0f, 0f, 0f, 0f)
-                setColor(0xE61E1712.toInt()); setStroke(px(1), 0x22FFFFFF)
+                setColor(Ui.coverOverlay(this@PlayerActivity)); setStroke(px(1), Ui.surfaceSoft(this@PlayerActivity))
             }
             setPadding(px(12), px(8), px(12), px(14))
         }
@@ -924,7 +924,7 @@ class PlayerActivity : AppCompatActivity() {
         // In the reference the grabber is a shallow chevron (57 x 12 photo px).
         val chevron = object : View(this) {
             private val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.ROUND; color = 0x44FFFFFF
+                style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.ROUND; color = Ui.strokeMid(this@PlayerActivity)
             }
             override fun onDraw(c: android.graphics.Canvas) {
                 pt.strokeWidth = pu(4f).toFloat()
@@ -941,14 +941,14 @@ class PlayerActivity : AppCompatActivity() {
             textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(0, -2, 1f))
         fun titleIcon(res: Int, desc: Int, go: () -> Unit) = ImageView(this).apply {
-            setImageResource(res); setColorFilter(0xFFC4C5C0.toInt()); setPadding(0, 0, 0, 0)
+            setImageResource(res); setColorFilter(Ui.playerIcon(this@PlayerActivity)); setPadding(0, 0, 0, 0)
             contentDescription = getString(desc); setOnClickListener { go() }; Press.apply(this, true)
         }
         // Auto-scroll for plain lyrics: a small play icon, gold when on.
         val autoBtn = titleIcon(R.drawable.ic_play, R.string.lyrics_autoscroll) {
             val on = !prefs.getBoolean("lyrics_autoscroll", true)
             prefs.edit().putBoolean("lyrics_autoscroll", on).apply()
-            lyricAutoBtn?.let { (it as ImageView).setColorFilter(if (on) Ui.gold(this) else 0x88FFFFFF.toInt()) }
+            lyricAutoBtn?.let { (it as ImageView).setColorFilter(if (on) Ui.gold(this) else Ui.dimWhite(this@PlayerActivity)) }
         }
         lyricAutoBtn = autoBtn
         titleRow.addView(autoBtn, LinearLayout.LayoutParams(pu(30f), pu(30f)).apply { marginEnd = pu(30f) })
@@ -967,10 +967,10 @@ class PlayerActivity : AppCompatActivity() {
         lyricScroll = scroll; lyricBox = box
         val emptyBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
-            addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(0x2EFFFFFF) },
+            addView(ImageView(this@PlayerActivity).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.strokeSoft(this@PlayerActivity)) },
                 LinearLayout.LayoutParams(px(68), px(68)))
             addView(TextView(this@PlayerActivity).apply {
-                text = getString(R.string.lyrics_none); textSize = 14f; setTextColor(0x88FFFFFF.toInt()); gravity = Gravity.CENTER
+                text = getString(R.string.lyrics_none); textSize = 14f; setTextColor(Ui.dimWhite(this@PlayerActivity)); gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14) })
         }
         lyricEmpty = emptyBox
@@ -983,11 +983,11 @@ class PlayerActivity : AppCompatActivity() {
             isClickable = true; isFocusable = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                if (filled) setColor(0xFFEDE7DF.toInt()) else { setColor(0x00000000); setStroke(px(1), 0x77FFFFFF) }
+                if (filled) setColor(Ui.playerInk(this@PlayerActivity)) else { setColor(0x00000000); setStroke(px(1), Ui.strokeDim(this@PlayerActivity)) }
             }
             contentDescription = getString(desc)
             addView(ImageView(this@PlayerActivity).apply {
-                setImageResource(icon); setColorFilter(if (filled) 0xFF1A1512.toInt() else Color.WHITE)
+                setImageResource(icon); setColorFilter(if (filled) Ui.deepBg(this@PlayerActivity) else Color.WHITE)
                 setPadding(px(13), px(13), px(13), px(13))
             }, FrameLayout.LayoutParams(-1, -1))
             setOnClickListener { go() }
@@ -1183,7 +1183,7 @@ class PlayerActivity : AppCompatActivity() {
                 try {
                     val c = android.graphics.Bitmap.createScaledBitmap(art, 1, 1, true).getPixel(0, 0)
                     fun mix(a: Int, b: Int) = (a * 0.4f + b * 0.6f).toInt()
-                    val base = 0xFF1A1512.toInt()
+                    val base = Ui.deepBg(this@PlayerActivity)
                     val tint = Color.rgb(mix(Color.red(c), Color.red(base)), mix(Color.green(c), Color.green(base)), mix(Color.blue(c), Color.blue(base)))
                     rootView?.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(tint, base))
                 } catch (_: Exception) {}
@@ -1200,7 +1200,7 @@ class PlayerActivity : AppCompatActivity() {
         if (text == null && uri != null && prefs.getBoolean("lyrics_online_auto", true) && !onlineTried.contains(name)) fetchLyricsOnline(true)
         fun lyricText(s: String, big: Boolean) = TextView(this).apply {
             this.text = s; textSize = if (big) 20f else 17f; gravity = Gravity.CENTER
-            setTextColor(0x99FFFFFF.toInt()); setPadding(0, px(6), 0, px(6))
+            setTextColor(Ui.hintText(this@PlayerActivity)); setPadding(0, px(6), 0, px(6))
             if (!big) {
                 // Pasted words arrive in any shape; the app presents them clean: steady font and open line spacing.
                 typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
@@ -1215,7 +1215,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true; isFocusable = true
             background = GradientDrawable().apply {
                 cornerRadius = px(26).toFloat()
-                if (primary) setColor(Ui.goldSoft(this@PlayerActivity)) else { setColor(0x1FFFFFFF); setStroke(px(1), 0x55FFFFFF) }
+                if (primary) setColor(Ui.goldSoft(this@PlayerActivity)) else { setColor(Ui.surface(this@PlayerActivity)); setStroke(px(1), Ui.strokeStrong(this@PlayerActivity)) }
             }
             val fg = if (primary) Ui.ink(this@PlayerActivity) else Color.WHITE
             addView(ImageView(this@PlayerActivity).apply { setImageResource(icon); setColorFilter(fg) }, LinearLayout.LayoutParams(px(20), px(20)))
@@ -1231,7 +1231,7 @@ class PlayerActivity : AppCompatActivity() {
         // Untimed words: the auto-scroll icon in the title row is shown and tinted by its state.
         lyricAutoBtn?.let {
             it.visibility = if (text != null && lyricLines.isEmpty()) View.VISIBLE else View.GONE
-            (it as ImageView).setColorFilter(if (prefs.getBoolean("lyrics_autoscroll", true)) Ui.gold(this) else 0x88FFFFFF.toInt())
+            (it as ImageView).setColorFilter(if (prefs.getBoolean("lyrics_autoscroll", true)) Ui.gold(this) else Ui.dimWhite(this@PlayerActivity))
         }
         // With lyrics the sheet runs to the bottom of the screen like the reference; the round add / search buttons are for the empty state.
         lyricActions?.visibility = if (text == null) View.VISIBLE else View.GONE
@@ -1244,7 +1244,7 @@ class PlayerActivity : AppCompatActivity() {
         } else if (lyricLines.isNotEmpty()) {
             lyricLines.map { l -> lyricText(l.text.ifEmpty { "..." }, true).also { box.addView(it) } }
         } else {
-            box.addView(lyricText(text.trim(), false).apply { setTextColor(0xFFE0DED8.toInt()) }); emptyList()
+            box.addView(lyricText(text.trim(), false).apply { setTextColor(Ui.lyricText(this@PlayerActivity)) }); emptyList()
         }
         lyricIdx = -1
     }
@@ -1431,7 +1431,7 @@ class PlayerActivity : AppCompatActivity() {
             // The vertical track; the level rises from the bottom and falls back down.
             val tx = w / 2; val tw = px(10).toFloat()
             val y0 = px(36).toFloat(); val y1 = h - px(36).toFloat()
-            p.color = 0x33FFFFFF
+            p.color = Ui.stroke(this@PlayerActivity)
             c.drawRoundRect(tx - tw / 2, y0, tx + tw / 2, y1, tw / 2, tw / 2, p)
             val fh = (y1 - y0) * (shown / 300f).coerceIn(0f, 1f)
             val grad = android.graphics.LinearGradient(0f, y1, 0f, y0, accent, Ui.goldLight(context), android.graphics.Shader.TileMode.CLAMP)
@@ -1439,7 +1439,7 @@ class PlayerActivity : AppCompatActivity() {
             if (fh > 0f) c.drawRoundRect(tx - tw / 2, y1 - fh, tx + tw / 2, y1, tw / 2, tw / 2, p)
             p.shader = null
             // Marks at 100 (end of the normal volume) and the three boost steps.
-            p.color = 0xAAFFFFFF.toInt(); p.strokeWidth = px(2).toFloat(); p.style = android.graphics.Paint.Style.STROKE
+            p.color = Ui.subText(this@PlayerActivity); p.strokeWidth = px(2).toFloat(); p.style = android.graphics.Paint.Style.STROKE
             for (m in intArrayOf(100, 167, 233)) { val my = y1 - (y1 - y0) * m / 300f; c.drawLine(tx - tw, my, tx + tw, my, p) }
             p.style = android.graphics.Paint.Style.FILL
             // A soft glow at the head of the fill that flares on each step.
@@ -1712,8 +1712,8 @@ class PlayerActivity : AppCompatActivity() {
             setText(prefill ?: (if (uri.isNotEmpty()) Covers.lyricsText(this@PlayerActivity, Uri.parse(uri), name) else null) ?: "")
             hint = getString(R.string.lyrics_hint); minLines = 8; maxLines = 14
             gravity = Gravity.TOP or Gravity.START; textSize = 15f
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
-            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(0x22FFFFFF); setStroke(px(1), 0x44FFFFFF) }
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(this@PlayerActivity))
+            background = GradientDrawable().apply { cornerRadius = px(16).toFloat(); setColor(Ui.surfaceSoft(this@PlayerActivity)); setStroke(px(1), Ui.strokeMid(this@PlayerActivity)) }
             setPadding(px(14), px(12), px(14), px(12))
         }
         val parts = GlassDialog.build(this, getString(R.string.lyrics_add_btn), getString(R.string.lyrics_msg),
@@ -1764,7 +1764,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         val hint = TextView(this).apply {
             text = getString(R.string.lyrics_search_hint); textSize = 12.5f
-            setTextColor(0xAAFFFFFF.toInt()); setPadding(0, px(4), 0, 0)
+            setTextColor(Ui.subText(this@PlayerActivity)); setPadding(0, px(4), 0, 0)
         }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1775,7 +1775,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             clipToOutline = true
             background = GradientDrawable().apply {
-                cornerRadius = px(24).toFloat(); setColor(0xFA1E1712.toInt()); setStroke(px(1), 0x33FFFFFF)
+                cornerRadius = px(24).toFloat(); setColor(0xFA1E1712.toInt()); setStroke(px(1), Ui.stroke(this@PlayerActivity))
             }
             addView(head)
             addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1839,7 +1839,7 @@ class PlayerActivity : AppCompatActivity() {
             GlassMenu.Entry(R.drawable.ic_check, getString(R.string.pl_new)) {
                 val field = android.widget.EditText(this).apply {
                     hint = getString(R.string.pl_name_hint); setSingleLine()
-                    setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+                    setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(this@PlayerActivity))
                 }
                 val parts = GlassDialog.build(this, getString(R.string.pl_new), null, getString(android.R.string.ok), {
                     val n = field.text.toString().trim()
@@ -1866,7 +1866,7 @@ class PlayerActivity : AppCompatActivity() {
         val field = android.widget.EditText(this).apply {
             hint = getString(R.string.topic_hint); setSingleLine()
             setText(OrganizeStore.manualTopic(this@PlayerActivity, name) ?: "")
-            setTextColor(Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+            setTextColor(Color.WHITE); setHintTextColor(Ui.hintText(this@PlayerActivity))
         }
         val parts = GlassDialog.build(this, getString(R.string.topic_set), getString(R.string.topic_set_msg),
             getString(android.R.string.ok), { OrganizeStore.setManualTopic(this, name, field.text.toString()) },
@@ -1939,12 +1939,12 @@ class PlayerActivity : AppCompatActivity() {
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; isClickable = true
             background = GradientDrawable().apply {
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(px(1), 0x44FFFFFF)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f); setColor(Ui.sheetFill(this@PlayerActivity)); setStroke(px(1), Ui.strokeMid(this@PlayerActivity))
             }
             setPadding(px(16), px(12), px(16), px(18))
         }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val count = TextView(this).apply { textSize = 13f; setTextColor(0xFFE9DDD0.toInt()) }
+        val count = TextView(this).apply { textSize = 13f; setTextColor(Ui.labelText(this@PlayerActivity)) }
         head.addView(TextView(this).apply {
             text = getString(R.string.queue_title); textSize = 22f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
         }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -1997,7 +1997,7 @@ class PlayerActivity : AppCompatActivity() {
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
                 val handle = ImageView(this@PlayerActivity).apply {
-                    setImageResource(R.drawable.ic_handle); setColorFilter(0xAAFFFFFF.toInt()); setPadding(px(10), px(10), px(10), px(10))
+                    setImageResource(R.drawable.ic_handle); setColorFilter(Ui.subText(this@PlayerActivity)); setPadding(px(10), px(10), px(10), px(10))
                 }
                 val row = LinearLayout(this@PlayerActivity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -2085,7 +2085,7 @@ class PlayerActivity : AppCompatActivity() {
             val m = playMode()
             for ((mode, v) in views) {
                 val on = m == mode
-                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) Ui.gold(this@PlayerActivity) else 0x22FFFFFF) }
+                v.background = GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(if (on) Ui.gold(this@PlayerActivity) else Ui.surfaceSoft(this@PlayerActivity)) }
                 val fg = if (on) Ui.ink(this@PlayerActivity) else Color.WHITE
                 (v.getChildAt(0) as ImageView).setColorFilter(fg)
             }
@@ -2140,7 +2140,7 @@ class PlayerActivity : AppCompatActivity() {
         if (idx == lyricIdx) return
         lyricIdx = idx
         lyricViews.forEachIndexed { i, v ->
-            v.setTextColor(if (i == idx) Color.WHITE else 0x88FFFFFF.toInt())
+            v.setTextColor(if (i == idx) Color.WHITE else Ui.dimWhite(this@PlayerActivity))
             v.paint.isFakeBoldText = i == idx
         }
         if (idx >= 0) {
@@ -2164,7 +2164,7 @@ class PlayerActivity : AppCompatActivity() {
         val seek = SeekBar(this).apply {
             max = 1000
             val ld = android.graphics.drawable.LayerDrawable(arrayOf(
-                trackBar(0x55FFFFFF),
+                trackBar(Ui.strokeStrong(this@PlayerActivity)),
                 android.graphics.drawable.ClipDrawable(trackBar(Ui.gold(this@PlayerActivity)), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)))
             ld.setId(0, android.R.id.background); ld.setId(1, android.R.id.progress)
             progressDrawable = ld
@@ -2178,8 +2178,8 @@ class PlayerActivity : AppCompatActivity() {
         }
         seekBox.addView(seek, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         val times = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        val cur = TextView(this).apply { setTextColor(0xFFE9DDD0.toInt()); textSize = 11f; text = "0:00" }
-        val rem = TextView(this).apply { setTextColor(0xFFE9DDD0.toInt()); textSize = 11f; gravity = Gravity.END; text = if (video) "0:00" else "-0:00" }
+        val cur = TextView(this).apply { setTextColor(Ui.labelText(this@PlayerActivity)); textSize = 11f; text = "0:00" }
+        val rem = TextView(this).apply { setTextColor(Ui.labelText(this@PlayerActivity)); textSize = 11f; gravity = Gravity.END; text = if (video) "0:00" else "-0:00" }
         times.addView(cur, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         times.addView(rem, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         seekBox.addView(times)
@@ -2215,7 +2215,7 @@ class PlayerActivity : AppCompatActivity() {
             setOnClickListener { if (p.isPlaying) p.pause() else p.play() }
         }
         fun navBtn(res: Int, desc: Int, pick: () -> Int): ImageView = ImageView(this).apply {
-            setImageResource(res); setColorFilter(if (video) Color.WHITE else 0xFFD6CBC0.toInt())
+            setImageResource(res); setColorFilter(if (video) Color.WHITE else Ui.playerIconWarm(this@PlayerActivity))
             setPadding(px(if (video) 16 else 10), px(if (video) 16 else 10), px(if (video) 16 else 10), px(if (video) 16 else 10))
             if (video) background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE61E1E1E.toInt()) }
             contentDescription = getString(desc)
@@ -2237,7 +2237,7 @@ class PlayerActivity : AppCompatActivity() {
         val icons = intArrayOf(R.drawable.ic_repeat, R.drawable.ic_order, R.drawable.ic_shuffle, R.drawable.ic_once, R.drawable.ic_repeat)
         val labels = intArrayOf(R.string.mode_repeat, R.string.mode_order, R.string.mode_shuffle, R.string.mode_once, R.string.mode_repeat_all)
         val icon = ImageView(this).apply { setColorFilter(Ui.gold(this@PlayerActivity)) }
-        val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(0xFFE9DDD0.toInt()); maxLines = 1 }
+        val label = TextView(this).apply { textSize = 8f; gravity = Gravity.CENTER; setTextColor(Ui.labelText(this@PlayerActivity)); maxLines = 1 }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             isClickable = true; isFocusable = true
@@ -2251,7 +2251,7 @@ class PlayerActivity : AppCompatActivity() {
             val sh = m == MODE_SHUFFLE
             // The queue button shows the current mode: shuffle arrows, repeat, repeat one, play once, or plain in-order.
             queueIconRef?.setImageResource(when (m) { MODE_SHUFFLE -> R.drawable.ic_queue_shuffle; MODE_ALL -> R.drawable.ic_queue_repeat; MODE_REPEAT -> R.drawable.ic_queue_repeat1; MODE_ONCE -> R.drawable.ic_queue_once; else -> R.drawable.ic_queue_order })
-            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) Ui.gold(this@PlayerActivity) else 0xFFD6CBC0.toInt())
+            queueIconRef?.setColorFilter(if (sh || m == MODE_REPEAT || m == MODE_ALL) Ui.gold(this@PlayerActivity) else Ui.playerIconWarm(this@PlayerActivity))
             shuffleBtn.setColorFilter(if (sh) Ui.ink(this@PlayerActivity) else 0xCCFFFFFF.toInt())
             shuffleBtn.background = if (sh) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.gold(this@PlayerActivity)) } else null
             shuffleBtn.contentDescription = getString(R.string.mode_shuffle) + (if (sh) ": " + getString(R.string.shuffle_on) else ": " + getString(R.string.shuffle_off))
@@ -2321,7 +2321,7 @@ class PlayerActivity : AppCompatActivity() {
             // Same bottom row as the reference: sound (left), Lyrics pill (centre), shuffle switch (right).
             val pill = TextView(this).apply {
                 text = getString(R.string.lyrics_btn); textSize = 14f; paint.isFakeBoldText = true
-                setTextColor(0xFFE9DDD0.toInt()); background = glass(20)
+                setTextColor(Ui.labelText(this@PlayerActivity)); background = glass(20)
                 setPadding(px(22), px(8), px(22), px(8)); gravity = Gravity.CENTER
                 setOnClickListener {
                     val sh = lyricSheetBox ?: return@setOnClickListener
@@ -2413,7 +2413,7 @@ class PlayerActivity : AppCompatActivity() {
                 text = label; textSize = 18f; paint.isFakeBoldText = true; setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x55FFFFFF)
+                    shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), Ui.strokeStrong(this@PlayerActivity))
                 }
                 alpha = 0f
                 root.addView(this, FrameLayout.LayoutParams(px(96), px(96), side or Gravity.CENTER_VERTICAL).apply {
@@ -2445,7 +2445,7 @@ class PlayerActivity : AppCompatActivity() {
             val rightInd = indicator(Gravity.RIGHT, "")
             val midInd = ImageView(this).apply {
                 setColorFilter(Color.WHITE); setPadding(px(24), px(24), px(24), px(24)); alpha = 0f
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), 0x55FFFFFF) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(px(1), Ui.strokeStrong(this@PlayerActivity)) }
             }
             root.addView(midInd, FrameLayout.LayoutParams(px(96), px(96), Gravity.CENTER))
             fun flashMid(playing: Boolean) {
@@ -2613,10 +2613,10 @@ class PlayerActivity : AppCompatActivity() {
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(20), px(10), px(20), px(18))
-            background = GradientDrawable().apply { setColor(0xFF121212.toInt()); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            background = GradientDrawable().apply { setColor(Ui.sheetPanel(this@PlayerActivity)); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
         }
         sheet.addView(View(this).apply {
-            background = GradientDrawable().apply { cornerRadius = px(3).toFloat(); setColor(0xFF6A6A6A.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = px(3).toFloat(); setColor(Ui.sheetHandle(this@PlayerActivity)) }
         }, LinearLayout.LayoutParams(px(44), px(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(14) })
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(TextView(this).apply {
@@ -2625,7 +2625,7 @@ class PlayerActivity : AppCompatActivity() {
             textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(10) })
         head.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_share); setColorFilter(0xFFCCCCCC.toInt()); setPadding(px(8), px(8), px(8), px(8))
+            setImageResource(R.drawable.ic_share); setColorFilter(Ui.sheetIcon(this@PlayerActivity)); setPadding(px(8), px(8), px(8), px(8))
             contentDescription = getString(R.string.menu_share)
             setOnClickListener { dlg.dismiss(); shareCurrent() }
         }, LinearLayout.LayoutParams(px(40), px(40)))
@@ -2634,9 +2634,9 @@ class PlayerActivity : AppCompatActivity() {
         val dur = if (p.duration > 0) clock(p.duration) else ""
         sheet.addView(TextView(this).apply {
             text = listOf(if (h > 0) "${h}P" else "", dur).filter { it.isNotEmpty() }.joinToString(" | ")
-            textSize = 13f; setTextColor(0xFF9A9A9A.toInt()); setPadding(0, px(8), 0, px(12))
+            textSize = 13f; setTextColor(Ui.sheetText(this@PlayerActivity)); setPadding(0, px(8), 0, px(12))
         })
-        fun divider() = sheet.addView(View(this).apply { setBackgroundColor(0xFF2A2A2A.toInt()) },
+        fun divider() = sheet.addView(View(this).apply { setBackgroundColor(Ui.sheetLine(this@PlayerActivity)) },
             LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(2); bottomMargin = px(2) })
         divider()
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2646,11 +2646,11 @@ class PlayerActivity : AppCompatActivity() {
                 setPadding(0, px(4), 0, px(4)); isClickable = true
                 setOnClickListener { dlg.dismiss(); go() }
             }
-            line.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(0xFFCCCCCC.toInt()) }, LinearLayout.LayoutParams(px(24), px(24)))
+            line.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(Ui.sheetIcon(this@PlayerActivity)) }, LinearLayout.LayoutParams(px(24), px(24)))
             line.addView(TextView(this).apply { text = label; textSize = 16f; setTextColor(Color.WHITE); maxLines = 1; gravity = Gravity.CENTER_VERTICAL },
                 LinearLayout.LayoutParams(0, px(52), 1f).apply { marginStart = px(22) })
             if (value != null) line.addView(TextView(this).apply {
-                text = value; textSize = 14f; setTextColor(0xFF9A9A9A.toInt()); maxLines = 1
+                text = value; textSize = 14f; setTextColor(Ui.sheetText(this@PlayerActivity)); maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(150)
             })
             rows.addView(line, LinearLayout.LayoutParams(-1, px(56)))
@@ -2697,7 +2697,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }) else Toast.makeText(this, R.string.audio_track_none, Toast.LENGTH_SHORT).show()
         }
-        rows.addView(View(this).apply { setBackgroundColor(0xFF2A2A2A.toInt()) },
+        rows.addView(View(this).apply { setBackgroundColor(Ui.sheetLine(this@PlayerActivity)) },
             LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(4); bottomMargin = px(4) })
         // Add to playlist
         row(R.drawable.ic_playlist_add, getString(R.string.pl_add_to), null) { addCurrentToPlaylist() }

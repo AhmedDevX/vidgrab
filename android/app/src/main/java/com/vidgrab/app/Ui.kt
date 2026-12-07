@@ -18,6 +18,7 @@ object Ui {
     fun background(ctx: Context): Drawable {
         val t = themeName(ctx)
         if (t == "black") return android.graphics.drawable.ColorDrawable(Color.BLACK)   // AMOLED: true #000, no glow
+        if (t == "sky") return android.graphics.drawable.ColorDrawable(0xFF08090D.toInt())   // sky: flat #08090D, the cards carry the depth
         if (t == "custom") return customBackground(ctx)
         if (t == "photo") photoBackground(ctx)?.let { return it }
         val (top, bottom, glowA, glowB) = when (t) {
@@ -82,11 +83,13 @@ object Ui {
     private fun lifted(c: Int): Int = c
     /** Text and icon colour on a gold button: the original dark brown, or white if a custom button colour is dark. */
     fun ink(ctx: Context): Int {
+        if (sky(ctx)) return 0xFFF2F5FC.toInt()
         val c = custom(ctx) ?: return 0xFF2A1F14.toInt()
         return if (androidx.core.graphics.ColorUtils.calculateLuminance(c) > 0.4) 0xFF1B1B1B.toInt() else Color.WHITE
     }
     /** The colour of the picked theme itself (blue for a blue theme), for things that should match the screen, like the volume overlay. */
     fun themeAccent(ctx: Context): Int {
+        if (sky(ctx)) return 0xFF34B1EB.toInt()
         if (themeName(ctx) == "custom") {
             val c = customAccent(ctx)
             if (c != null) {
@@ -96,11 +99,11 @@ object Ui {
         }
         return 0xFFD9BC90.toInt()
     }
-    fun gold(ctx: Context): Int = custom(ctx)?.let { lifted(it) } ?: 0xFFD9BC90.toInt()
-    fun goldTop(ctx: Context): Int = custom(ctx)?.let { lifted(it) } ?: 0xFFD8BC92.toInt()
-    fun goldLight(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.2f) } ?: 0xFFE3C99F.toInt()
-    fun goldDeep(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.25f) } ?: 0xFFB98F6A.toInt()
-    fun goldDeeper(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.45f) } ?: 0xFF8A6D4F.toInt()
+    fun gold(ctx: Context): Int = if (sky(ctx)) 0xFF34B1EB.toInt() else custom(ctx)?.let { lifted(it) } ?: 0xFFD9BC90.toInt()
+    fun goldTop(ctx: Context): Int = if (sky(ctx)) 0xFF34B1EB.toInt() else custom(ctx)?.let { lifted(it) } ?: 0xFFD8BC92.toInt()
+    fun goldLight(ctx: Context): Int = if (sky(ctx)) 0xFF6FC8F0.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.2f) } ?: 0xFFE3C99F.toInt()
+    fun goldDeep(ctx: Context): Int = if (sky(ctx)) 0xFF4E88EC.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.25f) } ?: 0xFFB98F6A.toInt()
+    fun goldDeeper(ctx: Context): Int = if (sky(ctx)) 0xFF2F6BC8.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.45f) } ?: 0xFF8A6D4F.toInt()
     fun alpha(c: Int, a: Int): Int = (c and 0x00FFFFFF) or (a shl 24)
     fun orb(ctx: Context): Drawable {
         val glow = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(alpha(goldTop(ctx), 0x55), alpha(goldTop(ctx), 0))).apply { shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = 90f * ctx.resources.displayMetrics.density }
@@ -108,7 +111,7 @@ object Ui {
         val d = (14 * ctx.resources.displayMetrics.density).toInt()
         return LayerDrawable(arrayOf(glow, core)).apply { setLayerInset(1, d, d, d, d) }
     }
-    fun goldSoft(ctx: Context): Int = custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.75f) } ?: 0xFFEDE3D6.toInt()
+    fun goldSoft(ctx: Context): Int = if (sky(ctx)) 0xFF9FD3F2.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.75f) } ?: 0xFFEDE3D6.toInt()
     /** Placeholder tile behind the note icon for songs without cover art: follows the picked colour, sand by default. */
     fun tile(ctx: Context): Drawable = GradientDrawable().apply { cornerRadius = 12 * ctx.resources.displayMetrics.density; setColor(goldDeep(ctx)) }
 
@@ -145,8 +148,58 @@ object Ui {
 
     fun isLight(ctx: Context) = themeName(ctx) == "light"
 
-    fun primaryText(ctx: Context) = ContextCompat.getColor(ctx, R.color.text_primary)
-    fun secondaryText(ctx: Context) = ContextCompat.getColor(ctx, R.color.text_secondary)
+    /** True for the sky theme: the dark blue-grey palette taken from the reference app. */
+    fun sky(ctx: Context) = themeName(ctx) == "sky"
+
+    // ---- Surfaces, borders and body text. Every value here is exactly what the app already drew before the sky
+    // ---- theme existed, so the other themes keep their pixels; only "sky" answers with its own palette.
+    fun surface(ctx: Context) = if (sky(ctx)) 0xFF12151E.toInt() else 0x1FFFFFFF          // card and row fill
+    fun surfaceHigh(ctx: Context) = if (sky(ctx)) 0xFF1B1E27.toInt() else 0x26FFFFFF      // raised or selected fill
+    fun surfaceSoft(ctx: Context) = if (sky(ctx)) 0xFF161A24.toInt() else 0x22FFFFFF
+    fun surfaceFaint(ctx: Context) = if (sky(ctx)) 0xFF12151E.toInt() else 0x1AFFFFFF
+    fun faint(ctx: Context) = if (sky(ctx)) 0xFF10131A.toInt() else 0x14FFFFFF
+    fun chipBg(ctx: Context) = if (sky(ctx)) 0xFF1B1E27.toInt() else 0xFF2A2320.toInt()
+    fun sheetBg(ctx: Context) = if (sky(ctx)) 0xFF12151E.toInt() else 0xFF241F1C.toInt()
+    fun sheetFill(ctx: Context) = if (sky(ctx)) 0xF212151E.toInt() else 0xF2241C17.toInt()
+    fun sheetTop(ctx: Context) = if (sky(ctx)) 0xF2151922.toInt() else 0xD92B221C.toInt()
+    fun sheetBottom(ctx: Context) = if (sky(ctx)) 0xF20D1017.toInt() else 0xD91A1411.toInt()
+    fun tileBg(ctx: Context) = if (sky(ctx)) 0xFF0D1017.toInt() else 0xFF15120F.toInt()
+    fun deepBg(ctx: Context) = if (sky(ctx)) 0xFF0D1017.toInt() else 0xFF1A1512.toInt()
+    fun videoBg(ctx: Context) = if (sky(ctx)) 0xFF08090D.toInt() else 0xFF0C0B0A.toInt()
+    fun coverOverlay(ctx: Context) = if (sky(ctx)) 0xE60D1017.toInt() else 0xE61E1712.toInt()
+    fun stroke(ctx: Context) = if (sky(ctx)) 0xFF14202A.toInt() else 0x33FFFFFF          // card border
+    fun strokeMid(ctx: Context) = if (sky(ctx)) 0xFF17242F.toInt() else 0x44FFFFFF
+    fun strokeStrong(ctx: Context) = if (sky(ctx)) 0xFF1D2F3E.toInt() else 0x55FFFFFF
+    fun strokeSoft(ctx: Context) = if (sky(ctx)) 0xFF1B2C3A.toInt() else 0x2EFFFFFF
+    fun strokePill(ctx: Context) = if (sky(ctx)) 0xFF26384A.toInt() else 0x66FFFFFF
+    fun ringStroke(ctx: Context) = if (sky(ctx)) 0xFF14202A.toInt() else 0xFF3A3532.toInt()
+    fun subText(ctx: Context) = if (sky(ctx)) 0xFFC1C2C4.toInt() else 0xAAFFFFFF.toInt()
+    fun hintText(ctx: Context) = if (sky(ctx)) 0xFF8F94A0.toInt() else 0x99FFFFFF.toInt()
+    fun bodyText(ctx: Context) = if (sky(ctx)) 0xFFD3D7DE.toInt() else 0xFFD9CDBF.toInt()
+    fun labelText(ctx: Context) = if (sky(ctx)) 0xFFC1C2C4.toInt() else 0xFFE9DDD0.toInt()
+    fun strongText(ctx: Context) = if (sky(ctx)) 0xFFF2F5FC.toInt() else 0xFFF1E3CC.toInt()
+    fun accentMid(ctx: Context) = if (sky(ctx)) 0xFF4E88EC.toInt() else 0xFFC9A97A.toInt()
+
+    // Colours the player and its bottom sheet used to write as literals. Each one returns exactly the literal those
+    // screens used before for every theme except sky, so those themes keep their pixels, and follows the sky palette
+    // when it is on, so no screen keeps a fixed colour that ignores the theme.
+    fun lyricSub(ctx: Context) = if (sky(ctx)) 0xFFB6C7D6.toInt() else 0xFFC1C2BC.toInt()
+    fun playerInk(ctx: Context) = if (sky(ctx)) 0xFFDCE8F2.toInt() else 0xFFEDE7DF.toInt()
+    fun playerIcon(ctx: Context) = if (sky(ctx)) 0xFFB9C9D6.toInt() else 0xFFC4C5C0.toInt()
+    fun playerIconWarm(ctx: Context) = if (sky(ctx)) 0xFFC2D2E0.toInt() else 0xFFD6CBC0.toInt()
+    fun lyricText(ctx: Context) = if (sky(ctx)) 0xFFE4EEF6.toInt() else 0xFFE0DED8.toInt()
+    fun dimWhite(ctx: Context) = if (sky(ctx)) 0x99C2D2E0.toInt() else 0x88FFFFFF.toInt()
+    fun strokeDim(ctx: Context) = if (sky(ctx)) 0x66A9BACB else 0x77FFFFFF
+    fun sheetPanel(ctx: Context) = if (sky(ctx)) 0xFF0F1219.toInt() else 0xFF121212.toInt()
+    fun sheetHandle(ctx: Context) = if (sky(ctx)) 0xFF3A4A5C.toInt() else 0xFF6A6A6A.toInt()
+    fun sheetIcon(ctx: Context) = if (sky(ctx)) 0xFFA9BACB.toInt() else 0xFFCCCCCC.toInt()
+    fun sheetText(ctx: Context) = if (sky(ctx)) 0xFF8FA3B8.toInt() else 0xFF9A9A9A.toInt()
+    fun sheetLine(ctx: Context) = if (sky(ctx)) 0xFF1D2A36.toInt() else 0xFF2A2A2A.toInt()
+    fun navInactive(ctx: Context) = if (sky(ctx)) 0xFF7E8C99.toInt() else 0xFF8E8A86.toInt()
+
+
+    fun primaryText(ctx: Context) = if (sky(ctx)) 0xFFF2F5FC.toInt() else ContextCompat.getColor(ctx, R.color.text_primary)
+    fun secondaryText(ctx: Context) = if (sky(ctx)) 0xFFC1C2C4.toInt() else ContextCompat.getColor(ctx, R.color.text_secondary)
 
     fun tile(ctx: Context, color: String): Int = when (color) {
         "blue" -> R.drawable.tile_blue

@@ -9,6 +9,8 @@ import java.io.OutputStream
 /** One-file backup of the app's lists and settings (playlists, favorites, play counts, topics, preferences).
  *  Not included: the app lock PIN, sign-in cookies and the downloaded files themselves. */
 object Backup {
+    /** A real backup of this app is a few hundred KB of JSON; anything past this is not one. */
+    private const val MAX_BYTES = 8 * 1024 * 1024
     private val STORES = listOf("vidgrab_settings", "vidgrab_plays", "vidgrab_organize")
     private val SKIP = listOf("pin", "lock", "hash", "salt", "cookie", "token", "auth", "secret")
 
@@ -45,7 +47,22 @@ object Backup {
 
     /** Returns how many entries were restored, or -1 when the file is not a WAGHA backup. */
     fun read(ctx: Context, input: InputStream): Int {
-        val root = try { JSONObject(input.readBytes().toString(Charsets.UTF_8)) } catch (_: Exception) { return -1 }
+        // Bounded read: a wrong file picked by mistake used to be read whole into memory, which is an OOM on a
+        // large one. Anything past the cap is not a WAGHA backup.
+        val bytes = try {
+            val buf = java.io.ByteArrayOutputStream()
+            val b = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(b)
+                if (n < 0) break
+                total += n
+                if (total > MAX_BYTES) return -1
+                buf.write(b, 0, n)
+            }
+            buf.toByteArray()
+        } catch (_: Exception) { return -1 }
+        val root = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (_: Exception) { return -1 }
         if (root.optString("app") != "WAGHA") return -1
         val stores = root.optJSONObject("stores") ?: return -1
         var n = 0

@@ -61,7 +61,7 @@ class DeenyPage(
             iconSize = px(26); iconPadding = px(12)
             cornerRadius = px(30); minimumHeight = px(80)
             // Glass look: translucent fill, thin gold edge.
-            backgroundTintList = android.content.res.ColorStateList.valueOf(0x26FFFFFF)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Ui.surfaceHigh(ctx))
             strokeColor = android.content.res.ColorStateList.valueOf(Ui.gold(ctx)); strokeWidth = px(1)
             setTextColor(Ui.primaryText(ctx)); iconTint = android.content.res.ColorStateList.valueOf(Ui.gold(ctx))
             setOnClickListener { onClick() }
@@ -123,7 +123,7 @@ class DeenyPage(
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(px(14), px(14), px(14), px(14)); isClickable = true
                 background = GradientDrawable().apply {
-                    cornerRadius = px(16).toFloat(); setColor(0x14FFFFFF); setStroke(px(1), 0x2EFFFFFF)
+                    cornerRadius = px(16).toFloat(); setColor(Ui.faint(ctx)); setStroke(px(1), Ui.strokeSoft(ctx))
                 }
                 setOnClickListener { go(); refreshValues() }
             }
@@ -228,7 +228,7 @@ class DeenyPage(
         return dlg to body
     }
 
-    private fun glassBg(r: Int = 18) = GradientDrawable().apply { cornerRadius = px(r).toFloat(); setColor(0x1FFFFFFF); setStroke(px(1), 0x33FFFFFF) }
+    private fun glassBg(r: Int = 18) = GradientDrawable().apply { cornerRadius = px(r).toFloat(); setColor(Ui.surface(ctx)); setStroke(px(1), Ui.stroke(ctx)) }
 
     private fun row(text: String, size: Float = 18f, onClick: () -> Unit) = TextView(ctx).apply {
         this.text = text; textSize = size; setTextColor(Ui.primaryText(ctx))
@@ -340,9 +340,9 @@ class DeenyPage(
     private class RingView(ctx: Context) : View(ctx) {
         var segments = 1; var filled = 0
         var gold = 0xFFD9BC90.toInt()
-        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x33FFFFFF; strokeCap = Paint.Cap.BUTT }
+        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Ui.stroke(ctx); strokeCap = Paint.Cap.BUTT }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT }
-        private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0x1FFFFFFF }
+        private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Ui.surface(ctx) }
         private val rect = RectF()
         override fun onDraw(c: Canvas) {
             val w = width.toFloat(); val stroke = w * 0.075f
@@ -361,14 +361,20 @@ class DeenyPage(
     private fun showSubha(cat: Cat) {
         val items = cat.items
         var idx = 0; var done = 0
-        val (dlg, body) = screen(cat.title, scroll = false)
+        // One fixed glass panel per dhikr: the text sits in a card that grows with it and never scrolls on its own.
+        // The page around it scrolls instead, so a long dhikr and the counter both stay reachable.
+        val (dlg, body) = screen(cat.title, scroll = true)
         body.gravity = Gravity.CENTER_HORIZONTAL
         val counter = TextView(ctx).apply { textSize = 14f; setTextColor(Ui.secondaryText(ctx)); gravity = Gravity.CENTER }
         val textView = TextView(ctx).apply {
             textSize = 22f; setLineSpacing(0f, 1.4f); setTextColor(Ui.primaryText(ctx)); gravity = Gravity.CENTER
             textDirection = View.TEXT_DIRECTION_RTL; setPadding(px(18), px(16), px(18), px(16))
         }
-        val card = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; background = glassBg(24); addView(textView) }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = glassBg(24)
+            addView(textView, LinearLayout.LayoutParams(-1, -2))
+        }
         val ring = RingView(ctx).apply { gold = Ui.gold(ctx) }
         val ringText = TextView(ctx).apply {
             textSize = 40f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(ctx)); gravity = Gravity.CENTER
@@ -393,7 +399,7 @@ class DeenyPage(
             body.addView(TextView(ctx).apply {
                 text = ctx.getString(R.string.azkar_done); textSize = 22f; paint.isFakeBoldText = true
                 setTextColor(Ui.gold(ctx)); gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(28); bottomMargin = px(28) })
             body.addView(nav(ctx.getString(R.string.azkar_again)) { idx = 0; done = 0; dlg.dismiss(); showSubha(cat) },
                 LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(24) })
         }
@@ -401,20 +407,25 @@ class DeenyPage(
             if (i >= items.size) { finishAll(); return }
             idx = i.coerceAtLeast(0); done = 0; show()
         }
-        ringBox.setOnClickListener {
+        // One count, from a tap anywhere on the page: the buttons keep their own clicks, and a child that handles the
+        // touch never passes it up, so Back, Next and the close button cannot add a count.
+        fun count() {
             val z = items[idx]
-            if (done < z.count) {
-                done++; ring.filled = done; ring.invalidate(); ringText.text = toArabicDigits(z.count - done)
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                if (done >= z.count) ui.postDelayed({ if (dlg.isShowing && idx < items.size && done >= items[idx].count) goTo(idx + 1) }, 350)
-            }
+            if (done >= z.count) return
+            done++; ring.filled = done; ring.invalidate(); ringText.text = toArabicDigits(z.count - done)
+            body.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (done >= z.count) ui.postDelayed({ if (dlg.isShowing && idx < items.size && done >= items[idx].count) goTo(idx + 1) }, 350)
         }
+        val tap = View.OnClickListener { count() }
+        body.setOnClickListener(tap)
+        (body.parent as? View)?.setOnClickListener(tap)
+        ringBox.setOnClickListener(tap)
         val navRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         navRow.addView(nav(ctx.getString(R.string.azkar_prev)) { if (idx > 0) goTo(idx - 1) })
         navRow.addView(View(ctx), LinearLayout.LayoutParams(px(16), 1))
         navRow.addView(nav(ctx.getString(R.string.azkar_next)) { goTo(idx + 1) })
         body.addView(counter, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
-        body.addView(card, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(card, LinearLayout.LayoutParams(-1, -2))
         body.addView(ringBox, LinearLayout.LayoutParams(px(220), px(220)).apply { topMargin = px(16); gravity = Gravity.CENTER_HORIZONTAL })
         body.addView(navRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14); bottomMargin = px(10); gravity = Gravity.CENTER_HORIZONTAL })
         show()
@@ -493,8 +504,8 @@ class DeenyPage(
         dlg.setCancelable(false)
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL; setPadding(px(22), px(22), px(22), px(18))
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xD92B221C.toInt(), 0xD91A1411.toInt())).apply {
-                cornerRadius = px(28).toFloat(); setStroke(px(1), 0x55FFFFFF)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.sheetTop(ctx), Ui.sheetBottom(ctx))).apply {
+                cornerRadius = px(28).toFloat(); setStroke(px(1), Ui.strokeStrong(ctx))
             }
         }
         card.addView(TextView(ctx).apply { text = ctx.getString(R.string.quran_pdf_dl_title); textSize = 18f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(ctx)) })
@@ -658,7 +669,7 @@ class DeenyPage(
                     setPadding(px(10), px(6), px(10), px(10))
                 }
                 val card = FrameLayout(ctx).apply {
-                    background = GradientDrawable().apply { cornerRadius = px(22).toFloat(); setColor(0x26FFFFFF); setStroke(px(1), Ui.gold(ctx)) }
+                    background = GradientDrawable().apply { cornerRadius = px(22).toFloat(); setColor(Ui.surfaceHigh(ctx)); setStroke(px(1), Ui.gold(ctx)) }
                 }
                 val t = TextView(ctx).apply {
                     setTextColor(Ui.primaryText(ctx)); textDirection = View.TEXT_DIRECTION_RTL; layoutDirection = View.LAYOUT_DIRECTION_RTL

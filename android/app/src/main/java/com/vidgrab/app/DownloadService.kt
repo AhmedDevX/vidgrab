@@ -87,6 +87,9 @@ class DownloadService : Service() {
         val timeline = StringBuilder()
         @Volatile var timelineLines = 0
         val procId get() = "vidgrab-$id"
+        /** Set when the user resumes a paused job while every download slot is taken: it starts when one frees. */
+        @Volatile var wantResume = false
+
         fun cancelled() = cancelOne || gen != cancelGen.get()
     }
 
@@ -113,8 +116,14 @@ class DownloadService : Service() {
         var hit = false
         try { hit = YoutubeDL.getInstance().destroyProcessById(j.procId) } catch (_: Throwable) {}
         try { YoutubeDL.getInstance().destroyProcessById(j.procId + "-subs") } catch (_: Throwable) {}
+        // The repair's own run for the sound is a separate process: cancelling has to reach it too.
+        try { YoutubeDL.getInstance().destroyProcessById(j.procId + "-audio") } catch (_: Throwable) {}
         return hit
     }
+
+    /** Short stable folder name for a download: SHA-256 of what decides its content, first 24 hex characters. */
+    private fun sha8(s: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(s.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(24)
 
     /** Blocks (on the download thread) while the job is paused. Throws when it is cancelled meanwhile. */
     private fun awaitResume(job: Job) {
@@ -131,7 +140,9 @@ class DownloadService : Service() {
             if (idle()) { stopSelf(); return START_NOT_STICKY }
             cancelGen.incrementAndGet()
             synchronized(lock) { pending.clear() }
-            activeJobs.values.forEach { try { YoutubeDL.getInstance().destroyProcessById(it.procId) } catch (_: Throwable) {} }
+            // stopProcs, not the main process alone: the subtitle run and the repair's sound run are separate
+            // processes and used to keep running after a cancel-all.
+            activeJobs.values.forEach { try { stopProcs(it) } catch (_: Throwable) {} }
             return START_STICKY
         }
         if (intent?.action == ACTION_CANCEL_ONE || intent?.action == ACTION_TOGGLE_PAUSE) {
@@ -139,6 +150,13 @@ class DownloadService : Service() {
             val j = activeJobs[id]
             if (j == null) {
                 if (intent.action == ACTION_CANCEL_ONE) synchronized(lock) { pending.removeAll { it.id == id } }
+                // A job that is still in the queue can be paused as well: it stays queued, and pump skips it until
+                // it is resumed. Pausing it used to do nothing at all.
+                if (intent.action == ACTION_TOGGLE_PAUSE) {
+                    synchronized(lock) { pending.firstOrNull { it.id == id }?.let { it.paused = !it.paused } }
+                    publish()
+                    return START_STICKY
+                }
                 if (idle()) { stopSelf(); return START_NOT_STICKY }
                 return START_STICKY
             }
@@ -153,7 +171,10 @@ class DownloadService : Service() {
                 j.detail = ""
                 if (stopProcs(j)) j.pauseKill = true
             } else {
-                j.paused = false
+                // A paused job holds no download slot, so resuming it while every slot is taken would push the
+                // number of running downloads past the limit the user set. It waits for a free slot instead.
+                val running = synchronized(lock) { activeJobs.values.count { !it.paused } }
+                if (running >= DlPrefs.maxNow(this)) j.wantResume = true else j.paused = false
             }
             publish()
             pump()
@@ -215,8 +236,18 @@ class DownloadService : Service() {
                 return
             }
             val job: Job = synchronized(lock) {
-                if (pending.isEmpty() || activeJobs.values.count { !it.paused } >= DlPrefs.maxNow(this@DownloadService)) null
-                else pending.poll()?.also { activeJobs[it.id] = it }
+                val max = DlPrefs.maxNow(this@DownloadService)
+                // A resume that was waiting for a slot takes it first.
+                if (activeJobs.values.count { !it.paused } < max) {
+                    activeJobs.values.firstOrNull { it.paused && it.wantResume }
+                        ?.let { it.wantResume = false; it.paused = false }
+                }
+                if (pending.isEmpty() || activeJobs.values.count { !it.paused } >= max) null
+                else {
+                    // Paused entries stay in the queue.
+                    val next = pending.firstOrNull { !it.paused }
+                    if (next == null) null else { pending.remove(next); next.also { activeJobs[it.id] = it } }
+                }
             } ?: return
             val parallel = minOf(DlPrefs.maxNow(this), activeJobs.size + synchronized(lock) { pending.size })
             job.perKbps = DlPrefs.perDownloadKbps(DlPrefs.limitKbps(this), parallel)
@@ -480,9 +511,19 @@ class DownloadService : Service() {
             job.soundNote = ""
             // The temp folder is named after the link and format (not the job number), so downloading the same link again
             // after a failure continues the partial files instead of starting from zero.
-            var key = "k" + Integer.toHexString((url + "|" + format + "|" + audioOnly + "|" + audioFmt).hashCode())
+            // SHA-256 of everything that decides what this folder holds, the subtitle choice included: two links
+            // can no longer share a folder, and the same link with a different subtitle language gets its own.
+            val keySource = url + "|" + format + "|" + audioOnly + "|" + audioFmt + "|" + (subs?.let { it.kind.name + ":" + it.lang } ?: "")
+            var key = "k" + sha8(keySource)
             if (activeJobs.values.any { it.id != job.id && it.tmpPath?.name == key }) key += "-" + job.id
             val tmpDir = File(cacheDir, "dl/$key").apply { mkdirs() }
+            // Finished files from an earlier attempt are removed before this one starts, so a file left by a failed
+            // run can never be picked up as this run's output. The partials yt-dlp resumes from are kept.
+            tmpDir.listFiles()?.forEach { f ->
+                val n = f.name
+                val partial = n.endsWith(".part") || n.contains(".part-Frag") || n.endsWith(".ytdl") || n.endsWith(".temp")
+                if (!partial && !Covers.isSidecar(f)) f.delete()
+            }
             tmpDir.setLastModified(System.currentTimeMillis())
             job.tmpPath = tmpDir
             val request = YoutubeDLRequest(url)
@@ -719,6 +760,11 @@ class DownloadService : Service() {
                 job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
                 job.detail = getString(R.string.dl_detail_update)
                 publish()
+                // A new yt-dlp must not be swapped in under a download that is already running: if anything else is
+                // active or queued, skip the update for this attempt and fail as before. The nightly mark is already
+                // set, so it is not retried in a loop; the next download that needs it tries again.
+                val othersBusy = synchronized(lock) { activeJobs.size > 1 || pending.isNotEmpty() }
+                if (othersBusy) throw first
                 try {
                     Engine.update(this, nightly = true)
                 } catch (_: Exception) {
@@ -737,12 +783,16 @@ class DownloadService : Service() {
             // file that already has sound and an index comes back untouched.
             if (!audioOnly) {
                 try {
-                    produced0 = AudioFix.repair(this, url, produced0, tmpDir, infoFile ?: playerFile)
+                    produced0 = AudioFix.repair(
+                        this, url, produced0, tmpDir, infoFile ?: playerFile, job.procId + "-audio"
+                    ) { job.cancelled() }
                     DlTiming.mark(job, "produced tracks=" + AudioFix.audioTracks(produced0) +
                         " fragmented=" + AudioFix.fragmented(produced0) + " bytes=" + produced0.length())
                     if (AudioFix.audioTracks(produced0) == 0) job.soundNote = " " + getString(R.string.dl_silent_note)
                 } catch (_: Throwable) {}
             }
+            // A cancel that arrived while yt-dlp or the repair was running must not end with a file in Downloads.
+            if (job.cancelled()) throw IllegalStateException("cancelled")
             val produced = shortenName(produced0, tmpDir)
             val savedName = copyToDownloads(produced)
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref)) } catch (_: Exception) {}

@@ -2,6 +2,23 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.0
+
+- A fifth built-in theme, sky blue, next to light, dark, glass and black. It is picked from the same place as the other four, and every screen reads its colours from the theme: the twenty screens that held colours in code now ask the theme for them, and each of those colours is the exact one that screen used before for the other four themes, so nothing changed there.
+- The azkar screen is now two sections, أذكار الصباح and أذكار المساء, built only from a verified source: the morning section holds 23 entries (the 22 dhikr said in the morning, then the untimed one) and the evening section holds 20 (the 19 said in the evening, then the untimed one), the six whose evening wording differs use the full evening text instead of the shortened one with dots, and the untimed dhikr is last in both. No text was added, removed or reworded. One count was wrong in the data: «حسبي الله لا إله إلا هو» was set to be read once, while its own text and the source say seven times, so it is seven now.
+- Each dhikr sits in one fixed glass panel that no longer scrolls inside the page; the page scrolls instead, so a long dhikr and the counter both stay reachable. A tap anywhere on the page counts, and Back, Next and close keep their own clicks so they never add a count.
+- Fix: files could be received from a phone the user never accepted. An incoming file is now only taken from the sender whose offer was accepted, and its size has to match the offer before it is written and after it is copied.
+- Fix: a second incoming offer could take the answer meant for the first one. Each pending offer and pairing code now keeps its own answer.
+- Fix: cancelling a download did not stop the extra run that fetches the sound, and a cancelled download could still end up in Downloads. The sound run has its own process now, and the cancel is checked before anything is copied out.
+- Fix: two links could share one temporary folder, and a file left by an earlier failed attempt could be picked up as the new result. The folder is keyed by the link and the chosen format, and finished files from an earlier attempt are cleared before each attempt.
+- Fix: a download whose PIN was set could be started, or a link read, while the app was locked, and dialogs could sit on top of the lock screen. Nothing is read behind the lock now and those dialogs wait for it.
+- Fix: the PIN could be tried without limit, and the check ran on the main thread. Five tries, then a 30 second wait that survives closing the app.
+- Fix: a renamed file lost its playlists and its saved topic, tags and source link. All of it follows the new name, and the playlist list is written once for a whole imported bundle instead of once per song.
+- Fix: a .vgpl import that was stopped, or that ran past the size budget, left its songs and its playlist behind.
+- Fix: the update downloader trusted the server's stated length, the patch decoder could wrap its length checks, and a failed decode left a partial APK. Each of them now fails cleanly and deletes what it wrote.
+- The update deltas are now made by the workflow itself: a tag build makes a delta from the last five releases and attaches them, and every APK gets a `<apk>.sha256` file on the release for the app to check against. With v1.5.81 the delta was 885,542 bytes against a 76,715,682 byte APK for the 64-bit build, so this is the difference between a short download and the whole file. A failure in that step never blocks the release itself.
+- The share notification is in Arabic now instead of hardcoded English.
+
 ## v1.5.81
 
 - A shared or copied link now opens the quality choices by itself: the sheet appears as soon as the link is in the box, once per link, and a link you paste or type in the box yourself stays a plain paste. A playlist link still waits for a tap, and a link that points straight at a file goes to the direct save.

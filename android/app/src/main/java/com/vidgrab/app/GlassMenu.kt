@@ -21,11 +21,11 @@ object GlassMenu {
             orientation = LinearLayout.VERTICAL
             setPadding(0, (10 * dp).toInt(), 0, (24 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
+                cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f); setColor(Ui.sheetFill(ctx)); setStroke(dp.toInt().coerceAtLeast(1), Ui.strokeMid(ctx))
             }
         }
         col.addView(android.view.View(ctx).apply {
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 3 * dp; setColor(0x55FFFFFF) }
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 3 * dp; setColor(Ui.strokeStrong(ctx)) }
         }, LinearLayout.LayoutParams((40 * dp).toInt(), (4 * dp).toInt()).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = (12 * dp).toInt() })
         col.addView(android.widget.TextView(ctx).apply {
             text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(android.graphics.Color.WHITE)

@@ -24,7 +24,10 @@ object Vault {
     /** Copies the file into the vault, checks the copy, then removes the original. False (original kept) on any problem. */
     fun add(c: Context, item: LibItem): Boolean {
         val d = dir(c)
-        val dest = File(d, uniqueName(d, FileNames.limit(item.name)))
+        // Basename only: a display name carrying separators must not be able to write outside the vault folder.
+        val safe = FileNames.limit(File(item.name).name)
+        val dest = File(d, uniqueName(d, safe))
+        if (!dest.canonicalPath.startsWith(d.canonicalPath + File.separator)) return false
         try {
             val ins = c.contentResolver.openInputStream(item.uri) ?: return false
             ins.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }

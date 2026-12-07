@@ -92,7 +92,7 @@ class ShareServer(
         if (parts.isEmpty() || parts[0] != token) return notFound()
         return when {
             parts.size == 1 || (parts.size == 2 && parts[1].isEmpty()) -> listing()
-            parts.size == 3 -> byId[parts[1]]?.let { serveFile(it) } ?: notFound()
+            parts.size == 3 -> byId[parts[1]]?.let { serveFile(it, session.headers["range"]) } ?: notFound()
             else -> notFound()
         }
     }
@@ -103,10 +103,15 @@ class ShareServer(
     private fun esc(s: String): String =
         s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
+    /** One URL path segment: percent-encode everything that could break the link
+     *  (# ? spaces / non-ASCII). URLEncoder is form encoding, so + becomes %20. */
+    private fun segment(name: String): String =
+        URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+
     private fun listing(): Response {
         val rows = byId.values.joinToString("") { e ->
             val mb = if (e.size >= 0) " (${e.size / (1024 * 1024)} MB)" else ""
-            "<li><a href=\"$token/${e.id}/${esc(e.name)}\">${esc(e.name)}</a>$mb</li>"
+            "<li><a href=\"$token/${e.id}/${segment(e.name)}\">${esc(e.name)}</a>$mb</li>"
         }
         val page = "<!doctype html><meta charset=\"utf-8\">" +
             "<meta name=\"viewport\" content=\"width=device-width\">" +
@@ -115,14 +120,74 @@ class ShareServer(
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page)
     }
 
-    private fun serveFile(entry: SharedEntry): Response {
-        val stream = resolver.openInputStream(entry.uri) ?: return notFound()
-        val encoded = URLEncoder.encode(entry.name, "UTF-8")
-        val response = if (entry.size >= 0) {
-            newFixedLengthResponse(Response.Status.OK, "application/octet-stream", stream, entry.size)
-        } else {
-            newChunkedResponse(Response.Status.OK, "application/octet-stream", stream)
+    /** Name/size as they are now, not as they were when sharing started: the file may
+     *  have been renamed or replaced since. Falls back to the listed values. */
+    private fun fresh(entry: SharedEntry): SharedEntry = try {
+        var name = entry.name
+        var size = entry.size
+        resolver.query(entry.uri, null, null, null, null)?.use { c ->
+            val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+            if (c.moveToFirst()) {
+                if (nameIdx >= 0) c.getString(nameIdx)?.let { name = it }
+                if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+            }
         }
+        entry.copy(name = name, size = size)
+    } catch (_: Exception) { entry }
+
+    /** "bytes=start-end", "bytes=start-" or "bytes=-suffix" against [size];
+     *  null when absent/unparseable/unsatisfiable (the caller then serves the whole
+     *  file, which HTTP allows). Only the first range is honoured. */
+    private fun parseRange(header: String?, size: Long): LongRange? {
+        if (header == null || size <= 0) return null
+        val spec = header.trim().lowercase().removePrefix("bytes=").substringBefore(',').trim()
+        val dash = spec.indexOf('-')
+        if (dash < 0) return null
+        val startText = spec.substring(0, dash).trim()
+        val endText = spec.substring(dash + 1).trim()
+        return if (startText.isEmpty()) {
+            val suffix = endText.toLongOrNull() ?: return null
+            if (suffix <= 0) null else maxOf(0L, size - suffix) until size
+        } else {
+            val start = startText.toLongOrNull() ?: return null
+            if (start < 0 || start >= size) return null
+            val end = if (endText.isEmpty()) size - 1 else minOf(endText.toLongOrNull() ?: return null, size - 1)
+            if (end < start) null else start..end
+        }
+    }
+
+    private fun serveFile(listed: SharedEntry, rangeHeader: String?): Response {
+        val entry = fresh(listed)
+        val stream = resolver.openInputStream(entry.uri) ?: return notFound()
+        val encoded = segment(entry.name)
+        val range = parseRange(rangeHeader, entry.size)
+        val response = when {
+            range != null -> {
+                // Skip to the range start; if the stream cannot get there, serve whole.
+                var toSkip = range.first
+                while (toSkip > 0) {
+                    val skipped = stream.skip(toSkip)
+                    if (skipped <= 0) break
+                    toSkip -= skipped
+                }
+                if (toSkip > 0) {
+                    try { stream.close() } catch (_: Exception) {}
+                    val again = resolver.openInputStream(entry.uri) ?: return notFound()
+                    newFixedLengthResponse(Response.Status.OK, "application/octet-stream", again, entry.size)
+                } else {
+                    val len = range.last - range.first + 1
+                    newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, "application/octet-stream", stream, len).apply {
+                        addHeader("Content-Range", "bytes ${range.first}-${range.last}/${entry.size}")
+                    }
+                }
+            }
+            entry.size >= 0 ->
+                newFixedLengthResponse(Response.Status.OK, "application/octet-stream", stream, entry.size)
+            else ->
+                newChunkedResponse(Response.Status.OK, "application/octet-stream", stream)
+        }
+        response.addHeader("Accept-Ranges", "bytes")
         response.addHeader("Content-Disposition", "attachment; filename*=UTF-8''$encoded")
         return response
     }

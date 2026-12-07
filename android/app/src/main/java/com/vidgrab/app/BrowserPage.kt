@@ -162,7 +162,7 @@ class BrowserPage(
         shield.apply { textSize = 14f; paint.isFakeBoldText = true }
         val shieldPill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply { cornerRadius = 24 * dp; setColor(0xE61E1A18.toInt()); setStroke(px(1), 0x44FFFFFF) }
+            background = GradientDrawable().apply { cornerRadius = 24 * dp; setColor(0xE61E1A18.toInt()); setStroke(px(1), Ui.strokeMid(context)) }
             setPadding(px(10), px(10), px(10), px(10))
             addView(shieldIcon, LinearLayout.LayoutParams(px(18), px(18)))
             addView(shield, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
@@ -178,7 +178,7 @@ class BrowserPage(
         fun round(res: Int, desc: String, onClick: () -> Unit) = ImageView(context).apply {
             setImageResource(res); setColorFilter(0xFFF6EFE6.toInt()); contentDescription = desc
             setPadding(px(12), px(12), px(12), px(12))
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE61E1A18.toInt()); setStroke(px(1), 0x44FFFFFF) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE61E1A18.toInt()); setStroke(px(1), Ui.strokeMid(context)) }
             setOnClickListener { onClick() }
         }
         val back = round(R.drawable.ic_back, "Back") { if (web.canGoBack()) web.goBack() }

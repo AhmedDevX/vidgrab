@@ -60,7 +60,7 @@ class WidgetStyleActivity : AppCompatActivity() {
         }
         fun paintPreview() {
             previewBg.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(bg or 0xFF000000.toInt(), alpha.coerceIn(0, 255)))
-            previewBg.setStroke(px(1).coerceAtLeast(1), 0x33FFFFFF)
+            previewBg.setStroke(px(1).coerceAtLeast(1), Ui.stroke(this@WidgetStyleActivity))
             pvName.setTextColor(text)
             pvHint.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(text, 0xCC))
             pvChip.setTextColor(accent)
@@ -142,7 +142,7 @@ class WidgetStyleActivity : AppCompatActivity() {
             fun mark() { views.forEachIndexed { i, v ->
                 v.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL; setColor(colors[i])
-                    setStroke(px(if (colors[i] == current()) 3 else 1), if (colors[i] == current()) Ui.gold(this@WidgetStyleActivity) else 0x66FFFFFF)
+                    setStroke(px(if (colors[i] == current()) 3 else 1), if (colors[i] == current()) Ui.gold(this@WidgetStyleActivity) else Ui.strokePill(this@WidgetStyleActivity))
                 }
             } }
             colors.forEach { c ->
@@ -181,7 +181,7 @@ class WidgetStyleActivity : AppCompatActivity() {
             paint.isFakeBoldText = gold
             background = GradientDrawable().apply {
                 cornerRadius = px(22).toFloat()
-                if (gold) setColor(Ui.gold(this@WidgetStyleActivity)) else { setColor(0x26FFFFFF); setStroke(px(1), 0x66D9BC90) }
+                if (gold) setColor(Ui.gold(this@WidgetStyleActivity)) else { setColor(Ui.surfaceHigh(this@WidgetStyleActivity)); setStroke(px(1), 0x66D9BC90) }
             }
             setPadding(px(16), px(14), px(16), px(14)); setOnClickListener { go() }
         }

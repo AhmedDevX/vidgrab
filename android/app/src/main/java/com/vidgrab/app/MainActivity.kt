@@ -483,8 +483,14 @@ class MainActivity : AppCompatActivity() {
         buildHomeHero()
         buildQualityRow()
         buildSubtitleRow()
-        findViewById<TextView>(R.id.versionPill).text =
-            "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+        findViewById<TextView>(R.id.versionPill).apply {
+            text = "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+            // The pill's gradient is a drawable, so the sky theme gets its own copy of the same shape.
+            if (Ui.sky(this@MainActivity)) {
+                setBackgroundResource(R.drawable.btn_gradient_sky)
+                setTextColor(Ui.ink(this@MainActivity))
+            }
+        }
         showOwnFingerprint()
         Updater.checkOnOpen(this)
 
@@ -533,14 +539,14 @@ class MainActivity : AppCompatActivity() {
                     codeDialog?.dismiss()
                     codeDialog = null
                 } else if (codeDialog?.isShowing != true) {
-                    showIncomingCode(pair.first, pair.second)
+                    whenUnlocked { if (!isFinishing && codeDialog?.isShowing != true) showIncomingCode(pair.first, pair.second) }
                 }
             }
         }
         lifecycleScope.launch {
             ReceiveBus.pendingOffer.collect { text ->
                 if (text != null) {
-                    if (offerDialog?.isShowing != true) showOfferDialog(text)
+                    whenUnlocked { if (!isFinishing && offerDialog?.isShowing != true) showOfferDialog(text) }
                 } else {
                     offerDialog?.dismiss()
                     offerDialog = null
@@ -1170,6 +1176,10 @@ class MainActivity : AppCompatActivity() {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
                 setTheme(R.style.Theme_VidGrab_Glass)
             }
+            "sky" -> {
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                setTheme(R.style.Theme_VidGrab_Sky)
+            }
             else -> {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
                 setTheme(R.style.Theme_VidGrab)
@@ -1208,7 +1218,7 @@ class MainActivity : AppCompatActivity() {
         val dots = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
         intArrayOf(0xFF000000.toInt(), 0xFF2B2B30.toInt(), 0xFF14264A.toInt(), 0xFF4A1420.toInt(), 0xFF14352A.toInt()).forEach { dc ->
             dots.addView(View(this).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dc); setStroke((1.2f * dp).toInt().coerceAtLeast(1), 0x66FFFFFF) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dc); setStroke((1.2f * dp).toInt().coerceAtLeast(1), Ui.strokePill(this@MainActivity)) }
                 setOnClickListener { wheel.setColor(dc); seek.progress = (wheel.brightness * 100).toInt(); preview.setBackgroundColor(wheel.color) }
             }, android.widget.LinearLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt()).apply { marginEnd = (10 * dp).toInt(); topMargin = (12 * dp).toInt() })
         }
@@ -1216,7 +1226,7 @@ class MainActivity : AppCompatActivity() {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(0, (4 * dp).toInt(), 0, 0)
             addView(wheel, android.widget.LinearLayout.LayoutParams(-1, -2))
-            addView(TextView(context).apply { text = getString(R.string.accent_brightness); setTextColor(0xFFD9CDBF.toInt()) })
+            addView(TextView(context).apply { text = getString(R.string.accent_brightness); setTextColor(Ui.bodyText(this@MainActivity)) })
             addView(seek)
             addView(preview, android.widget.LinearLayout.LayoutParams(-1, (28 * dp).toInt()))
             addView(dots)
@@ -1611,11 +1621,11 @@ class MainActivity : AppCompatActivity() {
             val cur = rules.getOrNull(index)
             val nameF = EditText(this).apply {
                 hint = getString(R.string.topic_name_hint); setSingleLine(); setText(cur?.name ?: "")
-                setTextColor(android.graphics.Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+                setTextColor(android.graphics.Color.WHITE); setHintTextColor(Ui.hintText(this@MainActivity))
             }
             val kwF = EditText(this).apply {
                 hint = getString(R.string.topic_keywords_hint); setText(cur?.keywords?.joinToString(", ") ?: "")
-                setTextColor(android.graphics.Color.WHITE); setHintTextColor(0x99FFFFFF.toInt())
+                setTextColor(android.graphics.Color.WHITE); setHintTextColor(Ui.hintText(this@MainActivity))
             }
             val parts = GlassDialog.build(this, getString(if (cur == null) R.string.topic_add else R.string.topic_edit), null,
                 getString(android.R.string.ok), {
@@ -1709,7 +1719,7 @@ class MainActivity : AppCompatActivity() {
                         getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
                     val tv = TextView(this@MainActivity).apply {
                         text = getString(R.string.speedtest_done) + "\n\n" + report.take(1500)
-                        textSize = 14f; setTextColor(0xFFD9CDBF.toInt())
+                        textSize = 14f; setTextColor(Ui.bodyText(this@MainActivity))
                     }
                     val sv = android.widget.ScrollView(this@MainActivity).apply { addView(tv) }
                     parts.body.addView(sv, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.5f).toInt()))
@@ -1908,7 +1918,7 @@ class MainActivity : AppCompatActivity() {
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(px(20), px(20)))
                 inner.addView(line)
-                if (i < g.size - 1) inner.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) },
+                if (i < g.size - 1) inner.addView(View(this).apply { setBackgroundColor(Ui.surfaceSoft(this@MainActivity)) },
                     LinearLayout.LayoutParams(-1, 1).apply { marginStart = px(72) })
             }
             card.addView(inner)
@@ -1995,8 +2005,8 @@ class MainActivity : AppCompatActivity() {
         val til = findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.urlLayout) ?: return
         val dp = resources.displayMetrics.density
         til.setBoxCornerRadii(28 * dp, 28 * dp, 28 * dp, 28 * dp)
-        til.boxBackgroundColor = 0x1FFFFFFF
-        til.setBoxStrokeColor(0x55FFFFFF)
+        til.boxBackgroundColor = Ui.surface(this@MainActivity)
+        til.setBoxStrokeColor(Ui.strokeStrong(this@MainActivity))
         til.setStartIconDrawable(R.drawable.ic_link)
         til.endIconMode = com.google.android.material.textfield.TextInputLayout.END_ICON_CUSTOM
         til.setEndIconDrawable(R.drawable.ic_clip)
@@ -2012,6 +2022,7 @@ class MainActivity : AppCompatActivity() {
             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
             "glass" -> findViewById<RadioButton>(R.id.themeGlass).isChecked = true
             "black" -> findViewById<RadioButton>(R.id.themeBlack).isChecked = true
+            "sky" -> findViewById<RadioButton>(R.id.themeSky).isChecked = true
             "custom", "photo" -> findViewById<RadioGroup>(R.id.themeGroup).clearCheck()
             else -> findViewById<RadioButton>(R.id.themeDark).isChecked = true
         }
@@ -2048,7 +2059,8 @@ class MainActivity : AppCompatActivity() {
         // which made the color wheel and photo background look like they did nothing.
         val themeGroup = findViewById<RadioGroup>(R.id.themeGroup)
         themeGroup.isSaveEnabled = false
-        for ((rid, name) in listOf(R.id.themeLight to "light", R.id.themeDark to "dark", R.id.themeGlass to "glass", R.id.themeBlack to "black")) {
+        for ((rid, name) in listOf(R.id.themeLight to "light", R.id.themeDark to "dark", R.id.themeGlass to "glass",
+            R.id.themeSky to "sky", R.id.themeBlack to "black")) {
             findViewById<RadioButton>(rid).apply {
                 isSaveEnabled = false
                 setOnClickListener {
@@ -2244,7 +2256,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
                 background = GradientDrawable().apply {
-                    cornerRadius = 16 * dp; setColor(0x1AFFFFFF); setStroke((1 * dp).toInt().coerceAtLeast(1), 0x33FFFFFF)
+                    cornerRadius = 16 * dp; setColor(Ui.surfaceFaint(this@MainActivity)); setStroke((1 * dp).toInt().coerceAtLeast(1), Ui.stroke(this@MainActivity))
                 }
             }
             card.addView(TextView(this).apply {
@@ -2252,7 +2264,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Ui.goldLight(this@MainActivity))
             })
             if (text.isNotEmpty()) card.addView(TextView(this).apply {
-                this.text = text; textSize = 14f; setTextColor(0xFFD9CDBF.toInt()); setLineSpacing(0f, 1.12f)
+                this.text = text; textSize = 14f; setTextColor(Ui.bodyText(this@MainActivity)); setLineSpacing(0f, 1.12f)
                 setPadding(0, (5 * dp).toInt(), 0, 0)
             })
             col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
@@ -2324,8 +2336,24 @@ class MainActivity : AppCompatActivity() {
             if (it == null) toast(getString(R.string.url_hint))
         }
 
+    /** The read that is current. A slower read for an older link can no longer overwrite the sizes of the link
+     *  now in the box: every result carries the number it started with and is dropped when that number moved. */
+    private var infoSeq = 0
+
+    /** Run [block] now, or as soon as the app lock is gone: no dialog may sit on top of the lock screen. */
+    private fun whenUnlocked(block: () -> Unit) {
+        if (!AppLock.locked()) { block(); return }
+        lifecycleScope.launch {
+            while (AppLock.locked() && !isFinishing && !isDestroyed) kotlinx.coroutines.delay(300)
+            if (!isFinishing && !isDestroyed) block()
+        }
+    }
+
     private fun fetchInfo() {
         val url = currentUrl() ?: return
+        // Nothing is read behind the lock screen.
+        if (AppLock.locked()) return
+        val my = ++infoSeq
         qualityChosen = false; updateDownloadButton()
         directUrl = null
         playlistUrl = null
@@ -2346,7 +2374,7 @@ class MainActivity : AppCompatActivity() {
             val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@launch
             val fmts = try { YtFast.fmts(fi) } catch (_: Exception) { return@launch }
             sizesFromPlayer.set(true)
-            withContext(Dispatchers.Main) { if (!isFinishing) applySizes(fmts, fi.seconds) }
+            withContext(Dispatchers.Main) { if (!isFinishing && my == infoSeq) applySizes(fmts, fi.seconds) }
         }
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -2375,14 +2403,14 @@ class MainActivity : AppCompatActivity() {
                     val arr = json.optJSONArray("formats")
                     val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { SizeEstimate.fromJson(it) }
                     val subs = try { Subs.parse(json) } catch (_: Exception) { null }
-                    runOnUiThread { if (!sizesFromPlayer.get()) applySizes(fmts, dur); onSubInfo(subs) }
+                    runOnUiThread { if (my == infoSeq) { if (!sizesFromPlayer.get()) applySizes(fmts, dur); onSubInfo(subs) } }
                     "${json.optString("title", "")}$mins"
                 } catch (e: Exception) {
-                    runOnUiThread { applySizes(null, 0) }
+                    runOnUiThread { if (my == infoSeq) applySizes(null, 0) }
                     // yt-dlp has no extractor: maybe a plain direct file link.
                     val direct = DirectFetch.probe(url)
                     if (direct != null) {
-                        directUrl = url
+                        if (my == infoSeq) directUrl = url
                         val sizeText = if (direct.size > 0) {
                             "%.1f MB".format(direct.size / 1e6)
                         } else {
@@ -2396,7 +2424,7 @@ class MainActivity : AppCompatActivity() {
             }
             // The sheet can now be asked for without a tap (a shared or copied link), so he may have left the screen
             // while the link was being read: never show a dialog over an activity that is going away.
-            if (isFinishing || isDestroyed) return@launch
+            if (isFinishing || isDestroyed || my != infoSeq) return@launch
             infoText.text = result
             if (!result.startsWith("Could not") && !result.startsWith("Engine failed")) showQualityPicker()
         }
@@ -3226,6 +3254,13 @@ class MainActivity : AppCompatActivity() {
             while (!Playlists.create(this, final)) { final = baseName + " (" + n + ")"; n++ }
             var added = 0
             var writtenTotal = 0L
+            // Every song this import has put on disk, so a stop or an over-size bundle can take them all back.
+            val saved = ArrayList<Uri>()
+            fun rollback() {
+                saved.forEach { u -> try { contentResolver.delete(u, null, null) } catch (_: Exception) { } }
+                saved.clear()
+                try { Playlists.delete(this, final) } catch (_: Exception) { }
+            }
             // Pass 2: stream each accepted entry to disk. Declared sizes can lie, so real bytes are capped too:
             // per song while writing, and in total before each new song starts.
             contentResolver.openInputStream(u)?.use { raw ->
@@ -3243,15 +3278,22 @@ class MainActivity : AppCompatActivity() {
                                     val buf = ByteArray(64 * 1024)
                                     var written = 0L
                                     var tooBig = false
+                                    // The whole bundle is capped, not just each song: the room left decides how
+                                    // much this file may still take, so the total can no longer pass the cap by a
+                                    // whole file.
+                                    val cap = minOf(bundleMaxFileBytes, bundleMaxBytes - writtenTotal)
                                     while (true) {
                                         val rd = zip.read(buf)
                                         if (rd < 0) break
                                         written += rd
-                                        if (written > bundleMaxFileBytes) { tooBig = true; break }
+                                        if (written > cap) { tooBig = true; break }
                                         target.stream.write(buf, 0, rd)
                                     }
                                     if (tooBig) target.abort()
-                                    else { target.commit(); writtenTotal += written; Playlists.add(this, final, target.uri); added++; onProgress(added, files, base) }
+                                    else {
+                                        target.commit(); writtenTotal += written; saved.add(target.uri)
+                                        added++; onProgress(added, files, base)
+                                    }
                                 } catch (_: Exception) { try { out?.abort() } catch (_: Exception) { } }
                             }
                         }
@@ -3259,6 +3301,12 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            // One write for the whole bundle: Playlists.addMany reads and saves the playlist once, instead of
+            // rewriting the whole JSON list for every song.
+            if (saved.isNotEmpty()) Playlists.addMany(this, final, saved)
+            // A stop, or a bundle that ran past the cap, leaves nothing behind: the songs already written and the
+            // playlist are removed together.
+            if (opCancel.get() || writtenTotal > bundleMaxBytes) { rollback(); return false }
             // All songs failed: remove the empty playlist again instead of leaving a shell behind.
             if (added == 0) { Playlists.delete(this, final); return false }
             true

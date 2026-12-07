@@ -80,6 +80,7 @@
     <string name="theme_light">فاتح</string>
     <string name="theme_dark">داكن</string>
     <string name="theme_glass">زجاجي</string>
+    <string name="theme_sky">سماوي</string>
     <string name="language">اللغة</string>
     <string name="qr_description">رمز QR بهوية الاتصال العلنية لهذا الجهاز</string>
 
@@ -375,6 +376,7 @@
     <string name="lock_pin_short">استخدم 4 رموز على الأقل.</string>
     <string name="lock_pin_mismatch">غير متطابقين.</string>
     <string name="lock_wrong">الرقم السري خاطئ.</string>
+    <string name="lock_wait">محاولات غلط كتير. استنى ٣٠ ثانية.</string>
     <string name="lock_on_msg">قفل التطبيق يعمل.</string>
     <string name="lock_off_msg">قفل التطبيق متوقف.</string>
     <string name="lock_locked">WAGHA مقفل</string>
@@ -1025,7 +1027,10 @@
     <string name="deeny_hadith_note">قوائم الشيخ الشعراوي الرسمية اللي بيشرح فيها أحاديث الرسول ﷺ ووصاياه. القناة مفيهاش سلسلة أحاديث أكبر من كده، والزر الأخير بيعرض كل قوائمها.</string>
     <string name="deeny_all_channel_lists">كل قوائم القناة الرسمية</string>
     <string name="deeny_kids_note">كرتون تعليمي عربي للأطفال. اختار قناة. اخترتها من عناوينها ومقدرتش أشوفها، فراجع واحدة قبل ما الطفل يشوفها.</string>
-    <string name="azkar_credit">النص مأخوذ من حصن المسلم عبر مجموعة Adhkar-json المفتوحة (github.com/rn0x/Adhkar-json). اضغط على الحلقة للعدّ، وعند اكتمالها يفتح الذكر التالي. يعمل بدون إنترنت.</string>
+    <string name="share_notif_title">مشاركة WAGHA</string>
+    <string name="share_notif_starting">بيبدأ…</string>
+    <string name="share_notif_files">مشاركة WAGHA · %1$d ملف</string>
+    <string name="azkar_credit">النصوص من حصن المسلم، عن مجموعة أذكار مفتوحة (github.com/rn0x/Adhkar-json). دوس في أي مكان في الشاشة للعدّ، ولما الحلقة تكتمل بيفتح الذكر اللي بعده. بيشتغل من غير نت.</string>
     <string name="azkar_pos">%1$s من %2$s</string>
     <string name="azkar_done">تمّ، تقبّل الله</string>
     <string name="azkar_again">ابدأ من جديد</string>

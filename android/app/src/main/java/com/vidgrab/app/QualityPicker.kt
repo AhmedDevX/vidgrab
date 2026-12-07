@@ -41,7 +41,7 @@ object QualityPicker {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) }
             val circle = FrameLayout(act).apply {
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL; setColor(0x26FFFFFF); setStroke(px(1).coerceAtLeast(1), 0x59FFFFFF)
+                    shape = GradientDrawable.OVAL; setColor(Ui.surfaceHigh(act)); setStroke(px(1).coerceAtLeast(1), 0x59FFFFFF)
                 }
             }
             circle.addView(ImageView(act).apply {
@@ -67,7 +67,7 @@ object QualityPicker {
         row.background = GradientDrawable().apply {
             cornerRadius = 26 * dp
             if (selected) { setColor(Ui.alpha(Ui.gold(act), 0x33)); setStroke((1.8f * dp).toInt().coerceAtLeast(1), Ui.gold(act)) }
-            else { setColor(0x1AFFFFFF); setStroke((1f * dp).toInt().coerceAtLeast(1), 0x33FFFFFF) }
+            else { setColor(Ui.surfaceFaint(act)); setStroke((1f * dp).toInt().coerceAtLeast(1), Ui.stroke(act)) }
         }
     }
 
@@ -92,10 +92,10 @@ object QualityPicker {
             orientation = LinearLayout.VERTICAL
             setPadding(px(20), px(10), px(20), px(20))
             background = GradientDrawable().apply {
-                cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f); setColor(0xF2241C17.toInt()); setStroke(dp.toInt().coerceAtLeast(1), 0x44FFFFFF)
+                cornerRadii = floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f); setColor(Ui.sheetFill(act)); setStroke(dp.toInt().coerceAtLeast(1), Ui.strokeMid(act))
             }
         }
-        col.addView(View(act).apply { background = GradientDrawable().apply { cornerRadius = 3 * dp; setColor(0x55FFFFFF) } },
+        col.addView(View(act).apply { background = GradientDrawable().apply { cornerRadius = 3 * dp; setColor(Ui.strokeStrong(act)) } },
             LinearLayout.LayoutParams(px(40), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(12) })
         col.addView(TextView(act).apply {
             text = act.getString(R.string.dl_video_as); textSize = 20f; paint.isFakeBoldText = true; setTextColor(0xFFFFFFFF.toInt())
@@ -171,7 +171,7 @@ object QualityPicker {
                 val on = i == qi
                 o.radio.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    if (on) setColor(gold) else { setColor(0); setStroke(px(2), 0x66FFFFFF) }
+                    if (on) setColor(gold) else { setColor(0); setStroke(px(2), Ui.strokePill(act)) }
                 }
                 o.radio.findViewWithTag<View>("tick").visibility = if (on) View.VISIBLE else View.INVISIBLE
             }

@@ -15,7 +15,9 @@ object SaveTarget {
         fun commit() {
             if (values != null) {
                 values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
-                ctx.contentResolver.update(uri, values, null, null)
+                // A commit that updated no row leaves the file pending and invisible; say so instead of "saved".
+                val rows = ctx.contentResolver.update(uri, values, null, null)
+                if (rows <= 0) throw java.io.IOException("commit failed")
             }
         }
         /** Remove a half-written file. */

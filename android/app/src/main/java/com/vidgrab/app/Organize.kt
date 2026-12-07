@@ -65,6 +65,35 @@ object Topics {
 object OrganizeStore {
     private fun p(c: Context) = c.getSharedPreferences("vidgrab_organize", Context.MODE_PRIVATE)
 
+    /** The per-file key prefixes this store keeps: manual topic, short mark, tags/meta, source link, extractor. */
+    private val PREFIXES = listOf("m:", "s:", "t:", "u:", "x:")
+
+    /** Moves everything kept under one file name to its new name. It lives here, next to the keys it knows, so the
+     *  storage shape stays private: a caller that wrote "m:" itself would keep working after a key change here, and
+     *  silently stop matching. A value already stored under the new name belongs to another file and is kept. */
+    fun rename(c: Context, from: String, to: String) {
+        if (from.isBlank() || to.isBlank() || from == to) return
+        val prefs = p(c)
+        val all = prefs.all
+        val e = prefs.edit()
+        for ((key, value) in all) {
+            val prefix = PREFIXES.firstOrNull { key.startsWith(it) } ?: continue
+            if (key != prefix + from) continue
+            val newKey = prefix + to
+            if (!all.containsKey(newKey)) {
+                when (value) {
+                    is String -> e.putString(newKey, value)
+                    is Boolean -> e.putBoolean(newKey, value)
+                    is Int -> e.putInt(newKey, value)
+                    is Long -> e.putLong(newKey, value)
+                    is Set<*> -> e.putStringSet(newKey, value.filterIsInstance<String>().toSet())
+                }
+            }
+            e.remove(key)
+        }
+        e.apply()
+    }
+
     fun rules(c: Context): List<TopicRule> {
         val raw = p(c).getString("rules", null) ?: return Topics.defaults()
         return try {

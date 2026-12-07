@@ -80,6 +80,7 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_glass">Glass</string>
+    <string name="theme_sky">Sky blue</string>
     <string name="language">Language</string>
     <string name="qr_description">QR code with this device\'s public connection identity</string>
 
@@ -375,6 +376,7 @@
     <string name="lock_pin_short">Use at least 4 characters.</string>
     <string name="lock_pin_mismatch">They do not match.</string>
     <string name="lock_wrong">Wrong PIN.</string>
+    <string name="lock_wait">Too many wrong tries. Wait 30 seconds.</string>
     <string name="lock_on_msg">App lock is on.</string>
     <string name="lock_off_msg">App lock is off.</string>
     <string name="lock_locked">WAGHA is locked</string>
@@ -1025,7 +1027,10 @@
     <string name="deeny_hadith_note">Official playlists of Sheikh Al-Shaarawy that explain the Prophet\'s hadiths and counsels. The channel has no larger hadith series; the last button shows all its playlists.</string>
     <string name="deeny_all_channel_lists">All playlists of the official channel</string>
     <string name="deeny_kids_note">Arabic educational cartoons for children. Pick a channel. I chose them from their titles and could not watch them, so please check one before your child does.</string>
-    <string name="azkar_credit">Text taken from Hisn al-Muslim, via the open Adhkar-json collection (github.com/rn0x/Adhkar-json). Tap the ring to count; when it is full the next azkar opens. Works offline.</string>
+    <string name="share_notif_title">WAGHA sharing</string>
+    <string name="share_notif_starting">Starting…</string>
+    <string name="share_notif_files">WAGHA sharing %1$d file(s)</string>
+    <string name="azkar_credit">Text taken from Hisn al-Muslim, via the open Adhkar-json collection (github.com/rn0x/Adhkar-json). Tap anywhere on the page to count; when the ring is full the next dhikr opens. Works offline.</string>
     <string name="azkar_pos">%1$s of %2$s</string>
     <string name="azkar_done">Done, may Allah accept</string>
     <string name="azkar_again">Start again</string>

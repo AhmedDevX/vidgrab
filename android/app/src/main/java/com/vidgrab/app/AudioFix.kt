@@ -56,11 +56,20 @@ object AudioFix {
     }
 
     /** The file to save: [produced] itself when it already has sound and an index, otherwise a repaired copy. */
-    fun repair(ctx: Context, url: String, produced: File, tmpDir: File, infoFile: File?): File {
+    fun repair(
+        ctx: Context, url: String, produced: File, tmpDir: File, infoFile: File?,
+        procId: String? = null, cancelled: () -> Boolean = { false },
+    ): File {
         if (produced.length() <= 0) return produced
         var out = produced
         if (audioTracks(out) == 0) {
-            val audio = fetchAudio(ctx, url, audioId(infoFile), tmpDir)
+            // The extra run for the sound is its own yt-dlp process under its own id, so a cancel can kill it
+            // instead of leaving it downloading in the background.
+            val audio = fetchAudio(ctx, url, audioId(infoFile), tmpDir, procId)
+            if (cancelled()) {
+                try { audio?.delete() } catch (_: Exception) {}
+                return produced
+            }
             if (audio != null) {
                 val merged = File(tmpDir, "wagha-merged.mp4")
                 if (FastDl.mux(out, audio, merged)) {
@@ -71,6 +80,7 @@ object AudioFix {
             }
         }
         // No index: rebuild the same streams into a plain MP4, so the bar can seek instead of snapping back to 0:00.
+        if (cancelled()) return out
         if (audioTracks(out) > 0 && fragmented(out)) {
             val plain = File(tmpDir, "wagha-plain.mp4")
             if (FastDl.mux(out, out, plain)) {
@@ -93,7 +103,7 @@ object AudioFix {
     }
 
     /** One run for the sound alone. Null when it does not produce a file. */
-    private fun fetchAudio(ctx: Context, url: String, id: String, tmpDir: File): File? = try {
+    private fun fetchAudio(ctx: Context, url: String, id: String, tmpDir: File, procId: String? = null): File? = try {
         tmpDir.listFiles()?.filter { it.name.startsWith("wagha-audio") }?.forEach { try { it.delete() } catch (_: Exception) {} }
         val req = YoutubeDLRequest(url)
         Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
@@ -104,7 +114,7 @@ object AudioFix {
         req.addOption("--socket-timeout", "20")
         req.addOption("-f", id)
         req.addOption("-o", tmpDir.absolutePath + "/wagha-audio.%(ext)s")
-        YoutubeDL.getInstance().execute(req, null, null)
+        YoutubeDL.getInstance().execute(req, procId, null)
         tmpDir.listFiles()
             ?.filter { it.name.startsWith("wagha-audio") && it.length() > 0 && !it.name.endsWith(".part") }
             ?.maxByOrNull { it.lastModified() }
