@@ -858,6 +858,7 @@
     <string name="q_classic_mp3">MP3 كلاسيك</string>
     <string name="q_fast_360">سريع (360p)</string>
     <string name="q_high_720">جودة عالية (720p)</string>
+    <string name="q_top_available">أعلى متاح %1$dP</string>
     <string name="more_formats">صيغ أكتر</string>
     <string name="more_all">الكل</string>
     <string name="dl_tab_search">بحث</string>
@@ -1224,4 +1225,5 @@
     <string name="wn_1566_1">أزرار المشغّل بقت بشكل الجلاس: زر تشغيل دهبي في النص، ودايرتين جلاس ترجّع وتقدّم 10 ثواني، وشريط جلاس فيه الوقت اللي فات والوقت الكلي ومؤشر التقدّم. دوس على الفيديو يظهرهم أو يخفيهم، وبيختفوا لوحدهم بعد حوالي 4 ثواني وهو شغّال.</string>
     <string name="wn_1565_1">لو فيديو مش عارف يشتغل في المشغّل، بقى فيه زر «شغّله جوه WAGHA» بيفتح نفس الفيديو في تاب يوتيوب بتاع التطبيق، جوه التطبيق. وزر «افتح على يوتيوب» فضل زي ما هو كآخر اختيار.</string>
     <string name="dl_silent_note">اتحفظ من غير صوت: ملف الصوت في اللينك مش نزل.</string>
+    <string name="dl_lower_quality">نزل %1$dP بدل %2$dP</string>
 </resources>

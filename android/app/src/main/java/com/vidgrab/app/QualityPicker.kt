@@ -74,6 +74,20 @@ object QualityPicker {
     /** One option row of the sheet: icon, title, size (filled in once the link is read), radio circle. */
     private class Opt(val view: LinearLayout, val size: TextView, val radio: FrameLayout)
 
+    /** The second line of one quality row: the size of the exact streams that will be fetched. When the read has
+     *  nothing at that height the row says the tallest height the video does have instead of a bare dash, so a
+     *  quality is never picked as if it would be saved at a height the site does not offer.
+     *  [topAny] is the tallest picture in any codec (0 when unknown: the list itself then decides).
+     *  One definition for every quality list: this sheet and the list on the main screen both call it. */
+    fun rowSizeText(act: android.content.Context, fmts: List<Fmt>, q: Quality, seconds: Long, topAny: Int): String {
+        val pick = SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, seconds)
+        if (pick != null) return pick.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
+        val cap = SizeEstimate.maxHeightOf(q.format)
+        val top = if (topAny > 0) topAny else (fmts.filter { it.hasVideo }.maxOfOrNull { it.height } ?: 0)
+        if (q.audioOnly || cap == null || top <= 0) return "\u2014"
+        return act.getString(R.string.q_top_available, minOf(top, cap))
+    }
+
     fun show(act: Activity, url: String, prefs: SharedPreferences, onStart: (Quality, SubSel?) -> Unit) {
         var info: SubInfo? = null
         var done = false
@@ -224,11 +238,7 @@ object QualityPicker {
             val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@Thread
             val texts = try {
                 val fmts = YtFast.fmts(fi)
-                Array(QUALITIES.size) { i ->
-                    val q = QUALITIES[i]
-                    SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, fi.seconds)
-                        ?.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
-                }
+                Array(QUALITIES.size) { i -> rowSizeText(act, fmts, QUALITIES[i], fi.seconds, fi.topHeight) }
             } catch (_: Exception) { return@Thread }
             sizesFromPlayer.set(true)
             act.runOnUiThread {
@@ -274,8 +284,7 @@ object QualityPicker {
                             if (!sizesFromPlayer.get()) QUALITIES.forEachIndexed { i, q ->
                                 // The size of the exact streams the download will fetch (video + audio added together), with ~.
                                 // When the list has no size for them the row shows a dash, never a made-up number.
-                                sizeTexts[i] = SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, dur)
-                                    ?.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
+                                sizeTexts[i] = rowSizeText(act, fmts, q, dur, 0)
                             }
                         } catch (_: Exception) {}
                     }

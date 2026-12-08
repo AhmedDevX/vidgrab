@@ -66,6 +66,8 @@ class DownloadService : Service() {
         @Volatile var subsNote = ""
         /** Set when a video was saved with no sound: shown with the finished download, never hidden. */
         @Volatile var soundNote = ""
+        /** Set when the saved picture is smaller than the quality that was picked: said with the finished download. */
+        @Volatile var qualityNote = ""
         @Volatile var curPhase = 0
         @Volatile var percent = 0f
         /** Highest percentage shown in the current yt-dlp file pass: an estimated HLS total must not walk the bar back. */
@@ -459,15 +461,15 @@ class DownloadService : Service() {
             }
             if (urls.size > 1) job.batchLabel = ""
             if (ok == 0) throw (lastErr ?: IllegalStateException("No output file produced"))
-            val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + job.subsNote + job.soundNote
+            val summary = if (urls.size == 1) getString(R.string.dl_done_named, lastName) + job.subsNote + job.soundNote + job.qualityNote
             else getString(R.string.dl_done_many, ok, urls.size) +
                 (if (failed > 0) " " + getString(R.string.dl_n_failed, failed) else "")
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
-            if (urls.size == 1 && (job.subsNote.isNotBlank() || job.soundNote.isNotBlank())) {
-                val note = (job.subsNote + job.soundNote).trim()
+            if (urls.size == 1 && (job.subsNote.isNotBlank() || job.soundNote.isNotBlank() || job.qualityNote.isNotBlank())) {
+                val note = (job.subsNote + job.soundNote + job.qualityNote).trim()
                 Handler(Looper.getMainLooper()).post { Toast.makeText(applicationContext, note, Toast.LENGTH_LONG).show() }
             }
-            notifyDone(getString(R.string.dl_complete_title), (if (urls.size == 1) lastName else summary) + job.soundNote)
+            notifyDone(getString(R.string.dl_complete_title), (if (urls.size == 1) lastName else summary) + job.soundNote + job.qualityNote)
         } catch (e: Exception) {
             if (job.cancelled()) {
                 // Stopped by the user: remove the partial files and say so, no error.
@@ -509,6 +511,7 @@ class DownloadService : Service() {
             val format = job.format; val audioOnly = job.audioOnly; val audioFmt = job.audioFmt
             job.subsNote = ""
             job.soundNote = ""
+            job.qualityNote = ""
             // The temp folder is named after the link and format (not the job number), so downloading the same link again
             // after a failure continues the partial files instead of starting from zero.
             // SHA-256 of everything that decides what this folder holds, the subtitle choice included: two links
@@ -586,9 +589,18 @@ class DownloadService : Service() {
             // search. It carries no subtitle list, so a run that has to fetch subtitles keeps the normal read.
             var playerFile: File? = if (subs == null) try {
                 YtFast.cached(url)?.let { i ->
-                    val d = File(cacheDir, "fast").apply { mkdirs() }
-                    d.listFiles()?.sortedByDescending { it.lastModified() }?.drop(13)?.forEach { it.delete() }
-                    File(d, i.id + "-" + i.at + ".json").apply { writeText(YtFast.infoJson(i)) }
+                    // A read that cannot reach the picked height is not handed to yt-dlp either: with only its
+                    // H.264/AAC list, yt-dlp would fetch the same lower stream. A full read can still get the taller
+                    // VP9 or AV1 one, which its own ffmpeg merges.
+                    if (fastTooLow(i, format, audioOnly)) {
+                        DlTiming.mark(job, "fast read not used: h264=" + (i.streams.filter { it.height > 0 }.maxOfOrNull { it.height } ?: 0) +
+                            "p any=" + i.topHeight + "p asked=" + (SizeEstimate.maxHeightOf(format) ?: 0) + "p")
+                        null
+                    } else {
+                        val d = File(cacheDir, "fast").apply { mkdirs() }
+                        d.listFiles()?.sortedByDescending { it.lastModified() }?.drop(13)?.forEach { it.delete() }
+                        File(d, i.id + "-" + i.at + ".json").apply { writeText(YtFast.infoJson(i)) }
+                    }
                 }
             } catch (_: Exception) { null } else null
             var infoFile: File? = playerFile ?: InfoCache.fresh(this, url, fastPref) ?: InfoCache.fresh(this, url, !fastPref)
@@ -793,6 +805,7 @@ class DownloadService : Service() {
             }
             // A cancel that arrived while yt-dlp or the repair was running must not end with a file in Downloads.
             if (job.cancelled()) throw IllegalStateException("cancelled")
+            if (!audioOnly) job.qualityNote = qualityNoteFor(job, produced0, bestKnownHeight(url))
             val produced = shortenName(produced0, tmpDir)
             val savedName = copyToDownloads(produced)
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref)) } catch (_: Exception) {}
@@ -875,6 +888,20 @@ class DownloadService : Service() {
         return youtube && YtFast.videoId(u) != null
     }
 
+    /** True when the fast read's best picture is below the best one the source has for this quality. The fast read
+     *  keeps H.264 and AAC only, so on a video whose 720p, 1080p or 2160p is VP9 or AV1 it can only reach the lower
+     *  H.264 height. That must not decide the download, because the yt-dlp path reads the whole list and its ffmpeg
+     *  merges those streams, so the quality that was picked is still reachable.
+     *  "Best quality" carries no height in its selector, so its target is the tallest the source has; an audio job has
+     *  no picture to compare and is left to the caller's own flag rather than to a missing height. */
+    private fun fastTooLow(info: YtFast.Info, format: String, audioOnly: Boolean): Boolean {
+        if (audioOnly) return false
+        val cap = SizeEstimate.maxHeightOf(format)
+        val target = if (cap == null) info.topHeight else minOf(cap, info.topHeight)
+        val best = info.streams.filter { it.height > 0 }.maxOfOrNull { it.height } ?: 0
+        return best in 1 until target
+    }
+
     private fun pickStreams(info: YtFast.Info, format: String): Pair<YtFast.Stream, YtFast.Stream>? {
         val video = info.streams.filter { it.height > 0 && it.size > 0 }
         val audioAll = info.streams.filter { it.height <= 0 && it.size > 0 }
@@ -908,6 +935,10 @@ class DownloadService : Service() {
         val info = try { YtFast.cached(url) ?: YtFast.info(url) } catch (_: Exception) { null }
         if (info == null) {
             DlTiming.mark(job, "fastdl no-read")
+            return null
+        }
+        if (fastTooLow(info, job.format, job.audioOnly)) {
+            DlTiming.mark(job, "fastdl skipped: any=" + info.topHeight + "p asked=" + (SizeEstimate.maxHeightOf(job.format) ?: 0) + "p")
             return null
         }
         val pair = pickStreams(info, job.format)
@@ -1195,6 +1226,43 @@ class DownloadService : Service() {
             else -> R.string.subs_fail_generic
         }
     }
+
+    /** The height of the picture in [f] as it plays, in the same scale the quality heights use: the frame's own
+     *  height, or the width when a 90 or 270 degree rotation turns the frame upright. 0 when unreadable. */
+    private fun videoHeight(f: File): Int {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(f.absolutePath)
+            val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val turn = ((rot % 360) + 360) % 360
+            when {
+                w <= 0 || h <= 0 -> 0
+                turn == 90 || turn == 270 -> w
+                else -> h
+            }
+        } catch (_: Throwable) {
+            0
+        } finally {
+            try { r.release() } catch (_: Throwable) {}
+        }
+    }
+
+    /** Says so when the saved picture is smaller than the quality that was picked, so a download never ends below the
+     *  choice without a word. "Best quality" has no height in its selector, so its target is the tallest picture the
+     *  source was seen to have ([bestKnown], 0 when no read said). Empty when the file matches, or when nothing tells. */
+    private fun qualityNoteFor(job: Job, f: File, bestKnown: Int): String {
+        val target = SizeEstimate.maxHeightOf(job.format) ?: bestKnown
+        if (target <= 0) return ""
+        val h = videoHeight(f)
+        if (h <= 0 || h >= target) return ""
+        DlTiming.mark(job, "saved height=" + h + "p asked=" + target + "p")
+        return " " + getString(R.string.dl_lower_quality, h, target)
+    }
+
+    /** The tallest picture this link is known to have, from a read that is still fresh. 0 when nothing says. */
+    private fun bestKnownHeight(url: String): Int = try { YtFast.cached(url)?.topHeight ?: 0 } catch (_: Throwable) { 0 }
 
     private fun copyToDownloads(file: File): String {
         val name = FileNames.limit(file.name)

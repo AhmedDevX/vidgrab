@@ -858,6 +858,7 @@
     <string name="q_classic_mp3">Classic MP3</string>
     <string name="q_fast_360">Fast (360p)</string>
     <string name="q_high_720">High quality (720p)</string>
+    <string name="q_top_available">top available %1$dP</string>
     <string name="more_formats">More formats</string>
     <string name="more_all">All</string>
     <string name="dl_tab_search">Search</string>
@@ -1224,4 +1225,5 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="wn_1566_1">The player\'s controls are now WAGHA\'s own glass controls: a gold play button in the middle, two glass circles for 10 seconds back and forward, and a glass bar with the elapsed time, the total time and the seek bar. Tap the video to show or hide them, and they hide by themselves after about four seconds while it plays.</string>
     <string name="wn_1565_1">If a video cannot play in the player, WAGHA now offers Watch in WAGHA: the same video opens in the app\'s own YouTube tab, inside the app. Open on YouTube stays as the last option.</string>
     <string name="dl_silent_note">Saved without sound: the audio stream of this link could not be fetched.</string>
+    <string name="dl_lower_quality">saved at %1$dP instead of %2$dP</string>
 </resources>

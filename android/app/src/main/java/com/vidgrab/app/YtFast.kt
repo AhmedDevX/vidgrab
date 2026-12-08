@@ -59,6 +59,10 @@ object YtFast {
         val ua: String,
         val note: String,
         val at: Long,
+        /** The tallest picture the video has in any codec, including the VP9 and AV1 streams this read leaves out.
+         *  It is what the video really offers, so a download can tell "the site has nothing taller" apart from
+         *  "the streams kept here are not tall enough" and let the yt-dlp path reach the taller one. */
+        val topHeight: Int = 0,
     )
 
     /** A player client: name, X-YouTube-Client-Name/Version and the context object sent in the body. */
@@ -252,6 +256,7 @@ object YtFast {
         val vd = j.optJSONObject("videoDetails")
         val out = ArrayList<Stream>()
         var maxHeight = 0
+        var topAny = 0
         for (f in formats) {
             val mime = f.optString("mimeType", "")
             val url = f.optString("url", "")
@@ -262,6 +267,9 @@ object YtFast {
             val isAudio = mime.startsWith("audio/")
             if (!isVideo && !isAudio) continue
             if (isVideo) {
+                // Recorded before the codec filter: a 720p or 1080p picture that only exists in VP9 or AV1 still
+                // counts as what the video offers, and the download path that can merge it must know it is there.
+                if (h > topAny) topAny = h
                 if (!mime.startsWith("video/mp4") || !codec.startsWith("avc1")) continue
                 // A stream that already carries sound (the old 360p/720p single files) is left out on purpose: mixing
                 // "with sound" and "without sound" entries would let the size sum count the audio twice.
@@ -305,6 +313,7 @@ object YtFast {
             ua = ua,
             note = note,
             at = System.currentTimeMillis(),
+            topHeight = topAny,
         )
         memo[id] = info
         return info

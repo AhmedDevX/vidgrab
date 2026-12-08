@@ -2374,7 +2374,7 @@ class MainActivity : AppCompatActivity() {
             val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@launch
             val fmts = try { YtFast.fmts(fi) } catch (_: Exception) { return@launch }
             sizesFromPlayer.set(true)
-            withContext(Dispatchers.Main) { if (!isFinishing && my == infoSeq) applySizes(fmts, fi.seconds) }
+            withContext(Dispatchers.Main) { if (!isFinishing && my == infoSeq) applySizes(fmts, fi.seconds, topAny = fi.topHeight) }
         }
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -2430,13 +2430,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Put an estimated size next to each quality (null formats = clear). */
-    fun applySizes(fmts: List<Fmt>?, durationSec: Long, loading: Boolean = false) {
+    /** Put an estimated size next to each quality (null formats = clear). [topAny] is the tallest picture the link
+     *  has in any codec, so a row says the height the video does have instead of a dash when the only stream at that
+     *  height is one the fast read leaves out. The row text itself comes from one place, shared with the sheet. */
+    fun applySizes(fmts: List<Fmt>?, durationSec: Long, loading: Boolean = false, topAny: Int = 0) {
         QUALITIES.forEachIndexed { i, q ->
             qualityRows.getOrNull(i)?.setSize(when {
                 fmts == null -> if (loading) "\u2026" else null
-                else -> SizeEstimate.pickFor(fmts, q.format, q.audioOnly, q.audioFormat, durationSec)
-                    ?.bytes?.let { SizeEstimate.format(it) } ?: "\u2014"
+                else -> QualityPicker.rowSizeText(this, fmts, q, durationSec, topAny)
             })
         }
     }
