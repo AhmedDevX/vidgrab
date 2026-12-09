@@ -1747,12 +1747,25 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val byUri = items.associateBy { it.uri.toString() }
         val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
         val sortKey = "plsort_" + cur.name
-        val sortMode = sp.getString(sortKey, "custom") ?: "custom"
+        // "My order" is gone from this sheet: the stored order is insertion order, so a song he had just added sat at
+        // the bottom. Date added replaces it, newest first, and a playlist still holding the old "custom" value falls
+        // through to the same default.
+        val storedSort = sp.getString(sortKey, "new") ?: "new"
+        // A playlist still holding "custom", or anything else this build does not know, reads as the default, so the
+        // menu ticks the option the list is actually showing and the first tap on it does what the label says.
+        val sortMode = if (storedSort in setOf("new", "old", "az", "size")) storedSort else "new"
         val inOrder = cur.items.mapNotNull { byUri[it] }
+        // When it was put in THIS playlist, not when the file appeared on the phone. A song added before this build
+        // has no stored moment: its place in the stored list stands in for one, and since that number is far smaller
+        // than any real timestamp, old songs keep the order he already sees and newly added ones sort above them.
+        val rank = HashMap<String, Long>()
+        inOrder.forEachIndexed { i, s -> rank[s.uri.toString()] = cur.added[s.uri.toString()] ?: i.toLong() }
+        fun rankOf(s: LibItem) = rank[s.uri.toString()] ?: 0L
         val songs = when (sortMode) {
             "az" -> inOrder.sortedBy { it.name.lowercase() }
             "size" -> inOrder.sortedByDescending { it.size }
-            else -> inOrder
+            "old" -> inOrder.sortedBy { rankOf(it) }
+            else -> inOrder.sortedByDescending { rankOf(it) }
         }
         shownNow = songs
         val head = LinearLayout(context).apply {
@@ -1789,7 +1802,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 GlassMenu.show(context, context.getString(R.string.pl_sort), listOf(
                     GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_az), false, sortMode == "az") { pick("az") },
                     GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_size), false, sortMode == "size") { pick("size") },
-                    GlassMenu.Entry(R.drawable.ic_order, context.getString(R.string.pl_sort_custom), false, sortMode == "custom") { pick("custom") },
+                    // Date added, in place of "my order": newest first by default, and picking it again flips the
+                    // direction, so the song he added last is the one he sees first.
+                    GlassMenu.Entry(R.drawable.ic_order,
+                        context.getString(if (sortMode == "old") R.string.pl_sort_date_old else R.string.pl_sort_date_new),
+                        false, sortMode == "new" || sortMode == "old") { pick(if (sortMode == "new") "old" else "new") },
                 ))
             }
             Press.apply(this, true)

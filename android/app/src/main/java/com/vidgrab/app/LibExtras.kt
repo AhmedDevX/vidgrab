@@ -43,7 +43,9 @@ object Favs {
  *  Same locking/commit rule as [Favs]. Bulk adds go through [addMany] (one read, one write);
  *  callers adding a whole package song-by-song should collect the addresses and call it once. */
 object Playlists {
-    class Pl(val name: String, val items: List<String>)
+    /** [added] holds, per file address, the moment it was put in this playlist (epoch milliseconds). A playlist saved by an
+     *  older build has none: those keep their stored position as the order, so nothing reshuffles on first open. */
+    class Pl(val name: String, val items: List<String>, val added: Map<String, Long> = emptyMap())
     private const val KEY = "playlists_json"
     /** Where an unparseable playlists value is preserved before anything may overwrite it. */
     private const val BACKUP_KEY = "playlists_json_unreadable_backup"
@@ -68,7 +70,10 @@ object Playlists {
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
                 val items = o.optJSONArray("i")
-                Pl(o.getString("n"), if (items == null) emptyList() else (0 until items.length()).map { items.getString(it) })
+                val addedObj = o.optJSONObject("a")
+                val added = HashMap<String, Long>()
+                if (addedObj != null) for (k in addedObj.keys()) added[k] = addedObj.optLong(k, 0L)
+                Pl(o.getString("n"), if (items == null) emptyList() else (0 until items.length()).map { items.getString(it) }, added)
             }
         } catch (_: Exception) {
             stashUnreadable(c, raw)
@@ -83,7 +88,11 @@ object Playlists {
                 try { JSONArray(raw) } catch (_: Exception) { stashUnreadable(c, raw) }
             }
             val a = JSONArray()
-            list.forEach { pl -> a.put(JSONObject().put("n", pl.name).put("i", JSONArray(pl.items))) }
+            list.forEach { pl ->
+                val added = JSONObject()
+                pl.added.forEach { (k, v) -> if (k in pl.items) added.put(k, v) }
+                a.put(JSONObject().put("n", pl.name).put("i", JSONArray(pl.items)).put("a", added))
+            }
             p(c).edit().putString(KEY, a.toString()).commit()
         }
     }
@@ -108,7 +117,9 @@ object Playlists {
         val all = load(c)
         val pl = all.firstOrNull { it.name == name } ?: return@synchronized false
         if (uri.toString() in pl.items) return@synchronized false
-        save(c, all.map { if (it.name == name) Pl(it.name, it.items + uri.toString()) else it })
+        // Never tie: a song added in the same millisecond as the one before it still has to sort above it.
+        val stamp = maxOf(System.currentTimeMillis(), (pl.added.values.maxOrNull() ?: 0L) + 1)
+        save(c, all.map { if (it.name == name) Pl(it.name, it.items + uri.toString(), it.added + (uri.toString() to stamp)) else it })
         true
     }
 
@@ -119,17 +130,21 @@ object Playlists {
         val have = pl.items.toHashSet()
         val fresh = uris.map { it.toString() }.filter { have.add(it) }
         if (fresh.isEmpty()) return@synchronized 0
-        save(c, all.map { if (it.name == name) Pl(it.name, it.items + fresh) else it })
+        // One stamp per song, climbing in the order they were added, so an import of a whole album keeps its order
+        // and its last song is the newest. A shared value would tie and leave the first song on top.
+        val base = maxOf(System.currentTimeMillis(), (pl.added.values.maxOrNull() ?: 0L) + 1)
+        val stamps = fresh.mapIndexed { i, u -> u to (base + i) }.toMap()
+        save(c, all.map { if (it.name == name) Pl(it.name, it.items + fresh, it.added + stamps) else it })
         fresh.size
     }
 
     /** Replaces the song list of one playlist (used by Manage songs: reorder and remove). */
     fun setOrder(c: Context, name: String, items: List<String>) {
-        synchronized(lock) { save(c, load(c).map { if (it.name == name) Pl(it.name, items) else it }) }
+        synchronized(lock) { save(c, load(c).map { if (it.name == name) Pl(it.name, items, it.added.filterKeys { k -> k in items }) else it }) }
     }
 
     fun remove(c: Context, name: String, uri: Uri) {
-        synchronized(lock) { save(c, load(c).map { if (it.name == name) Pl(it.name, it.items.filter { x -> x != uri.toString() }) else it }) }
+        synchronized(lock) { save(c, load(c).map { if (it.name == name) Pl(it.name, it.items.filter { x -> x != uri.toString() }, it.added - uri.toString()) else it }) }
     }
 
     fun contains(c: Context, name: String, uri: Uri) = load(c).firstOrNull { it.name == name }?.items?.contains(uri.toString()) == true

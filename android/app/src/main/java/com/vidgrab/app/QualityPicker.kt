@@ -11,7 +11,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 
@@ -88,13 +87,12 @@ object QualityPicker {
         return act.getString(R.string.q_top_available, minOf(top, cap))
     }
 
-    fun show(act: Activity, url: String, prefs: SharedPreferences, onStart: (Quality, SubSel?) -> Unit) {
+    fun show(act: Activity, url: String, prefs: SharedPreferences, onStart: (Quality, SubSel?, Boolean) -> Unit) {
         var info: SubInfo? = null
         var done = false
         var sel: SubSel? = null
         var refresh: () -> Unit = {}
         var qi = prefs.getInt("last_q", 2).coerceIn(0, QUALITIES.size - 1)
-        var pending: (() -> Unit)? = null
         var alive = true
         val dp = act.resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
@@ -209,12 +207,16 @@ object QualityPicker {
             setOnClickListener {
                 alive = false
                 val q = QUALITIES[qi]
-                val start = { onStart(q, if (q.audioOnly) null else sel) }
-                // Audio waits for the link read too: starting at once made the download read the same link a second time, in parallel.
-                if (done) start() else {
-                    Toast.makeText(act, act.getString(R.string.subs_preparing), Toast.LENGTH_LONG).show()
-                    pending = start
-                }
+                // Start the download now, whether or not this sheet has finished its own read: the row has to
+                // appear at the tap, not after an extraction. The read below still fills the size rows and the
+                // subtitle list, and the service reuses it when it is there. When no subtitle was picked and
+                // subtitles are saved automatically, the service makes that choice from the read it needs anyway.
+                // Only when this sheet has not concluded the subtitle question itself: if its read finished and he
+                // picked no subtitles, that choice stands. Tapped before the read ends, it takes the same choice the
+                // sheet would have made, whether that is the automatic target language or the always-save rule.
+                val auto = !q.audioOnly && !done && sel == null &&
+                    (prefs.getBoolean("sub_auto", true) || prefs.getBoolean("sub_save_always", true))
+                onStart(q, if (q.audioOnly) null else sel, auto)
                 dlg.dismiss()
             }
         }
@@ -302,7 +304,6 @@ object QualityPicker {
                     sizeTexts.forEachIndexed { i, t -> opts[i]?.size?.text = t?.replace(' ', '\u00A0') ?: "" }
                     refresh()
                 }
-                pending?.invoke(); pending = null
             }
         }.start()
     }

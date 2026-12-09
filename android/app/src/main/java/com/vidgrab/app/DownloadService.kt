@@ -40,6 +40,9 @@ class DownloadService : Service() {
         const val EXTRA_SUB_KIND = "subKind"
         const val EXTRA_SUB_LANG = "subLang"
         const val EXTRA_SUB_SAVE = "subSave"   // 0 embed in the video, 1 separate .srt file, 2 both
+        /** The picker started the download before its own read finished: the subtitles are chosen here, from the
+         *  read the download needs anyway, instead of holding the download back until the sheet knows. */
+        const val EXTRA_SUBS_AUTO = "subsAuto"
         const val ACTION_CANCEL = "com.vidgrab.app.CANCEL_DOWNLOAD"
         /** Cancels one download (EXTRA_JOB_ID) and deletes its partial files. */
         const val ACTION_CANCEL_ONE = "com.vidgrab.app.CANCEL_ONE_DOWNLOAD"
@@ -59,6 +62,8 @@ class DownloadService : Service() {
         val userAgent: String?, val cookie: String?, val referer: String?,
         /** Set for a subtitles-only job: the video file the .srt files belong to. */
         val subsFor: String? = null,
+        /** Choose the subtitle language inside the service (the picker started before its read finished). */
+        val subsAuto: Boolean = false,
     ) {
         @Volatile var batchLabel = ""
         @Volatile var forcedName: String? = null
@@ -213,8 +218,9 @@ class DownloadService : Service() {
         val referer = intent.getStringExtra(EXTRA_REFERER)
         val names = intent.getStringArrayExtra(EXTRA_NAMES)
         val subsFor = intent.getStringExtra(EXTRA_SUBS_FOR)?.takeIf { it.isNotBlank() }
+        val subsAuto = intent.getBooleanExtra(EXTRA_SUBS_AUTO, false)
         val jobs = urls.mapIndexed { i, u ->
-            Job(nextId.getAndIncrement(), gen, listOf(u), u, format, audioOnly, audioFmt, subs, subSave, direct, ua, cookie, referer, subsFor)
+            Job(nextId.getAndIncrement(), gen, listOf(u), u, format, audioOnly, audioFmt, subs, subSave, direct, ua, cookie, referer, subsFor, subsAuto)
                 .also { j -> if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] "; if (direct) j.forcedName = names?.getOrNull(i) }
         }
         synchronized(lock) { pending.addAll(jobs) }
@@ -444,6 +450,13 @@ class DownloadService : Service() {
             Engine.ensureInit(this)
             if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
             job.nightlyTried = false
+            // Started before the picker's read finished: the subtitle choice is made here, from the same read the
+            // download needs anyway, so nothing waits on the sheet.
+            val autoSubs = if (job.subsAuto && job.subs == null && !job.audioOnly) {
+                job.detail = getString(R.string.dl_detail_reading)
+                publish()
+                resolveAutoSubs(job.url)
+            } else null
             var ok = 0
             var failed = 0
             var lastName = ""
@@ -451,7 +464,7 @@ class DownloadService : Service() {
             for ((i, u) in urls.withIndex()) {
                 if (urls.size > 1) job.batchLabel = "[${i + 1}/${urls.size}] "
                 try {
-                    lastName = downloadOne(job, u, if (urls.size == 1) job.subs else null)
+                    lastName = downloadOne(job, u, if (urls.size == 1) (autoSubs ?: job.subs) else null)
                     ok++
                 } catch (e: Exception) {
                     if (job.cancelled() || urls.size == 1) throw e
@@ -484,6 +497,49 @@ class DownloadService : Service() {
                 ProgressBus.post(ProgressBus.State(false, 0f, "", error = msg, reason = reason))
                 notifyDone(getString(R.string.dl_failed_title), reason)
             }
+        }
+    }
+
+
+    /** The subtitle choice the picker would have made, made here instead: a saved read of this link is used as it is,
+     *  otherwise the link is read once and saved for the download itself, so this never costs a second extraction. */
+    private fun resolveAutoSubs(url: String): SubSel? {
+        return try {
+            fun lineOf(t: String) = t.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+            fun parseOf(line: String?): SubInfo? = try {
+                line?.let { Subs.parse(org.json.JSONObject(it)) }
+            } catch (_: Exception) { null }
+            val fast = Engine.fastModeEnabled(this)
+            // A cached entry can be a moment old or half written by the sheet's own read: anything that does not
+            // parse is dropped and the link read again, never a silent "no subtitles".
+            var line = try { InfoCache.fresh(this, url, fast)?.readText()?.let { lineOf(it) } } catch (_: Exception) { null }
+            var info = parseOf(line)
+            if (info == null) {
+                if (line != null) InfoCache.drop(this, url)
+                Engine.ensureInit(this)
+                if (Engine.ready) {
+                    fun read(f: Boolean): String {
+                        val req = YoutubeDLRequest(url)
+                        Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
+                        Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
+                        if (f) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+                        req.addOption("--no-playlist")
+                        req.addOption("--dump-json")
+                        return YoutubeDL.getInstance().execute(req, null, null).out
+                    }
+                    var usedFast = fast
+                    val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
+                    line = lineOf(raw)
+                    if (line != null) InfoCache.save(this, url, line, usedFast)
+                    info = parseOf(line)
+                }
+            }
+            info ?: return null
+            val p = getSharedPreferences("vidgrab_settings", MODE_PRIVATE)
+            Subs.autoChoice(info, p.getBoolean("sub_auto", true), p.getString("sub_lang", "ar") ?: "ar",
+                p.getBoolean("sub_allow_auto", true), p.getBoolean("sub_save_always", true))
+        } catch (_: Exception) {
+            null
         }
     }
 

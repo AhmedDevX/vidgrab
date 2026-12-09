@@ -73,6 +73,9 @@ class MainActivity : AppCompatActivity() {
         private const val WALLET_APP_PACKAGE = "com.orange.mobinilandme"
         /** Rabt repo and releases (the repo is named "rapt"). If empty, the Rabt button opens the GitHub profile. */
         private const val RABT_URL = "https://github.com/AhmedDevX/rapt/releases/latest"
+        /** How long the fast player read may run before the app stops waiting for it and lets the yt-dlp numbers
+         *  fill the rows, which is the old path. */
+        private const val FAST_READ_LIMIT_MS = 5000L
     }
 
     private val urlRegex = Regex("https?://\\S+")
@@ -1994,6 +1997,15 @@ class MainActivity : AppCompatActivity() {
         urlInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable?) {
                 block.visibility = if (e.isNullOrBlank()) View.VISIBLE else View.GONE
+                // Typing or pasting a different link drops the read that is running and the sheet it would have
+                // opened on its own: an old answer must never arrive over a link he has already changed. The read
+                // itself keeps running on its thread, but its result is dropped by the infoSeq check before it can
+                // touch the screen, including the bounded fallback that opens the sheet.
+                val pending = fetchUrl
+                if (pending != null && urlRegex.find(e?.toString().orEmpty())?.value != pending) {
+                    infoSeq++
+                    fetchUrl = null
+                }
             }
             override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
@@ -2340,6 +2352,9 @@ class MainActivity : AppCompatActivity() {
      *  now in the box: every result carries the number it started with and is dropped when that number moved. */
     private var infoSeq = 0
 
+    /** The link the read in flight is for, so typing a different one cancels it and the sheet it would open. */
+    private var fetchUrl: String? = null
+
     /** Run [block] now, or as soon as the app lock is gone: no dialog may sit on top of the lock screen. */
     private fun whenUnlocked(block: () -> Unit) {
         if (!AppLock.locked()) { block(); return }
@@ -2354,6 +2369,7 @@ class MainActivity : AppCompatActivity() {
         // Nothing is read behind the lock screen.
         if (AppLock.locked()) return
         val my = ++infoSeq
+        fetchUrl = url
         qualityChosen = false; updateDownloadButton()
         directUrl = null
         playlistUrl = null
@@ -2368,15 +2384,53 @@ class MainActivity : AppCompatActivity() {
         infoText.text = getString(R.string.fetching)
         applySizes(null, 0, loading = true)
         // Sizes from YouTube's own player answer first: exact bytes in one small request, without starting yt-dlp.
-        // The full read below still runs, for the subtitle list, and only fills the sizes if this one came back empty.
-        val sizesFromPlayer = java.util.concurrent.atomic.AtomicBoolean(false)
+        // The full read below still runs, for the subtitle list, and it fills the sizes only when this read came back
+        // empty. The sheet opens on this read, because these are the numbers it shows: waiting for the yt-dlp read
+        // first put its whole extraction in front of the quality choice.
+        //
+        // The rows are written exactly once, by the read the old flow would have shown them from: this one when it
+        // succeeds, the yt-dlp read when it does not. Nothing rewrites them later, so a list he has opened and a
+        // quality he has picked cannot change under his hand.
+        val sizesApplied = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sheetOpened = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fastReadDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun openSheet() {
+            if (sheetOpened.compareAndSet(false, true)) showQualityPicker()
+        }
         lifecycleScope.launch(Dispatchers.IO) {
-            val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@launch
-            val fmts = try { YtFast.fmts(fi) } catch (_: Exception) { return@launch }
-            sizesFromPlayer.set(true)
-            withContext(Dispatchers.Main) { if (!isFinishing && my == infoSeq) applySizes(fmts, fi.seconds, topAny = fi.topHeight) }
+            // Really bounded: the read runs on its own thread and this waits FAST_READ_LIMIT_MS for it, because the
+            // HTTP calls inside it cannot be interrupted. A late answer is dropped, not killed.
+            try {
+                val fut = java.util.concurrent.CompletableFuture<YtFast.Info?>()
+                Thread {
+                    fut.complete(try { YtFast.info(url) } catch (_: Throwable) { null })
+                }.apply { isDaemon = true; name = "fast-info"; start() }
+                val fi = try { fut.get(FAST_READ_LIMIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    catch (_: Exception) { null }
+                val fmts = if (fi != null) try { YtFast.fmts(fi) } catch (_: Exception) { null } else null
+                if (fi == null || fmts == null) return@launch
+                withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed || my != infoSeq) return@withContext
+                    if (sizesApplied.compareAndSet(false, true)) {
+                        applySizes(fmts, fi.seconds, topAny = fi.topHeight)
+                        // The same title and duration the yt-dlp line prints below, so the header and an open sheet
+                        // agree instead of leaving "fetching" over a list he can already use.
+                        if (fi.title.isNotBlank()) {
+                            infoText.text = if (fi.seconds > 0) "${fi.title} - ${fi.seconds / 60} min" else fi.title
+                        }
+                    }
+                    openSheet()
+                }
+            } finally {
+                // Set only once the rows are written and the sheet asked for, so the yt-dlp side can never conclude
+                // this read is finished while its sizes are still on their way to the screen. A cancelled scope
+                // clears it too, so the other side never waits on a read that will not come back.
+                fastReadDone.set(true)
+            }
         }
         lifecycleScope.launch {
+            var ytFmts: List<Fmt>? = null
+            var ytDur = 0L
             val result = withContext(Dispatchers.IO) {
                 Engine.ensureInit(this@MainActivity)
                 if (!Engine.ready) return@withContext "Engine failed to start: ${Engine.error}"
@@ -2393,20 +2447,42 @@ class MainActivity : AppCompatActivity() {
                     }
                     val fast = Engine.fastModeEnabled(this@MainActivity)
                     var usedFast = fast
-                    val raw = try { readInfo(fast) } catch (e: Exception) { if (fast) { usedFast = false; readInfo(false) } else throw e }
-                    val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
-                        ?: throw IllegalStateException("No video information")
-                    val json = org.json.JSONObject(line)
-                    InfoCache.save(this@MainActivity, url, line, usedFast)
+                    // A read of this link from the last few hours, from this screen or another one, is used as it is
+                    // instead of starting yt-dlp again. Same mode only: the stream links inside belong to the client
+                    // that read them, which is why InfoCache refuses the other mode in the first place, and rows built
+                    // from the other mode's list would be clipped to H.264 with no note.
+                    val cached = InfoCache.fresh(this@MainActivity, url, fast)
+                    // An entry that no longer parses is dropped and the link read again, instead of failing this link
+                    // until the entry ages out four hours later.
+                    val cachedJson = cached?.let { f ->
+                        try {
+                            val t = f.readText()
+                            val l = t.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+                                ?: throw IllegalStateException("no json")
+                            org.json.JSONObject(l)
+                        } catch (_: Exception) {
+                            InfoCache.drop(this@MainActivity, url)
+                            null
+                        }
+                    }
+                    val json = cachedJson ?: run {
+                        val raw = try { readInfo(fast) } catch (e: Exception) { if (fast) { usedFast = false; readInfo(false) } else throw e }
+                        val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
+                            ?: throw IllegalStateException("No video information")
+                        InfoCache.save(this@MainActivity, url, line, usedFast)
+                        org.json.JSONObject(line)
+                    }
                     val dur = json.optDouble("duration", 0.0).let { if (it.isNaN()) 0L else it.toLong() }
                     val mins = if (dur > 0) " - ${dur / 60} min" else ""
                     val arr = json.optJSONArray("formats")
                     val fmts = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map { SizeEstimate.fromJson(it) }
                     val subs = try { Subs.parse(json) } catch (_: Exception) { null }
-                    runOnUiThread { if (my == infoSeq) { if (!sizesFromPlayer.get()) applySizes(fmts, dur); onSubInfo(subs) } }
+                    runOnUiThread { if (my == infoSeq) onSubInfo(subs) }
+                    ytFmts = fmts; ytDur = dur
                     "${json.optString("title", "")}$mins"
                 } catch (e: Exception) {
-                    runOnUiThread { if (my == infoSeq) applySizes(null, 0) }
+                    // Never wipe rows he is already looking at in a sheet the fast read opened.
+                    runOnUiThread { if (my == infoSeq && !sheetOpened.get()) applySizes(null, 0) }
                     // yt-dlp has no extractor: maybe a plain direct file link.
                     val direct = DirectFetch.probe(url)
                     if (direct != null) {
@@ -2425,8 +2501,19 @@ class MainActivity : AppCompatActivity() {
             // The sheet can now be asked for without a tap (a shared or copied link), so he may have left the screen
             // while the link was being read: never show a dialog over an activity that is going away.
             if (isFinishing || isDestroyed || my != infoSeq) return@launch
-            infoText.text = result
-            if (!result.startsWith("Could not") && !result.startsWith("Engine failed")) showQualityPicker()
+            val ok = !result.startsWith("Could not") && !result.startsWith("Engine failed")
+            // A sheet already open on the fast read's title must not have that title replaced by an error about a
+            // read he no longer needs.
+            if (ok || !sheetOpened.get()) infoText.text = result
+            if (!ok) return@launch
+            // These numbers are only the sheet's when the fast read produced nothing, so wait for that read to
+            // conclude first: it is bounded by FAST_READ_LIMIT_MS, and this loop is bounded on top of it.
+            val until = System.currentTimeMillis() + FAST_READ_LIMIT_MS + 1000
+            while (!fastReadDone.get() && System.currentTimeMillis() < until) kotlinx.coroutines.delay(50)
+            if (isFinishing || isDestroyed || my != infoSeq) return@launch
+            val f = ytFmts
+            if (f != null && sizesApplied.compareAndSet(false, true)) applySizes(f, ytDur)
+            openSheet()
         }
     }
 
@@ -2550,9 +2637,7 @@ class MainActivity : AppCompatActivity() {
         if (isPlaylistUrl(url) || looksLikeFileLink(url)) return
         if (!autoOpened.add(url)) return
         if (autoOpened.size > 20) autoOpened.remove(autoOpened.first())
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (urlRegex.find(urlInput.text.toString())?.value == url) fetchInfo()
-        }, 300L)
+        fetchInfo()
     }
 
     /** A link that ends at a media file: the direct save path takes it, so there is no quality to choose. */
@@ -2582,7 +2667,8 @@ class MainActivity : AppCompatActivity() {
         if (urls.size == 1) askIfAlready(urls[0], go) else go()
     }
 
-    private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean, sub: SubSel? = null) {
+    private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean, sub: SubSel? = null,
+                                 autoSubs: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -2596,6 +2682,7 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(DownloadService.EXTRA_AUDIO_ONLY, quality.audioOnly)
                 .putExtra(DownloadService.EXTRA_AUDIO_FORMAT, quality.audioFormat)
                 .putExtra(DownloadService.EXTRA_DIRECT, direct)
+                .putExtra(DownloadService.EXTRA_SUBS_AUTO, autoSubs)
                 .apply {
                     if (sub != null) {
                         putExtra(DownloadService.EXTRA_SUB_KIND, sub.kind.name)
@@ -2633,8 +2720,8 @@ class MainActivity : AppCompatActivity() {
     /** From the YouTube tab: pick a quality (video sizes and both audio formats), then download. */
     private fun showDownloadPicker(url: String) {
         val open = {
-            QualityPicker.show(this, url, prefs) { q, sub ->
-                startDownloadFor(arrayOf(url), q, false, sub)
+            QualityPicker.show(this, url, prefs) { q, sub, auto ->
+                startDownloadFor(arrayOf(url), q, false, sub, auto)
                 toast(getString(R.string.download_starting))
             }
         }

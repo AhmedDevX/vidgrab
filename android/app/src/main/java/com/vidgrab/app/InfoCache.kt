@@ -46,11 +46,13 @@ object InfoCache {
                 d.listFiles()?.filter { it.name.endsWith(".json") && it.name != mine }
                     ?.sortedByDescending { it.lastModified() }?.drop(KEEP - 1)
                     ?.forEach { f -> f.delete(); File(d, f.name + ".mode").delete() }
-                // Mode first, then JSON: fresh() keys off the JSON file, so a kill between
-                // the two leaves old JSON with a new mode only when the mode actually
-                // changed, and fresh() then rejects it and the link is read again.
-                writeAtomic(modeFile(ctx, url), if (fast) "fast" else "normal")
+                // No mode, then the JSON, then the mode. That order is safe in every window: a kill before the JSON
+                // write leaves the old JSON with no mode, a kill after it leaves the new JSON with no mode, and
+                // fresh() trusts nothing without a mode. Writing the mode first left a window where old normal JSON
+                // sat under a new "fast" mode and fresh(fast = true) accepted it.
+                try { modeFile(ctx, url).delete() } catch (_: Exception) {}
                 writeAtomic(fileFor(ctx, url), json)
+                writeAtomic(modeFile(ctx, url), if (fast) "fast" else "normal")
             } catch (_: Exception) {}
         }
     }
@@ -63,8 +65,9 @@ object InfoCache {
         if (!f.isFile || f.length() == 0L) return@synchronized null
         val mode = try { modeFile(ctx, url).readText().trim() } catch (_: Exception) { "" }
         val want = if (fast) "fast" else "normal"
-        if (mode.isNotEmpty() && mode != want) return@synchronized null
-        if (mode.isEmpty() && fast) return@synchronized null
+        // A missing or unknown mode means the entry was interrupted mid-write: never trusted, whichever mode is
+        // asked for. The link is read once more and the cache is written again.
+        if (mode != want) return@synchronized null
         if (System.currentTimeMillis() - f.lastModified() < MAX_AGE_MS) f else null
     }
 

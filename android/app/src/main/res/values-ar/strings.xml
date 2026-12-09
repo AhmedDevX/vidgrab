@@ -609,6 +609,8 @@
     <string name="pl_sort_az">الاسم، أ إلى ي</string>
     <string name="pl_sort_size">الحجم، الأكبر أولاً</string>
     <string name="pl_sort_custom">ترتيبي</string>
+    <string name="pl_sort_date_new">تاريخ الإضافة، الأحدث أولاً</string>
+    <string name="pl_sort_date_old">تاريخ الإضافة، الأقدم أولاً</string>
     <string name="pl_add_song">إضافة أغاني</string>
     <string name="pl_manage">إدارة الأغاني</string>
     <string name="pl_manage_hint">اسحب المقبض لتغيير الترتيب. اضغط على علامة X لحذف أغنية من القايمة.</string>

@@ -609,6 +609,8 @@
     <string name="pl_sort_az">Name, A to Z</string>
     <string name="pl_sort_size">Size, largest first</string>
     <string name="pl_sort_custom">My order</string>
+    <string name="pl_sort_date_new">Date added, newest first</string>
+    <string name="pl_sort_date_old">Date added, oldest first</string>
     <string name="pl_add_song">Add songs</string>
     <string name="pl_manage">Manage songs</string>
     <string name="pl_manage_hint">Drag the handle to reorder. Tap the cross to remove a song from this playlist.</string>
