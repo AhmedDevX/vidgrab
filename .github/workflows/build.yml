@@ -242,22 +242,30 @@ jobs:
             Built automatically from tag ${{ github.ref_name }}.
 
             What is in this build:
-            - A downloaded video's name is the two or three words that say what it is. A view count ("76K views"),
-              a duration ("1:17:58"), a separator, the site name, hashtags, emojis and jammed characters are not
-              treated as a title; when nothing but those is left, the site's own full name is kept instead of a
-              short name that tells you nothing.
-            - The site's own title is still kept with the file, so nothing is lost.
-            - A song keeps its "Artist - Title" shape, so the artist views keep working.
-            - YouTube search asks for videos only, which is all that screen shows: about 44% less to download and
-              parse for the same list.
-            - Reading a YouTube link tries first the client that answered last time, so a phone that has to skip a
-              few clients stops paying for them on every paste.
+            - A downloaded video is named from the page's own title, not from the metadata block a site hands the
+              downloader. The read is one attempt, bounded to 4.5 seconds, 512 KB and three redirects, it runs after
+              the file is already saved so it never delays the download, and any failure keeps the name it had.
+            - A login wall is never used as a name: "Facebook - log in or sign up", "Error Facebook", "Instagram" and
+              "TikTok - Make Your Day" are rejected, and the cleaned original is used instead.
+            - A view count, a reaction count, a duration or a bare separator is not a title. They are stripped before
+              shortening, and when nothing usable is left the original name stays whole rather than a name that says
+              nothing.
+            - Two videos that shorten to the same three words get "name.mp4" and "name (2).mp4", then " (3)", " (4)";
+              the name is reserved by creating the file, so two downloads finishing together cannot take the same one.
+            - Reading a YouTube link tries first the client that answered last time, with a four second budget, so a
+              phone that has to skip clients stops paying for them on every paste.
+            - The YouTube search filter that would have cut its request by 40% was measured and reverted: it returns
+              20 results where the current request yields 31-55, and only 12-16 of them are the same videos. A
+              different list is not worth the smaller request.
 
-            Still to be checked on a phone:
-            - a real download from Facebook, to see the new name on a real title;
-            - the queue insert, the voice reminder and its sound, and the search and paste speed as felt on the phone;
-            - Doze delay, a battery manager like Honor's, rescheduling after a reboot, and Do Not Disturb silencing
-              the sound. Those four can only be shown on the phone itself.
+            What to check on the phone:
+            - a real Facebook download: does the name come from the page title, or from the cleaned original, and does
+              it make sense;
+            - two videos that shorten to the same name: they should be "name" and "name (2)", not one replacing the
+              other;
+            - from the previous build: the queue insert while a song plays, the five-minute voice reminder and its
+              sound, and Doze, a battery manager like Honor's, a reboot and Do Not Disturb, which only the phone can
+              show.
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip
