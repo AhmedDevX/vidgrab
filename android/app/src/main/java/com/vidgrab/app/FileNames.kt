@@ -43,8 +43,23 @@ object FileNames {
         "\u0627\u0646\u0633\u062a\u0642\u0631\u0627\u0645", "\u0627\u0646\u0633\u062a\u062c\u0631\u0627\u0645", "\u062a\u0644\u064a\u062c\u0631\u0627\u0645",
         "\u062a\u0644\u064a\u062c\u0631\u064a\u0645", "\u0648\u0627\u062a\u0633\u0627\u0628", "\u062a\u0648\u064a\u062a\u0631",
         "video", "videos", "reel", "reels", "shorts", "watch", "clip", "official", "hd", "4k", "8k", "mp4",
+        "view", "views", "subscribers", "likes",
         "com", "net", "org", "www", "http", "https",
         "\u0641\u064a\u062f\u064a\u0648", "\u0645\u0642\u0637\u0639", "\u0645\u0634\u0627\u0647\u062f\u0629")
+
+    /** A word that is not the subject of the video at all: a view count, a duration, a bare number, a separator.
+     *  A site writes its title as "76K views \u00b7", and picking that as the name tells the user nothing. */
+    private fun isMeta(word: String): Boolean {
+        val w = word.trim().trim('.', ',', '\u00b7', '|', '-', '\u2013', '\u2014', ':', '\u060c')
+        if (w.isEmpty()) return true
+        if (Regex("^[\\d.,]+$").matches(w)) return true                                  // 76, 1,234,567
+        if (Regex("^[\\d.,]+\\s*[KMB]$", RegexOption.IGNORE_CASE).matches(w)) return true    // 76K, 1.2M
+        if (Regex("^[\\d.,]+\\s*[KMB]?\\s*(views?|view|\u0645\u0634\u0627\u0647\u062f\u0629|\u0645\u0634\u0627\u0647\u062f\u0627\u062a)$",
+                RegexOption.IGNORE_CASE).matches(w)) return true                            // 76K views, 1.2M views
+        if (Regex("^[\\d.,]+\\s*(\u0623\u0644\u0641|\u0627\u0644\u0641|\u0645\u0644\u064a\u0648\u0646)?\\s*(\u0645\u0634\u0627\u0647\u062f\u0629|\u0645\u0634\u0627\u0647\u062f\u0627\u062a)$").matches(w)) return true
+        if (Regex("^\\d{1,2}(:\\d{2}){1,2}$").matches(w)) return true                        // 00:35, 1:17:58
+        return false
+    }
 
     /** Joining words that carry no meaning on their own. They are skipped when the few words are picked, so a title
      *  gives "\u062a\u0645\u0627\u0631\u064a\u0646 \u0639\u0636\u0644\u0627\u062a" rather than ending on a preposition. */
@@ -96,7 +111,7 @@ object FileNames {
         for (s in NOISE) t = t.replace(Regex("(?<!\\p{L})" + Regex.escape(s) + "(?!\\p{L})", RegexOption.IGNORE_CASE), " ")
         // The song separator is held aside, so the cleanup below does not flatten it into an ordinary space.
         t = t.replace(" - ", " \u00a7 ")
-        t = t.replace(Regex("[_\\-+.,;:!?()\\[\\]{}<>\"'|/\\\\*~^=#@&$%\u060c\u061b\u061f\u00ab\u00bb]+"), " ")
+        t = t.replace(Regex("[_\\-+.,;:!?()\\[\\]{}<>\"'|/\\\\*~^=#@&$%\u00b7\u060c\u061b\u061f\u00ab\u00bb]+"), " ")
         t = t.replace(Regex("\\s+"), " ").trim()
         if (t.isEmpty()) return smart(stem)
         val segs = t.split('\u00a7').map { s -> s.trim().split(' ').filter { it.isNotBlank() } }.filter { it.isNotEmpty() }
@@ -107,8 +122,12 @@ object FileNames {
             if (artist.isNotEmpty() && title.isNotEmpty()) return "$artist - $title"
         }
         val flat = segs.flatten()
-        val kept = flat.filter { it.lowercase() !in FILLER }
-        val picked = (if (kept.isEmpty()) flat else kept).take(words)
-        return picked.joinToString(" ").ifEmpty { smart(stem) }
+        val kept = flat.filter { it.lowercase() !in FILLER && !isMeta(it) }
+        // Nothing but a view count, a duration or separators left: the site's own name is more use than a made-up
+        // short one, so the original comes back whole instead of inventing something useless.
+        if (kept.isEmpty()) return stem
+        val picked = kept.take(words)
+        val out = picked.joinToString(" ")
+        return if (out.length < 3) stem else out
     }
 }
