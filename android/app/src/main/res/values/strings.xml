@@ -219,6 +219,11 @@
     <string name="update_title">Update available</string>
     <string name="update_message">WAGHA %1$s is available. You have %2$s.</string>
     <string name="update_btn">Update</string>
+    <string name="update_path_delta">Downloading %1$s, a partial update.</string>
+    <string name="update_path_full">Downloading the whole file, %1$s.</string>
+    <string name="update_no_delta_old">A partial update is not offered for your version, because it is older than the versions covered.</string>
+    <string name="update_no_delta_split">A partial update is not offered for this kind of installation.</string>
+    <string name="update_no_delta_device">A partial update is not offered for this device.</string>
     <string name="update_later">Later</string>
     <string name="update_downloading">Downloading update... %1$d%%</string>
     <string name="update_patching">Building the new version on your phone… %1$d%%</string>

@@ -165,16 +165,26 @@ object Updater {
         val file = File(dir, "VidGrab-${rel.tag}.apk")
 
         val bar = GlowProgress(act)
+        val dp = act.resources.displayMetrics.density
+        // What this update is about to download, and if it is the whole file, why. He asked why updates are 76 MB;
+        // the answer belongs on this screen, not in a log.
+        val plan = deltaAsset(act, rel)
+        val path = TextView(act).apply {
+            text = if (plan != null) act.getString(R.string.update_path_delta, sizeText(plan.second))
+            else act.getString(R.string.update_path_full, sizeText(rel.apkSize)) + "\n" + act.getString(whyNoDelta(act))
+            setTextColor(Ui.bodyText(act)); textSize = 14f
+            setPadding(0, 0, 0, (10 * dp).toInt())
+        }
         val label = TextView(act).apply {
             text = act.getString(R.string.update_downloading, 0)
             setTextColor(Ui.bodyText(act)); textSize = 14f
-            setPadding(0, 0, 0, (10 * act.resources.displayMetrics.density).toInt())
+            setPadding(0, 0, 0, (10 * dp).toInt())
         }
         var job: Job? = null
         val parts = GlassDialog.build(
             act, act.getString(R.string.update_title), null,
             null, null, android.R.string.cancel.let { act.getString(it) }, { job?.cancel() }, cancelable = false, badge = R.drawable.ic_download)
-        parts.body.addView(label); parts.body.addView(bar)
+        parts.body.addView(path); parts.body.addView(label); parts.body.addView(bar)
         parts.dialog.show()
         val dialog = parts.dialog
         job = act.lifecycleScope.launch {
@@ -243,6 +253,20 @@ object Updater {
                 Regex("[0-9a-fA-F]{64}").find(String(buf, 0, got))?.value?.lowercase()
             }
         } catch (_: Exception) { null }
+    }
+
+    /** A size the way a person reads it: "1.0 MB", "76.8 MB", "820 KB". */
+    private fun sizeText(bytes: Long): String = when {
+        bytes >= 1024L * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0)
+        bytes >= 1024L -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+        else -> "$bytes B"
+    }
+
+    /** Why this update cannot be a small one, in words a user can read. Only asked when [deltaAsset] returned null. */
+    private fun whyNoDelta(act: AppCompatActivity): Int = when {
+        !act.applicationInfo.splitSourceDirs.isNullOrEmpty() -> R.string.update_no_delta_split
+        apkSuffix(Build.SUPPORTED_ABIS) == null -> R.string.update_no_delta_device
+        else -> R.string.update_no_delta_old
     }
 
     /** The delta asset for the installed version, or null (then the full APK is used). Needs a plain single-APK install. */

@@ -219,6 +219,11 @@
     <string name="update_title">يوجد تحديث</string>
     <string name="update_message">الإصدار %1$s متاح. إصدارك %2$s.</string>
     <string name="update_btn">تحديث</string>
+    <string name="update_path_delta">بيتنزّل %1$s، تحديث جزئي.</string>
+    <string name="update_path_full">بيتنزّل الملف كامل، %1$s.</string>
+    <string name="update_no_delta_old">التحديث الجزئي مش متاح لنسختك، لأنها أقدم من النسخ المدعومة.</string>
+    <string name="update_no_delta_split">التحديث الجزئي مش متاح للنوع ده من التثبيت.</string>
+    <string name="update_no_delta_device">التحديث الجزئي مش متاح للجهاز ده.</string>
     <string name="update_later">لاحقا</string>
     <string name="update_downloading">جاري تنزيل التحديث... %1$d%%</string>
     <string name="update_patching">بنجهز النسخة الجديدة على موبايلك… %1$d%%</string>

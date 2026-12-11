@@ -310,9 +310,10 @@ jobs:
       - name: Make the deltas from the earlier releases and upload them
         env:
           GH_TOKEN: ${{ github.token }}
-          # Repository variable: how many earlier releases to make a delta from. Unset = 5, which is
-          # the chosen number; it can be changed in Settings without editing this file.
-          OLD_COUNT: ${{ vars.VIDGRAB_DELTA_FROM || '5' }}
+          # Repository variable: how many earlier releases to make a delta from. Unset = 12 now: he skips
+          # releases, so the small update has to reach further back than the last five. It can still be changed
+          # in Settings without editing this file.
+          OLD_COUNT: ${{ vars.VIDGRAB_DELTA_FROM || '12' }}
         run: |
           set -euo pipefail
           # Every release except this tag, newest first, capped at OLD_COUNT.
