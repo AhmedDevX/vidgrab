@@ -15,6 +15,24 @@ object PageTitle {
     private const val UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
         "(KHTML, like Gecko) Version/16.0 Safari/605.1.15"
 
+    /** Titles that are the site talking about itself rather than about the video: the login wall, the error page,
+     *  the bare app name. Measured from a network Facebook does not trust: every facebook.com page answered
+     *  "Facebook - log in or sign up", Instagram answered "Instagram", TikTok "TikTok - Make Your Day". Naming a
+     *  download after any of those is worse than keeping the name the downloader already had. */
+    private val WALL = listOf(
+        "log in or sign up", "login or sign up", "log into facebook", "facebook - log in", "error facebook",
+        "instagram", "tiktok - make your day", "tiktok", "facebook", "youtube", "vimeo", "dailymotion",
+        "page not found", "content not available", "video unavailable", "something went wrong"
+    )
+
+    /** True when [title] says nothing about a video, only about the site or its wall. */
+    fun isWall(title: String): Boolean {
+        val t = title.trim().lowercase()
+        if (t.length < 3) return true
+        if (WALL.any { it == t }) return true
+        return WALL.any { w -> w.length > 8 && t.contains(w) }
+    }
+
     /** The title inside [html], or null. Pure: no network, so it can be checked on its own. */
     fun parse(html: String): String? {
         val head = if (html.length > 400_000) html.substring(0, 400_000) else html
@@ -28,7 +46,7 @@ object PageTitle {
         for (r in candidates) {
             val m = r.find(head) ?: continue
             val t = clean(m.groupValues[1])
-            if (t.length >= 3) return t
+            if (t.length >= 3 && !isWall(t)) return t
         }
         return null
     }
