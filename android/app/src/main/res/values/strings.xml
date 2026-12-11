@@ -1190,6 +1190,10 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="dhikr_azkar">Azkar</string>
     <string name="dhikr_ayat">Ayat</string>
     <string name="dhikr_both">Both</string>
+    <string name="dhikr_voice">Voice: Salli ala Rasul Allah</string>
+    <string name="dhikr_voice_text">صلِّ على رسول الله</string>
+    <string name="dhikr_voice_channel">Voice reminder</string>
+    <string name="dhikr_voice_channel_desc">A voice saying «Salli ala Rasul Allah» every five minutes</string>
     <string name="dhikr_try">Show one now</string>
     <string name="dhikr_done">Done</string>
     <string name="dhikr_notif_title">Dhikr reminder</string>

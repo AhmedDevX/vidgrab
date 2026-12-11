@@ -29,7 +29,13 @@ object DhikrReminder {
      *  phone this was reported as sound with no visible reminder, so the normal notification is what a fresh install gets
      *  and the card stays an option in Reminders. */
     const val KEY_CARD = "media_card"
+    /** "voice": the reminder is the bundled voice saying \u0635\u0644\u0650\u0651 \u0639\u0644\u0649 \u0631\u0633\u0648\u0644 \u0627\u0644\u0644\u0647, every five minutes. */
+    const val CONTENT_VOICE = "voice"
     private const val CHANNEL = "dhikr_reminders"
+    /** A channel's sound is fixed the moment the channel is created, so the voice gets its own, and its name carries a
+     *  version: when a new clip is bundled the version goes up and the phone builds a fresh channel with the new sound. */
+    private const val VOICE_CHANNEL = "dhikr_voice_1"
+    private const val VOICE_RAW = "salawat"
     private const val REQ = 7107
 
     val INTERVALS = intArrayOf(5, 10, 15, 30, 60, 120)
@@ -63,6 +69,58 @@ object DhikrReminder {
     fun minutes(ctx: Context) = p(ctx).getInt(KEY_MINUTES, 15)
     fun content(ctx: Context) = p(ctx).getString(KEY_CONTENT, "both") ?: "both"
     fun card(ctx: Context) = p(ctx).getBoolean(KEY_CARD, false)
+
+    /** The bundled voice clip. Looked up by name so the file can be dropped into res/raw without a code change;
+     *  0 means it is not bundled in this build yet. */
+    private fun voiceRes(ctx: Context): Int = try {
+        ctx.resources.getIdentifier(VOICE_RAW, "raw", ctx.packageName)
+    } catch (_: Throwable) { 0 }
+
+    private fun ensureVoiceChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (nm.getNotificationChannel(VOICE_CHANNEL) != null) return
+        val ch = NotificationChannel(VOICE_CHANNEL, ctx.getString(R.string.dhikr_voice_channel), NotificationManager.IMPORTANCE_HIGH)
+        ch.description = ctx.getString(R.string.dhikr_voice_channel_desc)
+        val res = voiceRes(ctx)
+        if (res != 0) {
+            val uri = android.net.Uri.parse("android.resource://" + ctx.packageName + "/" + res)
+            val attrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            ch.setSound(uri, attrs)
+        }
+        ch.enableVibration(false)
+        ch.lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        nm.createNotificationChannel(ch)
+    }
+
+    /** The reminder as the voice clip: same shape as the text reminder, on the channel that carries the sound. */
+    private fun notifyVoice(ctx: Context) {
+        ensureVoiceChannel(ctx)
+        val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        val tap = open?.let {
+            PendingIntent.getActivity(ctx, REQ + 1, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val text = ctx.getString(R.string.dhikr_voice_text)
+        val n = NotificationCompat.Builder(ctx, VOICE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_vidgrab)
+            .setColor(Ui.goldDeep(ctx))
+            .setColorized(true)
+            .setLargeIcon(artwork())
+            .setContentTitle(text)
+            .setContentText(ctx.getString(R.string.dhikr_notif_title))
+            .setSubText(ctx.getString(R.string.app_name))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .apply { if (tap != null) setContentIntent(tap) }
+            .build()
+        try { NotificationManagerCompat.from(ctx).notify(REQ, n) } catch (_: Throwable) { }
+    }
 
     private fun pick(ctx: Context): String {
         val pool = when (content(ctx)) {
@@ -201,6 +259,8 @@ object DhikrReminder {
 
     /** Show one reminder now: a heads-up on top that stays in the notification shade until it is tapped or swiped away. */
     fun notifyNow(ctx: Context) {
+        // The voice reminder is a sound, not a line of text: it has its own channel, which carries the clip.
+        if (content(ctx) == CONTENT_VOICE) { notifyVoice(ctx); return }
         ensureChannel(ctx)
         val text = pick(ctx)
         if (card(ctx)) { showAsCard(ctx, text); return }

@@ -114,6 +114,7 @@ class DeenyPage(
             kindValue.text = ctx.getString(when (DhikrReminder.content(ctx)) {
                 "azkar" -> R.string.dhikr_azkar
                 "ayat" -> R.string.dhikr_ayat
+                DhikrReminder.CONTENT_VOICE -> R.string.dhikr_voice
                 else -> R.string.dhikr_both
             })
             lookValue.text = ctx.getString(if (DhikrReminder.card(ctx)) R.string.dhikr_look_card else R.string.dhikr_look_banner)
@@ -149,9 +150,15 @@ class DeenyPage(
             val next = when (DhikrReminder.content(ctx)) {
                 "azkar" -> "ayat"
                 "ayat" -> "both"
+                "both" -> DhikrReminder.CONTENT_VOICE
                 else -> "azkar"
             }
             p.edit().putString(DhikrReminder.KEY_CONTENT, next).apply()
+            // The voice reminder is asked for every five minutes, so picking it sets that interval with it.
+            if (next == DhikrReminder.CONTENT_VOICE) {
+                p.edit().putInt(DhikrReminder.KEY_MINUTES, 5).apply()
+                if (p.getBoolean(DhikrReminder.KEY_ON, false)) DhikrReminder.scheduleNext(ctx)
+            }
         }
         line(ctx.getString(R.string.dhikr_look), lookValue) {
             p.edit().putBoolean(DhikrReminder.KEY_CARD, !DhikrReminder.card(ctx)).apply()

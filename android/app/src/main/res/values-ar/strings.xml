@@ -1190,6 +1190,10 @@
     <string name="dhikr_azkar">أذكار</string>
     <string name="dhikr_ayat">آيات</string>
     <string name="dhikr_both">الاتنين</string>
+    <string name="dhikr_voice">صوت: صلِّ على رسول الله</string>
+    <string name="dhikr_voice_text">صلِّ على رسول الله</string>
+    <string name="dhikr_voice_channel">تنبيه صوتي</string>
+    <string name="dhikr_voice_channel_desc">صوت يقول «صلِّ على رسول الله» كل خمس دقائق</string>
     <string name="dhikr_try">اعرض واحد دلوقتي</string>
     <string name="dhikr_done">تم</string>
     <string name="dhikr_notif_title">تذكير</string>
