@@ -1250,8 +1250,18 @@ class DownloadService : Service() {
             // A video's title from a site (Facebook above all) is a sentence with the site name in it, so it is cut to
             // the few words that say what it is. Songs usually arrive short and often carry "Artist - Title", so they
             // only get the hashtags, emojis and "subscribe" text taken out, as before.
-            val newStem = if (video) FileNames.short(oldStem) else FileNames.smart(oldStem)
-            if (newStem == oldStem || newStem.isEmpty()) return file
+            var newStem = if (video) FileNames.short(oldStem) else FileNames.smart(oldStem)
+            // Two different videos can reduce to the same few words, and a title made only of hashtags and emojis can
+            // reduce to nothing: keep the original name in both cases rather than let one file take the other's name.
+            if (newStem.length < 3 || newStem == oldStem) return file
+            val taken = HashMap<String, Boolean>()
+            for (f in dir.listFiles() ?: emptyArray()) taken[f.name] = true
+            val ext = file.name.substring(oldStem.length)
+            if (taken[newStem + ext] == true) {
+                var n = 2
+                while (n < 100 && taken["$newStem ($n)$ext"] == true) n++
+                newStem = "$newStem ($n)"
+            }
             var result = file
             for (f in dir.listFiles() ?: emptyArray()) {
                 if (!f.name.startsWith(oldStem)) continue

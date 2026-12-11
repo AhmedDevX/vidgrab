@@ -147,11 +147,12 @@ object Ui {
         return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
     }
 
-    /** The glyph on that mark: white once it clears 3:1 against the fill, otherwise the dark brown ink. Sand gold keeps
-     *  the dark glyph it always had, because white on it would be the weaker of the two. */
+    /** The glyph on that mark: white once it clears 4.5:1 against the fill, otherwise the dark brown ink. 4.5 is the
+     *  text ratio, not the looser 3:1 graphic one, because the glyph is a thin icon and a custom pick can sit close to
+     *  3:1 (a mid blue measured 3.1). Sand gold keeps the dark glyph it always had: white on it would be the weaker pair. */
     fun markInk(ctx: Context): Int {
         val f = markFill(ctx)
-        return if (ratio(f, Color.WHITE) >= 3.0) Color.WHITE else 0xFF2A1F14.toInt()
+        return if (ratio(f, Color.WHITE) >= 4.5) Color.WHITE else 0xFF2A1F14.toInt()
     }
 
     /** The mark itself: the theme colour as a soft top-left to bottom-right gradient. A black fill gets a hairline light
