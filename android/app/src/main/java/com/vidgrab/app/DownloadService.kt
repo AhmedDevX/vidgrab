@@ -1257,6 +1257,10 @@ class DownloadService : Service() {
                 if (!youtube) try { PageTitle.of(url)?.let { title = it } } catch (_: Throwable) {}
             }
             var newStem = if (video) FileNames.fromBlob(title) else FileNames.smart(oldStem)
+            // Whatever came back, it is about to become a file name: no path separators, no "..", no control
+            // characters, and never empty. A title is text from a page, so it is treated as such.
+            newStem = newStem.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim()
+            if (newStem == "." || newStem == ".." || newStem.isEmpty()) return file
             // Two different videos can reduce to the same few words, and a title made only of hashtags and emojis can
             // reduce to nothing: keep the original name in both cases rather than let one file take the other's name.
             if (newStem.length < 3 || newStem == oldStem) return file

@@ -43,10 +43,17 @@ object FileNames {
         "\u0627\u0646\u0633\u062a\u0642\u0631\u0627\u0645", "\u0627\u0646\u0633\u062a\u062c\u0631\u0627\u0645", "\u062a\u0644\u064a\u062c\u0631\u0627\u0645",
         "\u062a\u0644\u064a\u062c\u0631\u064a\u0645", "\u0648\u0627\u062a\u0633\u0627\u0628", "\u062a\u0648\u064a\u062a\u0631",
         "video", "videos", "reel", "reels", "shorts", "watch", "clip", "official", "hd", "4k", "8k", "mp4",
-        "view", "views", "subscribers", "likes", "reaction", "reactions", "comments", "shares", "followers",
-        "\u0645\u062a\u0641\u0627\u0639\u0644", "\u062a\u0641\u0627\u0639\u0644", "\u062a\u0639\u0644\u064a\u0642", "\u062a\u0639\u0644\u064a\u0642\u0627\u062a", "\u0645\u0634\u0627\u0631\u0643\u0629",
+        // A count and its unit are removed together by COUNTED below, not as separate words: a real title can
+        // contain "views" ("Views from the top") and must not lose it.
         "com", "net", "org", "www", "http", "https",
         "\u0641\u064a\u062f\u064a\u0648", "\u0645\u0642\u0637\u0639", "\u0645\u0634\u0627\u0647\u062f\u0629")
+
+    /** A number with the unit that follows it, removed as one thing: "76K views", "840 reactions", "1,234,567 \u0645\u0634\u0627\u0647\u062f\u0629".
+     *  The unit alone is not touched, because a real title can contain the word. */
+    private fun stripCounts(text: String): String = text.replace(Regex(
+        "[\\d.,]+\\s*[KMB]?\\s*(views?|reactions?|likes?|comments?|shares?|followers?|subscribers?" +
+            "|\u0645\u0634\u0627\u0647\u062f\u0629|\u0645\u0634\u0627\u0647\u062f\u0627\u062a|\u0645\u062a\u0641\u0627\u0639\u0644|\u062a\u0641\u0627\u0639\u0644|\u062a\u0639\u0644\u064a\u0642|\u062a\u0639\u0644\u064a\u0642\u0627\u062a|\u0645\u0634\u0627\u0631\u0643\u0629)\\b",
+        RegexOption.IGNORE_CASE), " ")
 
     /** A word that is not the subject of the video at all: a view count, a duration, a bare number, a separator.
      *  A site writes its title as "76K views \u00b7", and picking that as the name tells the user nothing. */
@@ -107,7 +114,8 @@ object FileNames {
      *  only metadata, the duration tail (" - 0 min", "(3 min)") and then applies the three-word rule, so the words
      *  that survive are the ones that say what the video is. Falls back to the input when nothing readable is left. */
     fun fromBlob(text: String, words: Int = 3): String {
-        var t = text.replace(Regex("\\s*[|\\-\u2013\u2014]\\s*\\d+\\s*(min|mins|minutes|\u062f\u0642\u064a\u0642\u0629|\u062f\u0642\u0627\u0626\u0642)\\s*$",
+        var t = stripCounts(text)
+        t = t.replace(Regex("\\s*[|\\-\u2013\u2014]\\s*\\d+\\s*(min|mins|minutes|\u062f\u0642\u064a\u0642\u0629|\u062f\u0642\u0627\u0626\u0642)\\s*$",
             RegexOption.IGNORE_CASE), " ")
         t = t.replace(Regex("\\(\\s*\\d+\\s*(min|mins|minutes)\\s*\\)", RegexOption.IGNORE_CASE), " ")
         fun useful(seg: String) = seg.trim().split(' ').any { w ->
@@ -116,6 +124,8 @@ object FileNames {
         val parts = t.split('|', '\u00b7')
         val kept = parts.filter { useful(it) }
         val base = (if (kept.isEmpty()) listOf(t) else kept).joinToString(" ")
+        // Nothing with a letter or a digit left (separators only): the name he already has is better than punctuation.
+        if (base.none { it.isLetterOrDigit() }) return text
         return short(base, words)
     }
 
@@ -125,7 +135,7 @@ object FileNames {
      *  because the library reads the artist from it: two words of artist, then [words] of title. The caller keeps the
      *  original title, so nothing is lost. A name that is already this short comes back as it is. */
     fun short(stem: String, words: Int = 3): String {
-        var t = smart(stem, max = 90)
+        var t = stripCounts(smart(stem, max = 90))
         for (s in NOISE) t = t.replace(Regex("(?<!\\p{L})" + Regex.escape(s) + "(?!\\p{L})", RegexOption.IGNORE_CASE), " ")
         // The song separator is held aside, so the cleanup below does not flatten it into an ordinary space.
         t = t.replace(" - ", " \u00a7 ")
@@ -146,6 +156,7 @@ object FileNames {
         if (kept.isEmpty()) return stem
         val picked = kept.take(words)
         val out = picked.joinToString(" ")
-        return if (out.length < 3) stem else out
+        // Under three characters, or nothing but punctuation: the original name stands.
+        return if (out.length < 3 || out.none { it.isLetterOrDigit() }) stem else out
     }
 }

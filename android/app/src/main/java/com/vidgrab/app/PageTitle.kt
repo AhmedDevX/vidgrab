@@ -19,18 +19,28 @@ object PageTitle {
      *  the bare app name. Measured from a network Facebook does not trust: every facebook.com page answered
      *  "Facebook - log in or sign up", Instagram answered "Instagram", TikTok "TikTok - Make Your Day". Naming a
      *  download after any of those is worse than keeping the name the downloader already had. */
-    private val WALL = listOf(
-        "log in or sign up", "login or sign up", "log into facebook", "facebook - log in", "error facebook",
-        "instagram", "tiktok - make your day", "tiktok", "facebook", "youtube", "vimeo", "dailymotion",
+    /** Titles that are the whole of a wall page. Compared for EQUALITY only, never "contains", so a real title
+     *  such as "Instagram marketing tips" is not thrown away for mentioning a site. Each entry is a shape that was
+     *  actually seen, not a guess: "Facebook - log in or sign up" and "Error Facebook" measured on facebook.com,
+     *  "Instagram" on instagram.com, "TikTok - Make Your Day" on tiktok.com. The list stays short on purpose. */
+    private val WALL_EXACT = listOf(
+        "facebook - log in or sign up", "log in or sign up", "log into facebook", "error facebook",
+        "instagram", "tiktok - make your day", "facebook", "youtube", "vimeo", "dailymotion",
         "page not found", "content not available", "video unavailable", "something went wrong"
+    )
+
+    /** Phrases that only a wall page carries, wherever they sit in the title. */
+    private val WALL_PHRASE = listOf(
+        "log in or sign up", "log into facebook", "make your day", "error facebook",
+        "page isn't available", "content isn't available", "video isn't available"
     )
 
     /** True when [title] says nothing about a video, only about the site or its wall. */
     fun isWall(title: String): Boolean {
         val t = title.trim().lowercase()
         if (t.length < 3) return true
-        if (WALL.any { it == t }) return true
-        return WALL.any { w -> w.length > 8 && t.contains(w) }
+        if (WALL_EXACT.any { it == t }) return true
+        return WALL_PHRASE.any { t.contains(it) }
     }
 
     /** The title inside [html], or null. Pure: no network, so it can be checked on its own. */
@@ -67,24 +77,58 @@ object PageTitle {
         return t.trim()
     }
 
-    /** Reads the title of [url]. Blocking; call from a background thread. */
+    /** Never more than this much HTML is read: a page's title is in the head, and a huge body must not be pulled into
+     *  memory on a phone. */
+    private const val MAX_BYTES = 512 * 1024
+    /** Redirects followed by hand, so a loop cannot run away. */
+    private const val MAX_REDIRECTS = 3
+
+    /**
+     * Reads the title of [url]. One attempt, no retries, bounded in time, bytes and redirects, and it never runs
+     * before the download starts: the caller uses it in the rename step, after the file is already on disk, so a
+     * slow or refused page costs nothing but a name. Any failure returns null and the caller keeps what it had.
+     * Blocking; call from a background thread.
+     */
     fun of(url: String, timeoutMs: Int = 4500): String? {
-        var c: HttpURLConnection? = null
-        return try {
-            c = URL(url).openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = true
-            c.connectTimeout = timeoutMs
-            c.readTimeout = timeoutMs
-            c.setRequestProperty("User-Agent", UA)
-            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            if (c.responseCode !in 200..299) return null
-            val body = c.inputStream.bufferedReader().use { it.readText() }
-            parse(body)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try { c?.disconnect() } catch (_: Throwable) {}
+        var target = url
+        var hops = 0
+        while (hops <= MAX_REDIRECTS) {
+            var c: HttpURLConnection? = null
+            try {
+                c = URL(target).openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = false
+                c.connectTimeout = timeoutMs
+                c.readTimeout = timeoutMs
+                c.setRequestProperty("User-Agent", UA)
+                c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location") ?: return null
+                    target = try { URL(URL(target), loc).toString() } catch (_: Throwable) { return null }
+                    hops++
+                    continue
+                }
+                if (code !in 200..299) return null
+                // Only a page is worth parsing; a video or a JSON blob has no title to read.
+                val type = (c.contentType ?: "").lowercase()
+                if (type.isNotEmpty() && !type.startsWith("text/html") && !type.startsWith("application/xhtml")) return null
+                val buf = ByteArray(16 * 1024)
+                val out = java.io.ByteArrayOutputStream()
+                c.inputStream.use { ins ->
+                    while (out.size() < MAX_BYTES) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, minOf(n, MAX_BYTES - out.size()))
+                    }
+                }
+                return parse(String(out.toByteArray(), Charsets.UTF_8))
+            } catch (_: Throwable) {
+                return null
+            } finally {
+                try { c?.disconnect() } catch (_: Throwable) {}
+            }
         }
+        return null
     }
 }

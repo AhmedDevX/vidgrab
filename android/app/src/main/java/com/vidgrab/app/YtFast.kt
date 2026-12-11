@@ -163,7 +163,7 @@ object YtFast {
         }
     }
 
-    private fun player(id: String, c: Client, vd: String?): JSONObject? {
+    private fun player(id: String, c: Client, vd: String?, timeoutMs: Int = 9000): JSONObject? {
         val client = JSONObject(c.ctx.toString())
         if (vd != null) client.put("visitorData", vd)
         val body = JSONObject()
@@ -180,7 +180,7 @@ object YtFast {
         h["Origin"] = ORIGIN
         h["Accept-Language"] = "en-US,en;q=0.9"
         if (vd != null) h["X-Goog-Visitor-Id"] = vd
-        val text = read("$ORIGIN/youtubei/v1/player?prettyPrint=false", "POST", body, h, 9000) ?: return null
+        val text = read("$ORIGIN/youtubei/v1/player?prettyPrint=false", "POST", body, h, timeoutMs) ?: return null
         return try { JSONObject(text) } catch (_: Exception) { null }
     }
 
@@ -211,18 +211,24 @@ object YtFast {
         // (each refusal costs a full round trip), so remembering the winner turns a slow read into a fast one.
         val good = lastGood
         val order = if (good == null) clients else clients.sortedBy { if (it.name == good) 0 else 1 }
-        for (c in order) {
-            var j = player(id, c, null)
+        for ((n, c) in order.withIndex()) {
+            // The remembered client gets one quick try: if it has gone stale, the read must not sit on it, and the
+            // rest of the list follows immediately.
+            val budget = if (n == 0 && good != null) 4000 else 9000
+            var j = player(id, c, null, budget)
             var status = j?.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
             if (status == "LOGIN_REQUIRED") {
                 val vd = visitor()
                 if (vd != null) {
-                    j = player(id, c, vd)
+                    j = player(id, c, vd, budget)
                     status = j?.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
                 }
             }
             if (status != "OK" || j == null) {
                 lastNote = j?.optJSONObject("playabilityStatus")?.optString("reason", "") ?: "HTTP"
+                // A remembered client that stops working is forgotten, so the next read starts from the plain order
+                // instead of paying for it again.
+                if (c.name == good) lastGood = null
                 continue
             }
             val sd = j.optJSONObject("streamingData") ?: continue
