@@ -169,9 +169,23 @@ object Updater {
         // What this update is about to download, and if it is the whole file, why. He asked why updates are 76 MB;
         // the answer belongs on this screen, not in a log.
         val plan = deltaAsset(act, rel)
+        val mobile = onMobileData(act)
+        fun pathText(reason: Int?): String {
+            val head = if (plan != null && reason == null) act.getString(R.string.update_path_delta, sizeText(plan.second))
+                else act.getString(R.string.update_path_full, sizeText(rel.apkSize))
+            val why = when {
+                reason != null -> act.getString(deltaFailText(reason))     // the small one failed on this phone
+                plan != null -> ""                                          // the small one is being used
+                else -> act.getString(whyNoDelta(act))                       // there is none for this install
+            }
+            val lines = ArrayList<String>()
+            lines += head
+            if (why.isNotEmpty()) lines += why
+            if (mobile) lines += act.getString(R.string.update_on_mobile)
+            return lines.joinToString("\n")
+        }
         val path = TextView(act).apply {
-            text = if (plan != null) act.getString(R.string.update_path_delta, sizeText(plan.second))
-            else act.getString(R.string.update_path_full, sizeText(rel.apkSize)) + "\n" + act.getString(whyNoDelta(act))
+            text = pathText(null)
             setTextColor(Ui.bodyText(act)); textSize = 14f
             setPadding(0, 0, 0, (10 * dp).toInt())
         }
@@ -205,7 +219,13 @@ object Updater {
             }
             // 1) Small delta file for the installed version: built on the phone, checked by SHA-256.
             val d = deltaAsset(act, rel)
-            if (!ok && d != null) ok = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, want, onPct) }
+            var deltaCode = -1
+            if (!ok && d != null) {
+                deltaCode = withContext(Dispatchers.IO) { tryDelta(d.first, d.second, File(act.applicationInfo.sourceDir), dir, file, want, onPct) }
+                ok = deltaCode == 0
+                // The small update was offered and did not work out: say which step failed before the full file starts.
+                if (!ok) act.runOnUiThread { path.text = pathText(if (deltaCode > 0) deltaCode else 1) }
+            }
             // 2) No delta, or anything about it failed: the normal full APK download.
             if (!ok && isActive) {
                 onPct(0, false)
@@ -262,6 +282,23 @@ object Updater {
         else -> "$bytes B"
     }
 
+    /** True when the phone is on mobile data right now, which is where the size of an update matters most. */
+    private fun onMobileData(act: AppCompatActivity): Boolean = try {
+        val cm = act.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val n = cm.activeNetwork
+        val caps = if (n == null) null else cm.getNetworkCapabilities(n)
+        caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+    } catch (_: Throwable) { false }
+
+    /** Why the small update was not used, as a string id, so the sheet can say which of the cases it is. */
+    private fun deltaFailText(code: Int): Int = when (code) {
+        2 -> R.string.update_delta_base_mismatch
+        3 -> R.string.update_delta_patch_failed
+        4 -> R.string.update_delta_result_mismatch
+        else -> R.string.update_delta_download_failed
+    }
+
     /** Why this update cannot be a small one, in words a user can read. Only asked when [deltaAsset] returned null. */
     private fun whyNoDelta(act: AppCompatActivity): Int = when {
         !act.applicationInfo.splitSourceDirs.isNullOrEmpty() -> R.string.update_no_delta_split
@@ -278,16 +315,24 @@ object Updater {
         return rel.assets["delta-from-$cur-$suffix.vgd"]?.takeIf { it.first.isNotEmpty() && it.second > 0 }
     }
 
-    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, want: String?, onPct: (Int, Boolean) -> Unit): Boolean {
+    /** 0 when the small update was built and moved into place, otherwise which step failed (see [deltaFailText]).
+     *  The installed APK is only ever opened read-only, and nothing is written over [file] until the rebuilt APK has
+     *  matched the release's own SHA-256, so a failed patch cannot leave a half-written update behind. */
+    private fun CoroutineScope.tryDelta(url: String, size: Long, base: File, dir: File, file: File, want: String?, onPct: (Int, Boolean) -> Unit): Int {
         val part = File(dir, "delta.part"); val built = File(dir, "apply.part")
         return try {
-            if (!fetchTo(url, part, size) { onPct(it, false) }) return false
-            if (DeltaPatch.baseSizeOf(part) != base.length()) return false
+            if (!fetchTo(url, part, size) { onPct(it, false) }) return 1
+            // The patch names the size of the file it was made from. A different size means this install is not the
+            // release it says it is (restored from a backup, or replaced by a different build), and patching it would
+            // produce nonsense, so the whole file is used instead.
+            if (DeltaPatch.baseSizeOf(part) != base.length()) return 2
             onPct(0, true)
-            DeltaPatch.apply(base, part, built, { onPct(it, true) }, { isActive })   // throws if hashes differ
-            if (want != null && hex(DeltaPatch.sha256(built)) != want) return false  // not the file the release published: use the full download
-            file.delete(); built.renameTo(file) && file.length() > 0
-        } catch (_: Throwable) { false
+            try {
+                DeltaPatch.apply(base, part, built, { onPct(it, true) }, { isActive })   // throws if the base hash differs
+            } catch (_: Throwable) { return 3 }
+            if (want != null && hex(DeltaPatch.sha256(built)) != want) return 4
+            file.delete(); if (built.renameTo(file) && file.length() > 0) 0 else 3
+        } catch (_: Throwable) { 3
         } finally { part.delete(); built.delete() }
     }
 

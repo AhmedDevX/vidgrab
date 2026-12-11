@@ -224,6 +224,11 @@
     <string name="update_no_delta_old">التحديث الجزئي مش متاح لنسختك، لأنها أقدم من النسخ المدعومة.</string>
     <string name="update_no_delta_split">التحديث الجزئي مش متاح للنوع ده من التثبيت.</string>
     <string name="update_no_delta_device">التحديث الجزئي مش متاح للجهاز ده.</string>
+    <string name="update_on_mobile">إنت دلوقتي على بيانات الموبايل.</string>
+    <string name="update_delta_download_failed">التحديث الجزئي ما نزلش، فبيتنزّل الملف كامل بدله.</string>
+    <string name="update_delta_base_mismatch">النسخة المثبتة مش مطابقة للنسخة اللي بتقول إنها هي، فبيتنزّل الملف كامل بدله.</string>
+    <string name="update_delta_patch_failed">التحديث الجزئي ما اتبناش على التليفون، فبيتنزّل الملف كامل بدله.</string>
+    <string name="update_delta_result_mismatch">الملف اللي اتبنى مش مطابق للنسخة المنزّلة، فبيتنزّل الملف كامل بدله.</string>
     <string name="update_later">لاحقا</string>
     <string name="update_downloading">جاري تنزيل التحديث... %1$d%%</string>
     <string name="update_patching">بنجهز النسخة الجديدة على موبايلك… %1$d%%</string>
