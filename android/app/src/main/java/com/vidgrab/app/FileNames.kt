@@ -43,7 +43,8 @@ object FileNames {
         "\u0627\u0646\u0633\u062a\u0642\u0631\u0627\u0645", "\u0627\u0646\u0633\u062a\u062c\u0631\u0627\u0645", "\u062a\u0644\u064a\u062c\u0631\u0627\u0645",
         "\u062a\u0644\u064a\u062c\u0631\u064a\u0645", "\u0648\u0627\u062a\u0633\u0627\u0628", "\u062a\u0648\u064a\u062a\u0631",
         "video", "videos", "reel", "reels", "shorts", "watch", "clip", "official", "hd", "4k", "8k", "mp4",
-        "view", "views", "subscribers", "likes",
+        "view", "views", "subscribers", "likes", "reaction", "reactions", "comments", "shares", "followers",
+        "\u0645\u062a\u0641\u0627\u0639\u0644", "\u062a\u0641\u0627\u0639\u0644", "\u062a\u0639\u0644\u064a\u0642", "\u062a\u0639\u0644\u064a\u0642\u0627\u062a", "\u0645\u0634\u0627\u0631\u0643\u0629",
         "com", "net", "org", "www", "http", "https",
         "\u0641\u064a\u062f\u064a\u0648", "\u0645\u0642\u0637\u0639", "\u0645\u0634\u0627\u0647\u062f\u0629")
 
@@ -99,6 +100,23 @@ object FileNames {
             if (t.isNotEmpty() && Character.isHighSurrogate(t.last())) t = t.dropLast(1)
         }
         return if (t.length < 3) stem else t
+    }
+
+    /** A name a site hands a downloader is often a block of metadata rather than a title: Facebook gives
+     *  "76K views \u00b7 840 reactions | \u0645\u0644\u0641 \u064a\u0641\u062a\u062d ... | IT Hi Tech - 0 min". This drops the segments that are
+     *  only metadata, the duration tail (" - 0 min", "(3 min)") and then applies the three-word rule, so the words
+     *  that survive are the ones that say what the video is. Falls back to the input when nothing readable is left. */
+    fun fromBlob(text: String, words: Int = 3): String {
+        var t = text.replace(Regex("\\s*[|\\-\u2013\u2014]\\s*\\d+\\s*(min|mins|minutes|\u062f\u0642\u064a\u0642\u0629|\u062f\u0642\u0627\u0626\u0642)\\s*$",
+            RegexOption.IGNORE_CASE), " ")
+        t = t.replace(Regex("\\(\\s*\\d+\\s*(min|mins|minutes)\\s*\\)", RegexOption.IGNORE_CASE), " ")
+        fun useful(seg: String) = seg.trim().split(' ').any { w ->
+            w.isNotBlank() && !isMeta(w) && w.lowercase() !in FILLER && w.lowercase() !in NOISE
+        }
+        val parts = t.split('|', '\u00b7')
+        val kept = parts.filter { useful(it) }
+        val base = (if (kept.isEmpty()) listOf(t) else kept).joinToString(" ")
+        return short(base, words)
     }
 
     /** The two or three words that say what the file is, which is what a downloaded name should be: [smart] first

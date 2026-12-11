@@ -863,7 +863,7 @@ class DownloadService : Service() {
             if (job.cancelled()) throw IllegalStateException("cancelled")
             if (!audioOnly) job.qualityNote = qualityNoteFor(job, produced0, bestKnownHeight(url))
             val siteTitle = produced0.nameWithoutExtension
-            val produced = shortenName(produced0, tmpDir, !audioOnly)
+            val produced = shortenName(produced0, tmpDir, !audioOnly, url)
             val savedName = copyToDownloads(produced)
             // The site's own title is kept with the file, because the saved name is now only a couple of words.
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref), siteTitle) } catch (_: Exception) {}
@@ -1244,13 +1244,19 @@ class DownloadService : Service() {
      *  or three words that say what it is, with the site name and the jammed characters gone. The site's own title is
      *  kept with the file (see OrganizeStore.remember), so nothing is lost. Already downloaded files are not touched.
      *  If anything fails the original name is kept. */
-    private fun shortenName(file: File, dir: File, video: Boolean): File {
+    private fun shortenName(file: File, dir: File, video: Boolean, url: String): File {
         try {
             val oldStem = file.nameWithoutExtension
-            // A video's title from a site (Facebook above all) is a sentence with the site name in it, so it is cut to
-            // the few words that say what it is. Songs usually arrive short and often carry "Artist - Title", so they
-            // only get the hashtags, emojis and "subscribe" text taken out, as before.
-            var newStem = if (video) FileNames.short(oldStem) else FileNames.smart(oldStem)
+            // A video's title from a site (Facebook above all) is not a title at all but the post's metadata block,
+            // so the page's own title is read first and that is what gets shortened. Songs usually arrive short and
+            // often carry "Artist - Title", so they keep the old cleanup and are not looked up at all.
+            var title = oldStem
+            if (video) {
+                val host = try { android.net.Uri.parse(url).host?.lowercase() ?: "" } catch (_: Throwable) { "" }
+                val youtube = host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+                if (!youtube) try { PageTitle.of(url)?.let { title = it } } catch (_: Throwable) {}
+            }
+            var newStem = if (video) FileNames.fromBlob(title) else FileNames.smart(oldStem)
             // Two different videos can reduce to the same few words, and a title made only of hashtags and emojis can
             // reduce to nothing: keep the original name in both cases rather than let one file take the other's name.
             if (newStem.length < 3 || newStem == oldStem) return file
