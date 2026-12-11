@@ -5,6 +5,30 @@ package com.vidgrab.app
 object FileNames {
     const val MAX_BYTES = 120
 
+    /** A free name in [dir] for [stem] plus [ext]: the stem itself, else "stem (2)", "stem (3)" and so on. The name is
+     *  taken by CREATING the file, which is atomic, so two downloads that finish at the same instant cannot both take
+     *  it; the caller then renames the real file over the placeholder. Null when 99 candidates are all taken. */
+    fun reserve(dir: java.io.File, stem: String, ext: String): java.io.File? {
+        // The plain name first, then "(2)", "(3)" and on: the first suffix a second copy gets is (2), not (1).
+        val first = java.io.File(dir, stem + ext)
+        try {
+            if (first.createNewFile()) return first
+        } catch (_: Throwable) {
+            return null
+        }
+        var n = 2
+        while (n < 100) {
+            val f = java.io.File(dir, "$stem ($n)$ext")
+            try {
+                if (f.createNewFile()) return f
+            } catch (_: Throwable) {
+                return null
+            }
+            n++
+        }
+        return null
+    }
+
     fun limit(name: String, maxBytes: Int = MAX_BYTES): String {
         if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
         val dot = name.lastIndexOf('.')

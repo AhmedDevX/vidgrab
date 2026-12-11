@@ -1264,22 +1264,23 @@ class DownloadService : Service() {
             // Two different videos can reduce to the same few words, and a title made only of hashtags and emojis can
             // reduce to nothing: keep the original name in both cases rather than let one file take the other's name.
             if (newStem.length < 3 || newStem == oldStem) return file
-            val taken = HashMap<String, Boolean>()
-            for (f in dir.listFiles() ?: emptyArray()) taken[f.name] = true
             val ext = file.name.substring(oldStem.length)
-            if (taken[newStem + ext] == true) {
-                var n = 2
-                while (n < 100 && taken["$newStem ($n)$ext"] == true) n++
-                newStem = "$newStem ($n)"
+            // The name is reserved by creating the file, so two downloads finishing at the same instant cannot take
+            // the same one; the real file is then renamed over that placeholder, and the sidecars follow it.
+            val reserved = FileNames.reserve(dir, newStem, ext) ?: return file
+            val reservedStem = reserved.name.substring(0, reserved.name.length - ext.length)
+            if (!file.renameTo(reserved)) {
+                try { reserved.delete() } catch (_: Throwable) {}
+                return file
             }
-            var result = file
             for (f in dir.listFiles() ?: emptyArray()) {
+                if (f == reserved) continue
                 if (!f.name.startsWith(oldStem)) continue
-                val target = File(dir, newStem + f.name.substring(oldStem.length))
+                val target = File(dir, reservedStem + f.name.substring(oldStem.length))
                 if (target.exists()) continue
-                if (f.renameTo(target) && f == file) result = target
+                f.renameTo(target)
             }
-            return result
+            return reserved
         } catch (_: Exception) { return file }
     }
 
