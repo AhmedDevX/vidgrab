@@ -116,6 +116,56 @@ object Ui {
     fun tile(ctx: Context): Drawable = GradientDrawable().apply { cornerRadius = 12 * ctx.resources.displayMetrics.density; setColor(goldDeep(ctx)) }
 
 
+    // ---- The round mark on the home screen: the logo at the top and the big download button under it. It wears the
+    // theme's own colour, and its glyph is picked so the two always contrast, whatever the theme.
+
+    /** The colour that mark is filled with: the picked colour for a custom theme, the sky blue, true black for the black
+     *  theme, and the sand gold everywhere else. */
+    fun markFill(ctx: Context): Int {
+        if (sky(ctx)) return 0xFF34B1EB.toInt()
+        val t = themeName(ctx)
+        if (t == "custom") {
+            val c = customAccent(ctx)
+            if (c != null) {
+                val hsv = FloatArray(3); Color.colorToHSV(c, hsv)
+                if (hsv[2] < 0.06f) return Color.BLACK          // a black pick stays black, like the black theme
+                if (hsv[2] < 0.7f) hsv[2] = 0.7f                // a dark pick is lifted so the mark reads on a dark screen
+                return Color.HSVToColor(hsv)
+            }
+        }
+        if (t == "black") return Color.BLACK
+        // On the cream light theme the sand is too close to the background to read as a shape, so the mark takes the
+        // darker end of it.
+        if (t == "light") return goldDeeper(ctx)
+        return goldDeep(ctx)
+    }
+
+    /** WCAG contrast ratio of two colours: 1.0 for the same colour, 21.0 for black on white. */
+    private fun ratio(a: Int, b: Int): Double {
+        val la = androidx.core.graphics.ColorUtils.calculateLuminance(a)
+        val lb = androidx.core.graphics.ColorUtils.calculateLuminance(b)
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+    }
+
+    /** The glyph on that mark: white once it clears 3:1 against the fill, otherwise the dark brown ink. Sand gold keeps
+     *  the dark glyph it always had, because white on it would be the weaker of the two. */
+    fun markInk(ctx: Context): Int {
+        val f = markFill(ctx)
+        return if (ratio(f, Color.WHITE) >= 3.0) Color.WHITE else 0xFF2A1F14.toInt()
+    }
+
+    /** The mark itself: the theme colour as a soft top-left to bottom-right gradient. A black fill gets a hairline light
+     *  ring, because a black circle on a black screen would otherwise have no edge at all. */
+    fun markOval(ctx: Context): Drawable {
+        val f = markFill(ctx)
+        val dark = androidx.core.graphics.ColorUtils.calculateLuminance(f) < 0.06
+        val d = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+            if (dark) f else mixc(f, Color.WHITE, 0.16f),
+            if (dark) f else mixc(f, Color.BLACK, 0.16f))).apply { shape = GradientDrawable.OVAL }
+        if (dark) d.setStroke((1.2f * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(1), 0x40FFFFFF)
+        return d
+    }
+
     /** The accent picked on the colour wheel, or null when no custom colour is set. */
     fun customAccent(ctx: Context): Int? {
         val p = ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)

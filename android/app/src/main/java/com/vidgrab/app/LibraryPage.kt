@@ -1439,7 +1439,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     /** Selection bar: add every selected file to one playlist (existing or a new one). */
-    /** Selection bar: put the selected songs at the end of the playing queue, or start playing them when nothing is playing. */
+    /** Selection bar: put the selected songs in the queue right after the one playing now, or start playing them when nothing is playing. */
     private fun addSelectedToQueue() {
         val songs = shownNow.filter { it.kind == FileKind.AUDIO && it.uri.toString() in selected }
             .ifEmpty { selectedItems().filter { it.kind == FileKind.AUDIO } }
@@ -1694,6 +1694,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         list.addView(Pictures.panel(context, dp) { requestImagePermission?.invoke() })
     }
 
+    /** A playlist's songs, the most recently added first. A song the build saved a moment for is ranked by it; one
+     *  from an older build keeps its stored position (a number far smaller than any real moment), so an old playlist
+     *  keeps the order it already had. This is what the playlist's cover is taken from, whatever the list is sorted by. */
+    private fun recentFirst(pl: Playlists.Pl, files: List<LibItem>): List<LibItem> {
+        val pos = HashMap<String, Long>()
+        files.forEachIndexed { i, f -> pos[f.uri.toString()] = i.toLong() }
+        return files.sortedByDescending { pl.added[it.uri.toString()] ?: pos[it.uri.toString()] ?: 0L }
+    }
+
     private fun renderPlaylists(dp: Float, sub: Int, primary: Int) {
         list.removeAllViews()
         empty.visibility = View.GONE
@@ -1737,7 +1746,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             val byUriAll = items.associateBy { it.uri.toString() }
             all.forEach { pl ->
-                val songsOf = pl.items.mapNotNull { byUriAll[it] }
+                // Newest first, so the card wears the cover of the song he added last, not of the oldest one.
+                val songsOf = recentFirst(pl, pl.items.mapNotNull { byUriAll[it] })
                 list.addView(mediaCard(dp, sub, pl.name, songsOf.size, songsOf, R.drawable.tile_pink,
                     { confirmDeletePlaylist(pl.name) }) { openPlaylist = pl.name; render() })
             }
@@ -1747,9 +1757,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val byUri = items.associateBy { it.uri.toString() }
         val sp = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
         val sortKey = "plsort_" + cur.name
-        // "My order" is gone from this sheet: the stored order is insertion order, so a song he had just added sat at
-        // the bottom. Date added replaces it, newest first, and a playlist still holding the old "custom" value falls
-        // through to the same default.
+        // "My order" is gone from this sheet: it showed the stored order, which was insertion order, so a song he had
+        // just added sat at the bottom. Date added replaces it, newest first, and a playlist still holding the old
+        // "custom" value falls through to the same default.
         val storedSort = sp.getString(sortKey, "new") ?: "new"
         // A playlist still holding "custom", or anything else this build does not know, reads as the default, so the
         // menu ticks the option the list is actually showing and the first tap on it does what the label says.
@@ -1813,7 +1823,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         head.addView(sortIcon, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply { marginStart = (8 * dp).toInt() })
         list.addView(head)
-        val coverSrc = songs.take(5)
+        // The cover is the last song he added, whatever this list is sorted by; the songs before it stand in only when
+        // that one has no picture yet.
+        val coverSrc = recentFirst(cur, inOrder).take(5)
         if (coverSrc.isNotEmpty()) Thread {
             var art: android.graphics.Bitmap? = null
             for (s0 in coverSrc) { art = try { Covers.loadCover(context, s0.uri, s0.name, 400) } catch (_: Exception) { null }; if (art != null) break }

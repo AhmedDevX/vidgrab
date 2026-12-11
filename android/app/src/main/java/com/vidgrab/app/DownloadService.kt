@@ -862,9 +862,11 @@ class DownloadService : Service() {
             // A cancel that arrived while yt-dlp or the repair was running must not end with a file in Downloads.
             if (job.cancelled()) throw IllegalStateException("cancelled")
             if (!audioOnly) job.qualityNote = qualityNoteFor(job, produced0, bestKnownHeight(url))
-            val produced = shortenName(produced0, tmpDir)
+            val siteTitle = produced0.nameWithoutExtension
+            val produced = shortenName(produced0, tmpDir, !audioOnly)
             val savedName = copyToDownloads(produced)
-            try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref)) } catch (_: Exception) {}
+            // The site's own title is kept with the file, because the saved name is now only a couple of words.
+            try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref), siteTitle) } catch (_: Exception) {}
             if (!audioOnly && subs != null) {
                 var srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
                 var secondPass = false
@@ -1238,12 +1240,17 @@ class DownloadService : Service() {
     }
 
     /** A plain reason for the subtitle result, from what yt-dlp printed. */
-    /** Gives the finished file (and the cover, subtitle and lyrics files made with it) a short, readable name.
-     *  Already downloaded files are not touched. If anything fails the original name is kept. */
-    private fun shortenName(file: File, dir: File): File {
+    /** Gives the finished file (and the cover, subtitle and lyrics files made with it) a short, readable name: the two
+     *  or three words that say what it is, with the site name and the jammed characters gone. The site's own title is
+     *  kept with the file (see OrganizeStore.remember), so nothing is lost. Already downloaded files are not touched.
+     *  If anything fails the original name is kept. */
+    private fun shortenName(file: File, dir: File, video: Boolean): File {
         try {
             val oldStem = file.nameWithoutExtension
-            val newStem = FileNames.smart(oldStem)
+            // A video's title from a site (Facebook above all) is a sentence with the site name in it, so it is cut to
+            // the few words that say what it is. Songs usually arrive short and often carry "Artist - Title", so they
+            // only get the hashtags, emojis and "subscribe" text taken out, as before.
+            val newStem = if (video) FileNames.short(oldStem) else FileNames.smart(oldStem)
             if (newStem == oldStem || newStem.isEmpty()) return file
             var result = file
             for (f in dir.listFiles() ?: emptyArray()) {

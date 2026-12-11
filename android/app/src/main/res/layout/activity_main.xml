@@ -38,17 +38,18 @@
                     android:layout_marginBottom="12dp">
 
                     <FrameLayout
+                        android:id="@+id/homeOrb"
                         android:layout_width="64dp"
                         android:layout_height="64dp"
                         android:background="@drawable/orb">
 
                         <ImageView
+                            android:id="@+id/homeOrbIcon"
                             android:layout_width="28dp"
                             android:layout_height="28dp"
                             android:layout_gravity="center"
                             android:importantForAccessibility="no"
-                            android:src="@drawable/ic_download"
-                            app:tint="#FF2A1F14" />
+                            android:src="@drawable/ic_download" />
                     </FrameLayout>
 
                     <LinearLayout

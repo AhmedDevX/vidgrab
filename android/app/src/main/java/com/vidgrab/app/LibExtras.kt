@@ -119,7 +119,9 @@ object Playlists {
         if (uri.toString() in pl.items) return@synchronized false
         // Never tie: a song added in the same millisecond as the one before it still has to sort above it.
         val stamp = maxOf(System.currentTimeMillis(), (pl.added.values.maxOrNull() ?: 0L) + 1)
-        save(c, all.map { if (it.name == name) Pl(it.name, it.items + uri.toString(), it.added + (uri.toString() to stamp)) else it })
+        // The newest song goes first in the stored order too, so every view of the playlist (the list, its cover, Manage
+        // songs) has it on top, not just the view that happens to sort by the date it was added.
+        save(c, all.map { if (it.name == name) Pl(it.name, listOf(uri.toString()) + it.items, it.added + (uri.toString() to stamp)) else it })
         true
     }
 
@@ -134,7 +136,8 @@ object Playlists {
         // and its last song is the newest. A shared value would tie and leave the first song on top.
         val base = maxOf(System.currentTimeMillis(), (pl.added.values.maxOrNull() ?: 0L) + 1)
         val stamps = fresh.mapIndexed { i, u -> u to (base + i) }.toMap()
-        save(c, all.map { if (it.name == name) Pl(it.name, it.items + fresh, it.added + stamps) else it })
+        // Reversed, so the last song picked (the newest, and the one with the highest stamp) ends up at the very top.
+        save(c, all.map { if (it.name == name) Pl(it.name, fresh.reversed() + it.items, it.added + stamps) else it })
         fresh.size
     }
 

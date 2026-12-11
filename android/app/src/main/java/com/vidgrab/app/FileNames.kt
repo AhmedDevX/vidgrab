@@ -34,6 +34,26 @@ object FileNames {
         "\u0627\u0634\u062a\u0631\u0643 \u0641\u064a \u0627\u0644\u0642\u0646\u0627\u0629", "\u0627\u0634\u062a\u0631\u0643\u0648\u0627 \u0641\u064a \u0627\u0644\u0642\u0646\u0627\u0629",
         "\u0627\u0634\u062a\u0631\u0643", "\u0627\u0634\u062a\u0631\u0643\u0648\u0627")
 
+    /** Words a title carries that say nothing about the file: the site it came from, and the site's own word for what
+     *  kind of thing it is. Matched whole and case-insensitively, so "facebook" goes but "facebooking" stays. */
+    private val NOISE = listOf(
+        "facebook", "fb", "youtube", "youtu", "tiktok", "instagram", "insta", "twitter", "whatsapp", "telegram",
+        "snapchat", "reddit", "pinterest", "dailymotion", "vimeo", "soundcloud", "spotify", "linkedin", "tumblr",
+        "\u0641\u064a\u0633\u0628\u0648\u0643", "\u064a\u0648\u062a\u064a\u0648\u0628", "\u062a\u064a\u0643 \u062a\u0648\u0643",
+        "\u0627\u0646\u0633\u062a\u0642\u0631\u0627\u0645", "\u0627\u0646\u0633\u062a\u062c\u0631\u0627\u0645", "\u062a\u0644\u064a\u062c\u0631\u0627\u0645",
+        "\u062a\u0644\u064a\u062c\u0631\u064a\u0645", "\u0648\u0627\u062a\u0633\u0627\u0628", "\u062a\u0648\u064a\u062a\u0631",
+        "video", "videos", "reel", "reels", "shorts", "watch", "clip", "official", "hd", "4k", "8k", "mp4",
+        "com", "net", "org", "www", "http", "https",
+        "\u0641\u064a\u062f\u064a\u0648", "\u0645\u0642\u0637\u0639", "\u0645\u0634\u0627\u0647\u062f\u0629")
+
+    /** Joining words that carry no meaning on their own. They are skipped when the few words are picked, so a title
+     *  gives "\u062a\u0645\u0627\u0631\u064a\u0646 \u0639\u0636\u0644\u0627\u062a" rather than ending on a preposition. */
+    private val FILLER = setOf(
+        "\u0641\u064a", "\u0639\u0644\u0649", "\u0645\u0646", "\u0627\u0644\u0649", "\u0625\u0644\u0649", "\u0645\u0639", "\u0639\u0646",
+        "\u0648", "\u0627\u0648", "\u0623\u0648",
+        "the", "a", "an", "of", "to", "in", "on", "at", "for", "and", "or", "by", "with",
+        "how", "why", "what", "when", "where", "who", "is", "are", "it", "its", "this", "that", "you", "your", "my")
+
     private fun isEmojiLike(cp: Int): Boolean =
         cp in 0x1F000..0x1FFFF || cp in 0x2600..0x27BF || cp in 0xFE00..0xFE0F || cp == 0x200D || cp == 0x20E3 ||
             cp in 0x2B00..0x2BFF || cp in 0x2300..0x23FF || cp in 0xE0000..0xE007F
@@ -64,5 +84,31 @@ object FileNames {
             if (t.isNotEmpty() && Character.isHighSurrogate(t.last())) t = t.dropLast(1)
         }
         return if (t.length < 3) stem else t
+    }
+
+    /** The two or three words that say what the file is, which is what a downloaded name should be: [smart] first
+     *  (hashtags, emojis, "subscribe" text), then the site name and the site's word for the thing, then every jammed
+     *  separator turned into a space, then the rest cut to [words] words. An "Artist - Title" song keeps that shape,
+     *  because the library reads the artist from it: two words of artist, then [words] of title. The caller keeps the
+     *  original title, so nothing is lost. A name that is already this short comes back as it is. */
+    fun short(stem: String, words: Int = 3): String {
+        var t = smart(stem, max = 90)
+        for (s in NOISE) t = t.replace(Regex("(?<!\\p{L})" + Regex.escape(s) + "(?!\\p{L})", RegexOption.IGNORE_CASE), " ")
+        // The song separator is held aside, so the cleanup below does not flatten it into an ordinary space.
+        t = t.replace(" - ", " \u00a7 ")
+        t = t.replace(Regex("[_\\-+.,;:!?()\\[\\]{}<>\"'|/\\\\*~^=#@&$%\u060c\u061b\u061f\u00ab\u00bb]+"), " ")
+        t = t.replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty()) return smart(stem)
+        val segs = t.split('\u00a7').map { s -> s.trim().split(' ').filter { it.isNotBlank() } }.filter { it.isNotEmpty() }
+        if (segs.isEmpty()) return smart(stem)
+        if (segs.size >= 2) {
+            val artist = segs[0].take(2).joinToString(" ")
+            val title = segs[1].take(words).joinToString(" ")
+            if (artist.isNotEmpty() && title.isNotEmpty()) return "$artist - $title"
+        }
+        val flat = segs.flatten()
+        val kept = flat.filter { it.lowercase() !in FILLER }
+        val picked = (if (kept.isEmpty()) flat else kept).take(words)
+        return picked.joinToString(" ").ifEmpty { smart(stem) }
     }
 }

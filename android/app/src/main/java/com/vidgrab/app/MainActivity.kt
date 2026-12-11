@@ -483,6 +483,7 @@ class MainActivity : AppCompatActivity() {
         setupSettings()
         setupSettingsMenu()
         styleUrlBar()
+        applyHomeMark()
         buildHomeHero()
         buildQualityRow()
         buildSubtitleRow()
@@ -1932,6 +1933,12 @@ class MainActivity : AppCompatActivity() {
         col.addView(menu, 3)
     }
 
+    /** The logo at the top of the Download page: the same theme colour and the same glyph rule as the big mark below. */
+    private fun applyHomeMark() {
+        (findViewById<View>(R.id.homeOrb))?.background = Ui.markOval(this)
+        (findViewById<ImageView>(R.id.homeOrbIcon))?.setColorFilter(Ui.markInk(this))
+    }
+
     /** Empty-home look: big round download button and tagline.
      *  Hidden as soon as something is typed or pasted, so it never pushes the quality list down. */
     private fun buildHomeHero() {
@@ -1945,13 +1952,14 @@ class MainActivity : AppCompatActivity() {
         val block = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL }
 
         val hero = FrameLayout(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFFE9D3AB.toInt(), 0xFFC49A70.toInt(), 0xFFA9805C.toInt())).apply { shape = GradientDrawable.OVAL }
+            // The theme's own colour, with a glyph that contrasts with it: white on a dark or black mark, dark ink on
+            // the sand gold. Same pair as the logo at the top of this page.
+            background = Ui.markOval(this@MainActivity)
             elevation = 14 * dp
             isClickable = true; isFocusable = true
             contentDescription = getString(R.string.download)
             addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_download); setColorFilter(Ui.ink(this@MainActivity))
+                setImageResource(R.drawable.ic_download); setColorFilter(Ui.markInk(this@MainActivity))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(px(72), px(72), android.view.Gravity.CENTER))
             setOnClickListener {

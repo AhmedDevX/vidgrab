@@ -142,12 +142,17 @@ object OrganizeStore {
     /** yt-dlp's extractor id (site key) for a download, remembered with the link. */
     fun sourceExtractor(c: Context, name: String): String? = p(c).getString("x:$name", null)
 
+    /** The title the site gave, before the saved name was cut down to a couple of words. Kept so nothing is lost. */
+    fun originalName(c: Context, name: String): String? = p(c).getString("o:$name", null)
+
     /** Called when a download is saved: remembers the link kind (Shorts), the source link and extractor,
-     *  and yt-dlp's categories and tags, when it gave any. */
-    fun remember(c: Context, savedName: String, url: String, info: File?) {
+     *  and yt-dlp's categories and tags, when it gave any. [originalName] is the title as the site wrote it, kept
+     *  when the saved name is a shortened form of it. */
+    fun remember(c: Context, savedName: String, url: String, info: File?, originalName: String? = null) {
         val e = p(c).edit()
         if (Topics.urlIsShort(url)) e.putBoolean("s:$savedName", true)
         if (url.isNotBlank()) e.putString("u:$savedName", url)
+        if (!originalName.isNullOrBlank() && originalName != savedName.substringBeforeLast('.')) e.putString("o:$savedName", originalName)
         try {
             if (info != null) {
                 val j = JSONObject(info.readText())
