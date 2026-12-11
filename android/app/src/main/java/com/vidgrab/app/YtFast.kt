@@ -68,6 +68,9 @@ object YtFast {
     /** A player client: name, X-YouTube-Client-Name/Version and the context object sent in the body. */
     private class Client(val name: String, val num: String, val ver: String, val ctx: JSONObject, val ua: String)
 
+    /** Name of the client that last answered with a stream list, tried first on the next read. */
+    @Volatile private var lastGood: String? = null
+
     private fun ctx(name: String, ver: String, vararg extra: Pair<String, Any>): JSONObject {
         val o = JSONObject().put("clientName", name).put("clientVersion", ver).put("hl", "en")
         for ((k, v) in extra) o.put(k, v)
@@ -204,7 +207,11 @@ object YtFast {
         val id = videoId(url) ?: return null
         if (!force) cached(url)?.let { return it }
         var lastNote = ""
-        for (c in clients) {
+        // The client that answered last time goes first. A phone network can refuse the first few clients outright
+        // (each refusal costs a full round trip), so remembering the winner turns a slow read into a fast one.
+        val good = lastGood
+        val order = if (good == null) clients else clients.sortedBy { if (it.name == good) 0 else 1 }
+        for (c in order) {
             var j = player(id, c, null)
             var status = j?.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
             if (status == "LOGIN_REQUIRED") {
@@ -219,6 +226,7 @@ object YtFast {
                 continue
             }
             val sd = j.optJSONObject("streamingData") ?: continue
+            lastGood = c.name
             val all = ArrayList<JSONObject>()
             sd.optJSONArray("adaptiveFormats")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }
             sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all += it } }

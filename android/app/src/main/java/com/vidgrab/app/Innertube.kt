@@ -86,7 +86,9 @@ object Innertube {
 
     /** Public search results as video cards, or an empty list. */
     fun anonSearch(query: String): Pair<List<FeedItem>, String>? {
-        val j = anon("search", JSONObject().put("query", query)) ?: return null
+        // Videos only ("EgIQAQ=="), which is all this screen shows: the unfiltered answer carries channels,
+        // playlists and shelves as well and measured 711-736 KB against 400-418 KB for the same query.
+        val j = anon("search", JSONObject().put("query", query).put("params", "EgIQAQ%3D%3D")) ?: return null
         val l = videos(j).filter { it.id.length == 11 }
         return if (l.isEmpty()) null else l to j.toString()
     }
