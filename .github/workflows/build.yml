@@ -241,6 +241,22 @@ jobs:
           body: |
             Built automatically from tag ${{ github.ref_name }}.
 
+            What is in this build:
+            - Adding a song to the queue puts it next, right after the one playing, instead of at the end of the queue.
+            - A playlist's cover is the cover of the song that was added last.
+            - A newly added song goes to the top of the playlist, in the stored order as well as in the list.
+            - The download mark on the home page and the logo beside it take the theme colour, and the glyph on them
+              is picked so it stays readable on that colour.
+            - A downloaded video is named with two or three words: the site name, the hashtags, the emojis and the
+              jammed characters are dropped, and the site's own title is kept with the file.
+            - A reminder every five minutes with the bundled voice saying «صلِّ على رسول الله», which fires with the
+              app closed. Deeny > Reminders > Content > Voice, and it sets the interval to five minutes.
+
+            Still to be checked on a phone:
+            - the queue insert, a real video download, and the voice reminder appearing with its sound;
+            - Doze delay, a battery manager like Honor's, rescheduling after a reboot, and Do Not Disturb silencing
+              the sound. Those four can only be shown on the phone itself.
+
             - Android: install `VidGrab-${{ github.ref_name }}-phone-64bit.apk`
               on any phone from the last several years, or
               `VidGrab-${{ github.ref_name }}-phone-32bit.apk` on an older

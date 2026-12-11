@@ -2,6 +2,15 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.4
+
+- Queue: adding songs puts them next, right after the song playing now, instead of at the end of the queue. With the first song playing the new one is second; after two songs have played it is the fourth. Nothing playing still means the end, and the shuffle-off order keeps the same place.
+- Playlists: a newly added song goes to the top of the stored order as well as of the list, so the playlist's cover and Manage songs agree with the date-added sort. The date-added stamps are unchanged, and a batch is stored newest-first.
+- A playlist's cover is now the cover of the song added last, in the playlists list and in the playlist header, whatever the list is sorted by; the songs before it stand in only when that one has no picture.
+- The home page's download mark and the logo beside it take the theme colour (sky blue, true black, the custom pick, a darker sand on the light theme) with a glyph chosen for contrast: white once it clears 4.5:1 on that fill, otherwise the dark ink. A black mark also gets a hairline light ring so the circle has an edge on a black screen.
+- A downloaded video is named with two or three words: the site name, the site's word for the thing, hashtags, emojis, call-to-action text and jammed separators are dropped, and joining words are skipped. Songs are untouched, so "Artist - Title" still gives the artist. A name that would collide gets " (2)", and the site's own title is kept with the file in the metadata.
+- A five-minute voice reminder: Deeny > Reminders > Content > Voice posts the notification on its own channel carrying the bundled clip, and sets the interval to five minutes. It uses the existing alarm and receiver, so it fires with the app closed. A channel's sound is fixed when the channel is created, so a new clip needs a new channel version.
+
 ## v1.6.0
 
 - A fifth built-in theme, sky blue, next to light, dark, glass and black. It is picked from the same place as the other four, and every screen reads its colours from the theme: the twenty screens that held colours in code now ask the theme for them, and each of those colours is the exact one that screen used before for the other four themes, so nothing changed there.
