@@ -242,30 +242,22 @@ jobs:
             Built automatically from tag ${{ github.ref_name }}.
 
             What is in this build:
-            - Adding a song to the queue puts it next, right after the one playing, instead of at the end of the queue.
-            - A playlist's cover is the cover of the song that was added last.
-            - A newly added song goes to the top of the playlist, in the stored order as well as in the list.
-            - The download mark on the home page and the logo beside it take the theme colour, and the glyph on them
-              is picked so it stays readable on that colour.
-            - A downloaded video is named with two or three words: the site name, the hashtags, the emojis and the
-              jammed characters are dropped, and the site's own title is kept with the file.
-            - A reminder every five minutes with the bundled voice saying «صلِّ على رسول الله», which fires with the
-              app closed. Deeny > Reminders > Content > Voice, and it sets the interval to five minutes.
+            - A downloaded video's name is the two or three words that say what it is. A view count ("76K views"),
+              a duration ("1:17:58"), a separator, the site name, hashtags, emojis and jammed characters are not
+              treated as a title; when nothing but those is left, the site's own full name is kept instead of a
+              short name that tells you nothing.
+            - The site's own title is still kept with the file, so nothing is lost.
+            - A song keeps its "Artist - Title" shape, so the artist views keep working.
+            - YouTube search asks for videos only, which is all that screen shows: about 44% less to download and
+              parse for the same list.
+            - Reading a YouTube link tries first the client that answered last time, so a phone that has to skip a
+              few clients stops paying for them on every paste.
 
             Still to be checked on a phone:
-            - the queue insert, a real video download, and the voice reminder appearing with its sound;
+            - a real download from Facebook, to see the new name on a real title;
+            - the queue insert, the voice reminder and its sound, and the search and paste speed as felt on the phone;
             - Doze delay, a battery manager like Honor's, rescheduling after a reboot, and Do Not Disturb silencing
               the sound. Those four can only be shown on the phone itself.
-
-            - Android: install `VidGrab-${{ github.ref_name }}-phone-64bit.apk`
-              on any phone from the last several years, or
-              `VidGrab-${{ github.ref_name }}-phone-32bit.apk` on an older
-              32-bit phone.
-            - `vidgrab-${{ github.ref_name }}-windows.zip` is the unpacked
-              Windows build: unzip it and run `VidGrab.exe`. No Python needed.
-            - `VidGrab-NOTICES-*.zip` hold the third-party license texts;
-              the `ffmpeg-*-src` archives are the corresponding source for
-              the bundled GPL ffmpeg builds.
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip
