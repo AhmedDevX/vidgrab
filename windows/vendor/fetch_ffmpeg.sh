@@ -8,6 +8,8 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 curl -fL "$URL" -o "$TMP/ffmpeg.zip"
 echo "$SHA  $TMP/ffmpeg.zip" | sha256sum -c -
-unzip -q -o "$TMP/ffmpeg.zip" -d "$TMP/x"
+# No unzip on the Windows runner (and it is not guaranteed anywhere): python is set up for this job, so use it.
+python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$TMP/ffmpeg.zip" "$TMP/x" \
+  || python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$TMP/ffmpeg.zip" "$TMP/x"
 cp "$TMP"/x/*/bin/ffmpeg.exe "$TMP"/x/*/bin/ffprobe.exe "$DIR/"
 echo "OK: vendor/ffmpeg.exe + ffprobe.exe (ffmpeg n9.0.2-17-g2a571b6068, GPL build)"
