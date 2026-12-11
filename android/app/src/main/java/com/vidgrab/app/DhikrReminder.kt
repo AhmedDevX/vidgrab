@@ -73,8 +73,13 @@ object DhikrReminder {
     /** The bundled voice clip. Looked up by name so the file can be dropped into res/raw without a code change;
      *  0 means it is not bundled in this build yet. */
     private fun voiceRes(ctx: Context): Int = try {
-        ctx.resources.getIdentifier(VOICE_RAW, "raw", ctx.packageName)
-    } catch (_: Throwable) { 0 }
+        // Referenced directly, not only by name: resource shrinking drops a file nothing points at, and then the
+        // channel would come up silent. The by-name lookup stays as the fallback for a future swap.
+        val direct = R.raw.salawat
+        if (direct != 0) direct else ctx.resources.getIdentifier(VOICE_RAW, "raw", ctx.packageName)
+    } catch (_: Throwable) {
+        try { ctx.resources.getIdentifier(VOICE_RAW, "raw", ctx.packageName) } catch (_: Throwable) { 0 }
+    }
 
     private fun ensureVoiceChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
