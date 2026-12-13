@@ -73,9 +73,18 @@ class MainActivity : AppCompatActivity() {
         private const val WALLET_APP_PACKAGE = "com.orange.mobinilandme"
         /** Rabt repo and releases (the repo is named "rapt"). If empty, the Rabt button opens the GitHub profile. */
         private const val RABT_URL = "https://github.com/AhmedDevX/rapt/releases/latest"
-        /** How long the fast player read may run before the app stops waiting for it and lets the yt-dlp numbers
-         *  fill the rows, which is the old path. */
+        /** How long the yt-dlp read defers to the fast player read before it takes the rows itself. Within this
+         *  window the player read owns the rows and the sheet. */
         private const val FAST_READ_LIMIT_MS = 5000L
+        /** How long the fast player read keeps trying after that window has closed. Its answer is used only if the
+         *  yt-dlp read has not written the rows yet, so nothing is ever rewritten on screen; it is just never
+         *  thrown away while it is still the sooner answer. */
+        private const val FAST_READ_CEILING_MS = 15000L
+        /** Ceiling for one yt-dlp read of a link on this screen: the socket wait and the retry counts, so a
+         *  connection that stalls costs seconds instead of the extractor's own default (20 s per request, three
+         *  extractor retries, then this screen reads the link a second time with the other player client). */
+        private const val READ_SOCKET_TIMEOUT = "10"
+        private const val READ_RETRIES = "2"
     }
 
     private val urlRegex = Regex("https?://\\S+")
@@ -2363,6 +2372,11 @@ class MainActivity : AppCompatActivity() {
     /** The link the read in flight is for, so typing a different one cancels it and the sheet it would open. */
     private var fetchUrl: String? = null
 
+    /** The link this screen is reading now, and the two reads that carry it (the player read and the yt-dlp read).
+     *  A second request for the same link while these are alive is the same read, not a new one. */
+    private var readingUrl: String? = null
+    private var readJobs: List<kotlinx.coroutines.Job> = emptyList()
+
     /** Run [block] now, or as soon as the app lock is gone: no dialog may sit on top of the lock screen. */
     private fun whenUnlocked(block: () -> Unit) {
         if (!AppLock.locked()) { block(); return }
@@ -2376,6 +2390,11 @@ class MainActivity : AppCompatActivity() {
         val url = currentUrl() ?: return
         // Nothing is read behind the lock screen.
         if (AppLock.locked()) return
+        // The link already being read is not read a second time: a second tap on Fetch (or a shared link arriving
+        // while the paste read is still going) used to start a whole second extraction on the same connection, and
+        // two Python processes competing is slower than either one alone. The screen is already in its reading
+        // state, and the read in flight still owns it.
+        if (url == readingUrl && readJobs.any { it.isActive }) return
         val my = ++infoSeq
         fetchUrl = url
         qualityChosen = false; updateDownloadButton()
@@ -2401,42 +2420,58 @@ class MainActivity : AppCompatActivity() {
         // quality he has picked cannot change under his hand.
         val sizesApplied = java.util.concurrent.atomic.AtomicBoolean(false)
         val sheetOpened = java.util.concurrent.atomic.AtomicBoolean(false)
-        val fastReadDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** True once the fast read has stopped waiting in front of the yt-dlp read: from then on the yt-dlp read
+         *  no longer defers to it, and the fast read may only fill the rows if nothing has filled them yet. */
+        val fastWindowClosed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val windowEnd = System.currentTimeMillis() + FAST_READ_LIMIT_MS
         fun openSheet() {
             if (sheetOpened.compareAndSet(false, true)) showQualityPicker()
         }
-        lifecycleScope.launch(Dispatchers.IO) {
-            // Really bounded: the read runs on its own thread and this waits FAST_READ_LIMIT_MS for it, because the
-            // HTTP calls inside it cannot be interrupted. A late answer is dropped, not killed.
-            try {
-                val fut = java.util.concurrent.CompletableFuture<YtFast.Info?>()
-                Thread {
-                    fut.complete(try { YtFast.info(url) } catch (_: Throwable) { null })
-                }.apply { isDaemon = true; name = "fast-info"; start() }
-                val fi = try { fut.get(FAST_READ_LIMIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                    catch (_: Exception) { null }
-                val fmts = if (fi != null) try { YtFast.fmts(fi) } catch (_: Exception) { null } else null
-                if (fi == null || fmts == null) return@launch
-                withContext(Dispatchers.Main) {
-                    if (isFinishing || isDestroyed || my != infoSeq) return@withContext
-                    if (sizesApplied.compareAndSet(false, true)) {
-                        applySizes(fmts, fi.seconds, topAny = fi.topHeight)
-                        // The same title and duration the yt-dlp line prints below, so the header and an open sheet
-                        // agree instead of leaving "fetching" over a list he can already use.
-                        if (fi.title.isNotBlank()) {
-                            infoText.text = if (fi.seconds > 0) "${fi.title} - ${fi.seconds / 60} min" else fi.title
-                        }
+        /** Write the rows from the player read and open the sheet, unless the yt-dlp read got there first. */
+        fun applyFast(fi: YtFast.Info?) {
+            if (fi == null) return
+            val fmts = try { YtFast.fmts(fi) } catch (_: Throwable) { null } ?: return
+            runOnUiThread {
+                if (isFinishing || isDestroyed || my != infoSeq) return@runOnUiThread
+                if (sizesApplied.compareAndSet(false, true)) {
+                    applySizes(fmts, fi.seconds, topAny = fi.topHeight)
+                    // The same title and duration the yt-dlp line prints below, so the header and an open sheet
+                    // agree instead of leaving "fetching" over a list he can already use.
+                    if (fi.title.isNotBlank()) {
+                        infoText.text = if (fi.seconds > 0) "${fi.title} - ${fi.seconds / 60} min" else fi.title
                     }
                     openSheet()
                 }
-            } finally {
-                // Set only once the rows are written and the sheet asked for, so the yt-dlp side can never conclude
-                // this read is finished while its sizes are still on their way to the screen. A cancelled scope
-                // clears it too, so the other side never waits on a read that will not come back.
-                fastReadDone.set(true)
             }
         }
-        lifecycleScope.launch {
+        readingUrl = url
+        val jobFast = lifecycleScope.launch(Dispatchers.IO) {
+            // The read runs on its own thread because the HTTP calls inside it cannot be interrupted. It is waited
+            // for in two windows: FAST_READ_LIMIT_MS, during which the yt-dlp read defers to it, then up to
+            // FAST_READ_CEILING_MS, during which it can still fill the rows if the yt-dlp read has not. A late
+            // answer used to be dropped on the floor, which put the whole yt-dlp extraction in front of the sheet
+            // on a connection where the player answers in six or seven seconds instead of two.
+            val fut = java.util.concurrent.CompletableFuture<YtFast.Info?>()
+            try {
+                Thread {
+                    fut.complete(try { YtFast.info(url) } catch (_: Throwable) { null })
+                }.apply { isDaemon = true; name = "fast-info"; start() }
+                fun await(ms: Long): YtFast.Info? = try {
+                    fut.get(ms.coerceAtLeast(1), java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: Exception) { null }
+                val inWindow = await(FAST_READ_LIMIT_MS)
+                if (inWindow != null) { applyFast(inWindow); return@launch }
+                // The window closed with no answer: the yt-dlp read takes the rows from here.
+                fastWindowClosed.set(true)
+                val late = await(FAST_READ_CEILING_MS - FAST_READ_LIMIT_MS) ?: return@launch
+                applyFast(late)
+            } finally {
+                // Set once this read can no longer be waited on, so the yt-dlp side never waits on a read that
+                // will not come back (a cancelled scope reaches this too).
+                fastWindowClosed.set(true)
+            }
+        }
+        val jobYt = lifecycleScope.launch {
             var ytFmts: List<Fmt>? = null
             var ytDur = 0L
             val result = withContext(Dispatchers.IO) {
@@ -2451,6 +2486,12 @@ class MainActivity : AppCompatActivity() {
                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
                         req.addOption("--no-playlist")
                         req.addOption("--dump-json")
+                        // Bounded on purpose: yt-dlp's own defaults are a 20 s socket wait, ten retries and three
+                        // extractor retries, so one connection that stalls held "Fetching info..." for the better
+                        // part of a minute, and the fallback below then read the whole link a second time.
+                        req.addOption("--socket-timeout", READ_SOCKET_TIMEOUT)
+                        req.addOption("--retries", READ_RETRIES)
+                        req.addOption("--extractor-retries", READ_RETRIES)
                         return YoutubeDL.getInstance().execute(req, null, null).out
                     }
                     val fast = Engine.fastModeEnabled(this@MainActivity)
@@ -2514,15 +2555,17 @@ class MainActivity : AppCompatActivity() {
             // read he no longer needs.
             if (ok || !sheetOpened.get()) infoText.text = result
             if (!ok) return@launch
-            // These numbers are only the sheet's when the fast read produced nothing, so wait for that read to
-            // conclude first: it is bounded by FAST_READ_LIMIT_MS, and this loop is bounded on top of it.
-            val until = System.currentTimeMillis() + FAST_READ_LIMIT_MS + 1000
-            while (!fastReadDone.get() && System.currentTimeMillis() < until) kotlinx.coroutines.delay(50)
+            // These numbers are only the sheet's when the fast read produced nothing inside its window, so wait for
+            // that window to close first. The deadline is measured from the start of the read rather than from here,
+            // so this can never add a second full wait on top of the first one.
+            while (!fastWindowClosed.get() && System.currentTimeMillis() < windowEnd) kotlinx.coroutines.delay(50)
             if (isFinishing || isDestroyed || my != infoSeq) return@launch
             val f = ytFmts
             if (f != null && sizesApplied.compareAndSet(false, true)) applySizes(f, ytDur)
             openSheet()
         }
+        // Both reads of this link, so a second request for the same link can tell that one is already running.
+        readJobs = listOf(jobFast, jobYt)
     }
 
     /** Put an estimated size next to each quality (null formats = clear). [topAny] is the tallest picture the link

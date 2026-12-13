@@ -112,6 +112,12 @@ object YtFast {
     /** Links are IP bound and expire, so a remembered answer is used only for a short while. */
     private const val TTL_MS = 20L * 60 * 1000
 
+    /** How long the whole client walk may take. Every client that refuses costs a full round trip and the visitor
+     *  fetch costs another, so an unresponsive network used to keep this read running for forty five seconds after
+     *  the screen had already stopped waiting for it. Past this the read gives up and the caller uses yt-dlp, which
+     *  is bounded too. */
+    private const val DEADLINE_MS = 10_000L
+
     /** The 11 character video id in a YouTube link, or null. */
     fun videoId(url: String): String? =
         Regex("(?:youtu\\.be/|[?&]v=|/shorts/|/embed/|/live/|/v/)([A-Za-z0-9_-]{11})").find(url)?.groupValues?.get(1)
@@ -156,7 +162,7 @@ object YtFast {
             visitorTried = true
             val html = read("$ORIGIN/", "GET", null, mapOf(
                 "User-Agent" to "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15",
-                "Accept-Language" to "en-US,en;q=0.9"), 8000) ?: return null
+                "Accept-Language" to "en-US,en;q=0.9"), 4000) ?: return null
             val v = Regex("\"visitorData\"\\s*:\\s*\"([^\"]+)\"").find(html)?.groupValues?.get(1)
             if (!v.isNullOrEmpty()) visitorId = v
             return visitorId
@@ -188,7 +194,7 @@ object YtFast {
     private fun alive(url: String, ua: String): Boolean = try {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 6000; c.readTimeout = 6000
+            c.connectTimeout = 4000; c.readTimeout = 4000
             c.setRequestProperty("User-Agent", ua)
             c.setRequestProperty("Range", "bytes=0-1")
             c.responseCode == 200 || c.responseCode == 206
@@ -211,7 +217,11 @@ object YtFast {
         // (each refusal costs a full round trip), so remembering the winner turns a slow read into a fast one.
         val good = lastGood
         val order = if (good == null) clients else clients.sortedBy { if (it.name == good) 0 else 1 }
+        val started = System.currentTimeMillis()
         for ((n, c) in order.withIndex()) {
+            // The remembered client gets one quick try. After that the walk is bounded as a whole: a network that
+            // refuses client after client must not keep this read alive past the point where the caller gave up.
+            if (n > 0 && System.currentTimeMillis() - started > DEADLINE_MS) { lastNote = "read took too long"; break }
             // The remembered client gets one quick try: if it has gone stale, the read must not sit on it, and the
             // rest of the list follows immediately.
             val budget = if (n == 0 && good != null) 4000 else 9000
