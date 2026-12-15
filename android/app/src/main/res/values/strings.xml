@@ -502,8 +502,8 @@
     <string name="wn_title">What\'s new in WAGHA %1$s</string>
     <string name="wn_close">Got it</string>
     <string name="wn_version">Version %1$s</string>
-    <string name="wn_167_1">A video that is playing no longer lets the screen turn off: the display stays on and sleeps again as soon as you pause or close it. Songs do not hold the screen, so an audio screen still lets the display sleep.</string>
-    <string name="wn_167_2">When a site name cannot be looked up, the link is tried once more with an IPv4 lookup, and if that fails too WAGHA says so in plain words instead of showing the Python error. The app log records which side failed.</string>
+    <string name="wn_168_1">A video that is playing no longer lets the screen turn off: the display stays on and sleeps again as soon as you pause or close it. Songs do not hold the screen, so an audio screen still lets the display sleep.</string>
+    <string name="wn_168_2">When a site name cannot be looked up, the link is tried once more with an IPv4 lookup, and if that fails too WAGHA says so in plain words instead of showing the Python error. The app log records which side failed.</string>
     <string name="wn_153_1">This popup: after an update, WAGHA shows what was added once, the first time you open it.</string>
     <string name="wn_152_1">Settings > Downloads: choose the download folder, how many downloads run at once, a speed limit, and Wi-Fi only.</string>
     <string name="wn_152_2">Downloads page: rename files, mark favorites, make your own playlists, and filter Shorts.</string>
