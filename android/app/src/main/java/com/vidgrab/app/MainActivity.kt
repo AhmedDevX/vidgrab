@@ -2474,12 +2474,13 @@ class MainActivity : AppCompatActivity() {
         val jobYt = lifecycleScope.launch {
             var ytFmts: List<Fmt>? = null
             var ytDur = 0L
+            var dnsFailed = false
             val result = withContext(Dispatchers.IO) {
                 Engine.ensureInit(this@MainActivity)
                 if (!Engine.ready) return@withContext "Engine failed to start: ${Engine.error}"
                 try {
                     // Read the link once and keep yt-dlp's JSON: the sizes, the subtitle list and the download all use it.
-                    fun readInfo(fast: Boolean): String {
+                    fun readInfo(fast: Boolean, ipv4: Boolean = false): String {
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(this@MainActivity)?.let { req.addOption(it.first, it.second) }
                         Engine.cacheDirOption(this@MainActivity).let { req.addOption(it.first, it.second) }
@@ -2492,6 +2493,10 @@ class MainActivity : AppCompatActivity() {
                         req.addOption("--socket-timeout", READ_SOCKET_TIMEOUT)
                         req.addOption("--retries", READ_RETRIES)
                         req.addOption("--extractor-retries", READ_RETRIES)
+                        // A name the engine could not look up is asked once more with the IPv4 lookup only: on a
+                        // network whose IPv6 lookup answers with nothing this is the difference between a link that
+                        // reads and a link that never opens.
+                        if (ipv4) req.addOption("--force-ipv4")
                         return YoutubeDL.getInstance().execute(req, null, null).out
                     }
                     val fast = Engine.fastModeEnabled(this@MainActivity)
@@ -2515,7 +2520,10 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     val json = cachedJson ?: run {
-                        val raw = try { readInfo(fast) } catch (e: Exception) { if (fast) { usedFast = false; readInfo(false) } else throw e }
+                        val raw = try { Engine.dnsRetry(this@MainActivity, url) { ipv4 -> readInfo(fast, ipv4) } }
+                            catch (e: Exception) {
+                                if (fast) { usedFast = false; Engine.dnsRetry(this@MainActivity, url) { ipv4 -> readInfo(false, ipv4) } } else throw e
+                            }
                         val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
                             ?: throw IllegalStateException("No video information")
                         InfoCache.save(this@MainActivity, url, line, usedFast)
@@ -2530,6 +2538,7 @@ class MainActivity : AppCompatActivity() {
                     ytFmts = fmts; ytDur = dur
                     "${json.optString("title", "")}$mins"
                 } catch (e: Exception) {
+                    dnsFailed = Engine.isDnsFailure(e.message) || Engine.isDnsFailure(e.cause?.message)
                     // Never wipe rows he is already looking at in a sheet the fast read opened.
                     runOnUiThread { if (my == infoSeq && !sheetOpened.get()) applySizes(null, 0) }
                     // yt-dlp has no extractor: maybe a plain direct file link.
@@ -2554,7 +2563,12 @@ class MainActivity : AppCompatActivity() {
             // A sheet already open on the fast read's title must not have that title replaced by an error about a
             // read he no longer needs.
             if (ok || !sheetOpened.get()) infoText.text = result
-            if (!ok) return@launch
+            if (!ok) {
+                // A name lookup failure is not the end of it: the download asks again on its own, with the IPv4 lookup
+                // and its retries, so the sheet opens and the button is there instead of leaving him on a dead box.
+                if (dnsFailed && my == infoSeq) openSheet()
+                return@launch
+            }
             // These numbers are only the sheet's when the fast read produced nothing inside its window, so wait for
             // that window to close first. The deadline is measured from the start of the read rather than from here,
             // so this can never add a second full wait on top of the first one.

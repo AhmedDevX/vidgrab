@@ -366,7 +366,7 @@ class PlayerActivity : AppCompatActivity() {
         PlaybackBridge.uri = uri.toString()
         PlaybackBridge.kind = kind.name
         val screenL1 = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { syncService() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { syncService(); applyKeepScreen() }
             override fun onAudioSessionIdChanged(audioSessionId: Int) { applyEffects(p); if (viz != null) { stopViz(); startViz() } }
         }
         p.addListener(screenL1)
@@ -421,6 +421,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         val screenL2 = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
+                applyKeepScreen()
                 // Auto-play next (Settings > Player). On by default; only videos opened from the Files list have a queue.
                 if (state == Player.STATE_ENDED) adoptBridgeQueue()
                 val next = if (state == Player.STATE_ENDED && (kind == FileKind.VIDEO || kind == FileKind.AUDIO)) nextIndex() else -1
@@ -2739,12 +2740,28 @@ class PlayerActivity : AppCompatActivity() {
         else if (!videoLocked && !lyricsOn) { panelRef?.visibility = View.VISIBLE; topRef?.visibility = View.VISIBLE }
     }
 
+    /** True while this screen is holding the display awake (see applyKeepScreen). */
+    private var screenHeld = false
+
+    /** A video that is playing keeps the display awake. Without this the phone's own screen-off timer turns the screen
+     *  off in the middle of a video, and the video is then only heard. Songs never hold it: an audio screen nobody is
+     *  looking at should let the display sleep. It is released the moment playback pauses, ends or the screen closes,
+     *  so the phone goes back to its normal screen-off timing. */
+    private fun applyKeepScreen() {
+        val want = kindNow == FileKind.VIDEO && player?.isPlaying == true && !isFinishing && !isDestroyed
+        if (want == screenHeld) return
+        screenHeld = want
+        if (want) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     override fun onStart() {
         super.onStart()
         // Back on screen: the in-app controls take over from the notification.
         // (An older screen of a song that was replaced must not stop the service of the song now playing.)
         if (player != null && PlaybackBridge.player === player) stopService(Intent(this, PlaybackService::class.java))
         adoptBridgeQueue()
+        applyKeepScreen()
         AppLock.onStart(this)
     }
 
@@ -2767,6 +2784,9 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // The display is the phone's again: whatever plays on from here (a song, a floating video) holds no screen.
+        screenHeld = false
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         AppLock.onStop(this)
         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
         // Songs and audio-only video keep playing in the background (the service shows the notification); video pauses,

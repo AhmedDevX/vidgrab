@@ -67,15 +67,19 @@ object WatchPage {
         if (useCache) InfoCache.fresh(ctx, url, fast)?.let { f ->
             try { val t = f.readText(); if (t.startsWith("{")) return t } catch (_: Exception) {}
         }
-        val req = YoutubeDLRequest(url)
-        Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
-        Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
-        if (way.client != null) req.addOption("--extractor-args", "youtube:player_client=${way.client}")
-        else if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
-        req.addOption("--no-playlist"); req.addOption("--dump-json"); req.addOption("--no-warnings")
-        req.addOption("--socket-timeout", "15")
         val pid = "wi" + System.nanoTime()
-        val raw = bounded(pid, 40_000L) { YoutubeDL.getInstance().execute(req, pid, null).out }
+        // A name lookup that fails inside the bundled Python is retried once with the IPv4 lookup only.
+        val raw = Engine.dnsRetry(ctx, url) { ipv4 ->
+            val req = YoutubeDLRequest(url)
+            Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
+            Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
+            if (way.client != null) req.addOption("--extractor-args", "youtube:player_client=${way.client}")
+            else if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
+            req.addOption("--no-playlist"); req.addOption("--dump-json"); req.addOption("--no-warnings")
+            req.addOption("--socket-timeout", "15")
+            if (ipv4) req.addOption("--force-ipv4")
+            bounded(pid, 40_000L) { YoutubeDL.getInstance().execute(req, pid, null).out }
+        }
         val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") } ?: throw IllegalStateException("No info")
         if (way.client == null) InfoCache.save(ctx, url, line, fast)
         return line
@@ -121,17 +125,20 @@ object WatchPage {
         dir.listFiles()?.forEach { if (it.lastModified() < limit) it.deleteRecursively() }
         val tag = "w" + Integer.toHexString(url.hashCode())
         dir.listFiles()?.firstOrNull { it.name.startsWith("$tag.") && it.length() > 4096 }?.let { return it }
-        val req = YoutubeDLRequest(url)
-        Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
-        Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
-        req.addOption("--no-playlist")
-        req.addOption("-f", "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480]/b")
-        req.addOption("--merge-output-format", "mp4")
-        req.addOption("--socket-timeout", "20")
-        req.addOption("--retries", "2")
-        req.addOption("-o", "$tag.%(ext)s".let { File(dir, it).absolutePath })
         val pid = "ws" + System.nanoTime()
-        bounded(pid, 150_000L) { YoutubeDL.getInstance().execute(req, pid, null) }
+        Engine.dnsRetry(ctx, url) { ipv4 ->
+            val req = YoutubeDLRequest(url)
+            Engine.jsRuntimeOption(ctx)?.let { req.addOption(it.first, it.second) }
+            Engine.cacheDirOption(ctx).let { req.addOption(it.first, it.second) }
+            req.addOption("--no-playlist")
+            req.addOption("-f", "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480]/b")
+            req.addOption("--merge-output-format", "mp4")
+            req.addOption("--socket-timeout", "20")
+            req.addOption("--retries", "2")
+            if (ipv4) req.addOption("--force-ipv4")
+            req.addOption("-o", "$tag.%(ext)s".let { File(dir, it).absolutePath })
+            bounded(pid, 150_000L) { YoutubeDL.getInstance().execute(req, pid, null) }
+        }
         return dir.listFiles()?.filter { it.name.startsWith("$tag.") && !it.name.endsWith(".part") && it.length() > 4096 }
             ?.maxByOrNull { it.length() }
     }

@@ -257,13 +257,14 @@ object QualityPicker {
                 val savedLine = try { InfoCache.fresh(act, url, fastNow)?.readText()?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("{") } } catch (_: Exception) { null }
                 if (savedLine == null) Engine.ensureInit(act)
                 if (savedLine != null || Engine.ready) {
-                    fun read(fast: Boolean): String {
+                    fun read(fast: Boolean, ipv4: Boolean = false): String {
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(act)?.let { req.addOption(it.first, it.second) }
                         Engine.cacheDirOption(act).let { req.addOption(it.first, it.second) }
                         if (fast) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
                         req.addOption("--no-playlist")
                         req.addOption("--dump-json")
+                        if (ipv4) req.addOption("--force-ipv4")
                         return YoutubeDL.getInstance().execute(req, null, null).out
                     }
                     val fast = Engine.fastModeEnabled(act)
@@ -271,7 +272,11 @@ object QualityPicker {
                     // A read saved moments ago (prefetch or an earlier open) makes this instant.
                     val cachedLine = savedLine
                     val line = cachedLine ?: run {
-                        val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
+                        // A name lookup that fails inside the engine is retried once with the IPv4 lookup only.
+                        val raw = try { Engine.dnsRetry(act, url) { ipv4 -> read(fast, ipv4) } }
+                            catch (e: Exception) {
+                                if (fast) { usedFast = false; Engine.dnsRetry(act, url) { ipv4 -> read(false, ipv4) } } else throw e
+                            }
                         raw.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("{") }
                     }
                     if (line != null) {

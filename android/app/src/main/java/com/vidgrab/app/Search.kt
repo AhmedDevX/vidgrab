@@ -56,13 +56,17 @@ object Search {
     fun playlist(context: Context, url: String, max: Int = 200): List<SearchHit> {
         Engine.ensureInit(context)
         if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
-        val req = YoutubeDLRequest(url)
-        Engine.jsRuntimeOption(context)?.let { req.addOption(it.first, it.second) }
-        req.addOption("--flat-playlist")
-        req.addOption("--dump-json")
-        req.addOption("--no-warnings")
-        req.addOption("--playlist-end", max.toString())
-        val resp = YoutubeDL.getInstance().execute(req, null, null)
+        // A name lookup that fails inside the bundled Python is retried once with the IPv4 lookup only.
+        val resp = Engine.dnsRetry(context, url) { ipv4 ->
+            val req = YoutubeDLRequest(url)
+            Engine.jsRuntimeOption(context)?.let { req.addOption(it.first, it.second) }
+            req.addOption("--flat-playlist")
+            req.addOption("--dump-json")
+            req.addOption("--no-warnings")
+            req.addOption("--playlist-end", max.toString())
+            if (ipv4) req.addOption("--force-ipv4")
+            YoutubeDL.getInstance().execute(req, null, null)
+        }
         return parseLines(resp.out)
     }
 
@@ -71,12 +75,16 @@ object Search {
         if (q.isEmpty()) return emptyList()
         Engine.ensureInit(context)
         if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
-        val req = YoutubeDLRequest("ytsearch$count:$q")
-        Engine.jsRuntimeOption(context)?.let { req.addOption(it.first, it.second) }
-        req.addOption("--flat-playlist")
-        req.addOption("--dump-json")
-        req.addOption("--no-warnings")
-        val resp = YoutubeDL.getInstance().execute(req, null, null)
+        // A name lookup that fails inside the bundled Python is retried once with the IPv4 lookup only.
+        val resp = Engine.dnsRetry(context, q) { ipv4 ->
+            val req = YoutubeDLRequest("ytsearch$count:$q")
+            Engine.jsRuntimeOption(context)?.let { req.addOption(it.first, it.second) }
+            req.addOption("--flat-playlist")
+            req.addOption("--dump-json")
+            req.addOption("--no-warnings")
+            if (ipv4) req.addOption("--force-ipv4")
+            YoutubeDL.getInstance().execute(req, null, null)
+        }
         return parseLines(resp.out)
     }
 }

@@ -33,6 +33,51 @@ object Engine {
      *  that work. Which of them works today is a hypothesis: YouTube changes this often. */
     val FALLBACK_CLIENTS = listOf("ios", "tv", "mweb", "web")
 
+    /** True when a run failed because a name could not be looked up inside the bundled Python runtime:
+     *  "[Errno 7] No address associated with hostname", "[Errno -2] Name or service not known",
+     *  "getaddrinfo failed", "Temporary failure in name resolution". */
+    fun isDnsFailure(msg: String?): Boolean {
+        val t = (msg ?: return false).lowercase()
+        return "no address associated with hostname" in t || "name or service not known" in t ||
+            "getaddrinfo" in t || "name resolution" in t
+    }
+
+    /** Asks the phone's own resolver the same question the bundled Python could not answer. The reply tells a
+     *  device-wide name problem (a VPN or a Private DNS setting, which fails both) apart from a problem inside the
+     *  bundled runtime (only the Python side fails). Written to the app's log, never shown as an error. */
+    fun probeHost(url: String): String {
+        val host = try { java.net.URI(url).host } catch (_: Exception) { null } ?: return "no-host"
+        return try {
+            val all = java.net.InetAddress.getAllByName(host)
+            "ok n=" + all.size + " " + (all.firstOrNull()?.hostAddress ?: "?")
+        } catch (e: Exception) { "fail " + ((e.message ?: e.toString()).take(70)) }
+    }
+
+    /** Runs one yt-dlp read, and when the bundled Python could not resolve the site's name the same read is tried
+     *  once more with --force-ipv4: a network whose IPv6 lookup answers with nothing is the usual cause of that
+     *  message, and the IPv4 lookup is a different question to the same resolver. [block] builds and runs the
+     *  request, so every caller keeps its own options and the retry gets a request of its own. A failure that is not
+     *  about names is rethrown untouched; a name failure that survives the retry is rethrown with the plain sentence
+     *  the app shows, with the Python error kept as the cause. */
+    fun <T> dnsRetry(context: Context, url: String, block: (ipv4: Boolean) -> T): T {
+        return try {
+            block(false)
+        } catch (e: Exception) {
+            if (!isDnsFailure(e.message)) throw e
+            try {
+                CrashLog.note(context, "name lookup failed url=" + url.take(120) +
+                    "\nphone resolver: " + probeHost(url) + "\nerror: " + ((e.message ?: "").take(300)))
+            } catch (_: Throwable) {}
+            try { Thread.sleep(600) } catch (_: InterruptedException) {}
+            try {
+                block(true)
+            } catch (e2: Exception) {
+                if (!isDnsFailure(e2.message)) throw e2
+                throw IllegalStateException(context.getString(R.string.fail_r_dns), e2)
+            }
+        }
+    }
+
     /** The nightly yt-dlp is fetched at most once in this window, shared by every download: one refused link must
      *  not start a new download of yt-dlp for every song of a list. */
     private const val NIGHTLY_GAP_MS = 6L * 60 * 60 * 1000

@@ -518,17 +518,22 @@ class DownloadService : Service() {
                 if (line != null) InfoCache.drop(this, url)
                 Engine.ensureInit(this)
                 if (Engine.ready) {
-                    fun read(f: Boolean): String {
+                    fun read(f: Boolean, ipv4: Boolean = false): String {
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
                         Engine.cacheDirOption(this).let { req.addOption(it.first, it.second) }
                         if (f) req.addOption(Engine.FAST_CLIENT_OPTION.first, Engine.FAST_CLIENT_OPTION.second)
                         req.addOption("--no-playlist")
                         req.addOption("--dump-json")
+                        if (ipv4) req.addOption("--force-ipv4")
                         return YoutubeDL.getInstance().execute(req, null, null).out
                     }
                     var usedFast = fast
-                    val raw = try { read(fast) } catch (e: Exception) { if (fast) { usedFast = false; read(false) } else throw e }
+                    // A name lookup that fails inside the engine is retried once with the IPv4 lookup only.
+                    val raw = try { Engine.dnsRetry(this, url) { ipv4 -> read(fast, ipv4) } }
+                        catch (e: Exception) {
+                            if (fast) { usedFast = false; Engine.dnsRetry(this, url) { ipv4 -> read(false, ipv4) } } else throw e
+                        }
                     line = lineOf(raw)
                     if (line != null) InfoCache.save(this, url, line, usedFast)
                     info = parseOf(line)
@@ -667,6 +672,9 @@ class DownloadService : Service() {
             var client: String? = null
             var clientIdx = 0
             var attempts = 0
+            // A name the bundled Python could not look up is asked once more with the IPv4 lookup only, before the
+            // normal fallbacks: the same question to the same resolver a third time only spends attempts.
+            var dnsRetry = false
             job.detail = getString(R.string.dl_detail_reading)
             publish()
             fun runWithFormatFallback() {
@@ -693,6 +701,7 @@ class DownloadService : Service() {
                         req.addOption("--fragment-retries", "3")
                         req.addOption("--extractor-retries", "2")
                         req.addOption("--socket-timeout", "20")
+                        if (dnsRetry) req.addOption("--force-ipv4")
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
                         if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client")
@@ -744,6 +753,15 @@ class DownloadService : Service() {
                             if (pauseMs > 0 && room) {
                                 DlTiming.mark(job, "run wait-before-retry ms=$pauseMs attempt=$attempts")
                                 try { Thread.sleep(pauseMs) } catch (_: InterruptedException) {}
+                            }
+                            // The site's name could not be looked up inside the bundled Python. The run is asked again
+                            // with the IPv4 lookup only, and the phone's own resolver is asked the same question so the
+                            // timeline says which side failed: a VPN or a Private DNS setting fails both, the bundled
+                            // runtime alone fails only the first.
+                            if (Engine.isDnsFailure(e.message) && !dnsRetry && room) {
+                                dnsRetry = true
+                                DlTiming.mark(job, "name lookup failed; retrying with --force-ipv4; phone resolver=" + Engine.probeHost(url))
+                                continue
                             }
                             // The saved info or the fast client may not work for this link (expired stream links,
                             // missing formats): fall back to the normal full read and retry the same selector.
@@ -1295,6 +1313,7 @@ class DownloadService : Service() {
             "video unavailable" in l || "private video" in l || "been removed" in l || "your country" in l || "not available in" in l -> R.string.fail_r_unavail
             "403" in l || "429" in l || "forbidden" in l || "too many requests" in l -> R.string.fail_r_blocked
             "no output file" in l || "conflicting range" in l || "downloaded file is empty" in l -> R.string.fail_r_empty
+            Engine.isDnsFailure(msg) -> R.string.fail_r_dns
             "timed out" in l || "timeout" in l || "connection" in l || "network" in l || "resolve" in l || "ssl" in l ||
                 "unreachable" in l || "reset" in l || "eof" in l || "incomplete" in l || "urlopen" in l || "unable to download" in l -> R.string.fail_r_network
             else -> R.string.fail_r_unknown

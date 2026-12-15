@@ -2,6 +2,33 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.8
+
+- A video that is playing keeps the display awake. The player and the watch page hold the screen on only while a video is actually playing, and let go the moment it pauses, ends or the screen closes, so the phone goes back to its own screen-off timing. Songs never hold it: an audio screen nobody is looking at still sleeps.
+- A site name that cannot be looked up no longer ends a link read or a download on the first try. A yt-dlp run that fails with "No address associated with hostname" (or another name lookup error) is asked once more with the IPv4 lookup only, which is a different question to the same resolver. This covers the watch page read, the local save, search, playlist reading and the download itself.
+- When the retry fails too, the download timeline and the app log record the answer the phone's own resolver gave for the same host, so a VPN or Private DNS problem (both fail) can be told apart from a problem inside the bundled engine (only that side fails). The log leaves the phone only when the user sends it.
+- A name failure that survives the retry is shown as one plain sentence about the name lookup, with the VPN and Private DNS checks, instead of the Python error text.
+
+## v1.6.7
+
+- A link read on the paste screen is bounded: the yt-dlp read uses a 10 second socket wait with two retries instead of the extractor's own defaults, so a stalled connection costs seconds instead of the better part of a minute.
+- The fast player read is no longer thrown away when it answers after five seconds: it keeps trying for up to fifteen, and its numbers are used whenever the yt-dlp read has not filled the rows yet.
+- A second Fetch, or a shared link arriving while the same link is still being read, no longer starts a second extraction; the read in flight owns the screen.
+- The fast player read has its own ten second deadline and a shorter wait for the visitor data, so an unresponsive network cannot keep it running after the screen has stopped waiting.
+
+## v1.6.6
+
+- The update sheet says which path the update took (patch or whole file) and warns when the download would run on mobile data.
+- A patch that cannot be used falls back to the whole file with its own failure code instead of a silent retry.
+- The fast YouTube read keeps its last good client for four seconds before falling back, so a slow answer no longer turns into a second full read.
+- The release workflow fetches ffmpeg on the runner with Python, because the runner image no longer ships unzip.
+
+## v1.6.5
+
+- A downloaded video from a link that is not YouTube is named from the page title, with the site name, the site's word for the thing, hashtags, emojis and jammed separators dropped, and the original title kept in the file's metadata.
+- A name that would collide is numbered on from the existing one (2), (3), (4), and the file keeps its extension.
+- The five-minute voice reminder ships with its clip inside the app on its own notification channel.
+
 ## v1.6.4
 
 - Queue: adding songs puts them next, right after the song playing now, instead of at the end of the queue. With the first song playing the new one is second; after two songs have played it is the fourth. Nothing playing still means the end, and the shuffle-off order keeps the same place.
