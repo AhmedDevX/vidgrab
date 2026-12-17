@@ -48,12 +48,6 @@ data class LibItem(
  *  Artists, Albums, Playlists and Topics. */
 class LibraryPage(private val context: Context, private val hub: Boolean = false) {
 
-    init {
-        // The list of files hidden from this tab, read once when the page is built; the file-gone cleanup runs on
-        // every draw instead, so a hidden entry cannot outlive its file.
-        if (!hub) loadHidden()
-    }
-
     val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val empty = TextView(context)
@@ -313,14 +307,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     /** Files hidden from this tab's list without touching the file: a stable key of name + size, never the raw URI,
      *  which changes when the folder moves or the file is re-indexed. Stored in the app's own settings, and cleaned
-     *  of entries whose file is gone every time the list is drawn. */
-    private val hiddenKeys = HashSet<String>()
+     *  of entries whose file is gone every time the list is drawn. Read where it is declared: an init block at the
+     *  top of the class runs before this property exists and throws on a real phone (v1.6.9 shipped exactly that). */
+    private val hiddenKeys: MutableSet<String> = HashSet<String>().apply {
+        addAll(hiddenPrefs().getStringSet("lib_hidden", emptySet()) ?: emptySet())
+    }
     private fun hiddenPrefs() = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
     private fun keyOf(it: LibItem) = it.name + "|" + it.size
-    private fun loadHidden() {
-        hiddenKeys.clear()
-        hiddenKeys.addAll(hiddenPrefs().getStringSet("lib_hidden", emptySet()) ?: emptySet())
-    }
     private fun saveHidden() {
         hiddenPrefs().edit().putStringSet("lib_hidden", HashSet(hiddenKeys)).apply()
     }

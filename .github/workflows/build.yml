@@ -103,7 +103,7 @@ jobs:
           set -o pipefail
           cd android
           chmod +x gradlew
-          ./gradlew :app:testReleaseUnitTest --tests "com.vidgrab.app.SpeedMeterTest" --console=plain 2>&1 | tee ../unit-tests.log
+          ./gradlew :app:testReleaseUnitTest --tests "com.vidgrab.app.SpeedMeterTest" --tests "com.vidgrab.app.PageBuildTest" --console=plain 2>&1 | tee ../unit-tests.log
 
       - name: Keep the unit test log when they fail
         if: failure()
