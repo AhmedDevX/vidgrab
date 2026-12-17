@@ -965,6 +965,10 @@
     <string name="dl_card_waiting">مستني أول بايت</string>
     <string name="dl_card_failed_title">التحميل فشل</string>
     <string name="dl_card_failed">وقف قبل ما الملف يتحفظ.</string>
+    <string name="lib_copy_to">انسخ لمجلد</string>
+    <string name="lib_copy_done">اتنسخ في %1$s. الأصل فاضي مكانه زي ما هو.</string>
+    <string name="lib_copy_failed">النسخ ما كملش، فمفيش حاجة اتسابت وراه.</string>
+    <string name="lib_copy_no_folder">اختار مجلد من الإعدادات > التحميلات الأول، وبعدين انسخ تاني.</string>
     <string name="lib_hide">شيل من القائمة</string>
     <string name="lib_hidden_bar">%1$d اتشالوا من القائمة</string>
     <string name="lib_undo">رجّع</string>

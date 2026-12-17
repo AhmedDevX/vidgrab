@@ -510,6 +510,8 @@ class DownloadService : Service() {
             ProgressBus.post(ProgressBus.State(false, 100f, summary, done = true))
             if (urls.size == 1 && (job.subsNote.isNotBlank() || job.soundNote.isNotBlank() || job.qualityNote.isNotBlank())) {
                 val note = (job.subsNote + job.soundNote + job.qualityNote).trim()
+                // The note travels with the file, so the row still shows it after the toast is gone.
+                FileNotes.put(this, lastName, note)
                 Handler(Looper.getMainLooper()).post { Toast.makeText(applicationContext, note, Toast.LENGTH_LONG).show() }
             }
             notifyDone(getString(R.string.dl_complete_title), (if (urls.size == 1) lastName else summary) + job.soundNote + job.qualityNote)

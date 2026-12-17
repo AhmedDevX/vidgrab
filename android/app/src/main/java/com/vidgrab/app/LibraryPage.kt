@@ -1388,6 +1388,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             val alive = (items + trashItems).map { keyOf(it) }.toSet()
             if (hiddenKeys.retainAll(alive)) saveHidden()
         }
+        // The same pass drops notes whose file is gone, so the note store cannot grow stale either.
+        FileNotes.prune(context, (items + trashItems).map { it.name }.toSet())
+        if (!showTrash) CopyFile.cleanPartials(context)
         val shown = sorted(source.filter {
             query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort, sortRev)
             .filter { keyOf(it) !in hiddenKeys }
@@ -2666,6 +2669,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     /** The menu of one file (list row three-dot button or the grid's corner button). */
+    /** "Copy to folder": writes a copy into the folder picked in Settings, says where it went, and never moves the
+     *  original. The copy only takes its real name once every byte has landed and the size matches. */
+    private fun copyToFolder(item: LibItem) {
+        if (!CopyFile.hasFolder(context)) {
+            Toast.makeText(context, R.string.lib_copy_no_folder, Toast.LENGTH_LONG).show()
+            return
+        }
+        CopyFile.copy(context, item) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+    }
+
     private fun itemMenu(item: LibItem) {
                 val entries = if (showTrash) listOf(
                     GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.lib_restore)) { moveTo(item, LIVE_PATH, R.string.lib_restored) },
@@ -2681,6 +2694,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_to)) { addToPlaylist(item) },
                     GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.rename_title)) { rename(item) },
                     GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
+                    // A copy somewhere else; the file itself stays where it is.
+                    GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.lib_copy_to)) { copyToFolder(item) },
                 ) + (if (item.kind == FileKind.AUDIO) listOf(
                     GlassMenu.Entry(R.drawable.ic_bell, context.getString(R.string.ringtone_set)) { setRingtone(item) },
                 ) else emptyList()) + (if (item.kind == FileKind.VIDEO && !OrganizeStore.sourceUrl(context, item.name).isNullOrBlank()) listOf(
@@ -2839,7 +2854,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setImageResource(if (video) R.drawable.ic_play else R.drawable.ic_note); setColorFilter(sub)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(px(14), px(14)).apply { marginEnd = px(6) })
-        val size = humanSize(item.size)
+        // The note the download earned sits inline after the size, because the size is what it qualifies
+        // ("12.4 MB · saved without sound").
+        val earned = if (item.saf) "" else FileNotes.get(context, item.name)
+        val size = humanSize(item.size) + (if (earned.isEmpty()) "" else "  \u00B7  " + earned)
         val metaTv = TextView(context).apply { textSize = 12.5f; setTextColor(sub); maxLines = 1; text = size }
         meta.addView(metaTv)
         val key = (if (item.durMs > 0 || video) "" else "a|") + item.uri.toString() + "|" + item.size

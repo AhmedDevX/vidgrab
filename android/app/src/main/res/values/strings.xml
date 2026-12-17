@@ -965,6 +965,10 @@
     <string name="dl_card_waiting">Waiting for the first bytes</string>
     <string name="dl_card_failed_title">Download failed</string>
     <string name="dl_card_failed">It stopped before the file was saved.</string>
+    <string name="lib_copy_to">Copy to folder</string>
+    <string name="lib_copy_done">Copied to %1$s. The original stays where it was.</string>
+    <string name="lib_copy_failed">The copy did not finish, so nothing was left behind.</string>
+    <string name="lib_copy_no_folder">Pick a folder in Settings > Downloads first, then copy again.</string>
     <string name="lib_hide">Remove from list</string>
     <string name="lib_hidden_bar">%1$d removed from the list</string>
     <string name="lib_undo">Undo</string>
