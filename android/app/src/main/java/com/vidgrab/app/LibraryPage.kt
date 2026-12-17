@@ -1009,9 +1009,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             else SwipeScroll(context, dp, { }, { false }) { if (pendIdx < pendFiles.size) addMoreRows() }
         listScroller = scroller
         // One scroll for both: the running rows sit above the files, so there is no mode to switch between.
+        // A ScrollView takes exactly one direct child, so both go into one column and the column goes into the scroll.
         root.removeView(runningBox)
-        scroller.addView(runningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        scroller.addView(list)
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(runningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        scroller.addView(column, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         if (!hub) ui.postDelayed(runningPoll, 1000)
         render()
@@ -1096,7 +1099,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         list.animate().translationX(-dir * 56 * d).alpha(0f).setDuration(90).withEndAction {
             hubView = hubChips[n].second
             openKey = null; openPlaylist = null
-            (list.parent as? ScrollView)?.scrollTo(0, 0)
+            listScroller?.scrollTo(0, 0)
             render()
             list.translationX = dir * 56 * d
             list.animate().translationX(0f).alpha(1f).setDuration(150)

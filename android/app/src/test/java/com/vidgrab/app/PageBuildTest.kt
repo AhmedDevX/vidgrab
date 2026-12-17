@@ -1,7 +1,11 @@
 package com.vidgrab.app
 
 import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ScrollView
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,26 +26,41 @@ class PageBuildTest {
 
     private val ctx: Context get() = ApplicationProvider.getApplicationContext()
 
+    /** A ScrollView takes one direct child; two is an IllegalStateException on a real phone, not just in a test. */
+    private fun checkScrollers(v: View) {
+        if (v is ScrollView) assertEquals("a ScrollView holding ${v.childCount} direct children", 1, v.childCount)
+        if (v is ViewGroup) for (i in 0 until v.childCount) checkScrollers(v.getChildAt(i))
+    }
+
+    private fun built(hub: Boolean): LibraryPage {
+        val page = LibraryPage(ctx, hub = hub)
+        page.build()
+        assertTrue("the page built no views", page.root.childCount > 0)
+        checkScrollers(page.root)
+        return page
+    }
+
     @Test
     fun downloadsPageBuilds() {
-        val page = LibraryPage(ctx)
-        page.build()
-        assertTrue("the Downloads page built no views", page.root.childCount > 0)
+        built(hub = false)
     }
 
     @Test
     fun playerLibraryPageBuilds() {
-        val page = LibraryPage(ctx, hub = true)
-        page.build()
-        assertTrue("the player's file list built no views", page.root.childCount > 0)
+        built(hub = true)
     }
 
     @Test
     fun downloadsPageBuildsWithFilesAlreadyHidden() {
         ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
             .putStringSet("lib_hidden", setOf("clip.mp4|1024")).commit()
-        val page = LibraryPage(ctx)
-        page.build()
-        assertTrue("the Downloads page built no views", page.root.childCount > 0)
+        built(hub = false)
+    }
+
+    @Test
+    fun downloadsPageDrawsItsFiles() {
+        val page = built(hub = false)
+        page.setItems(listOf(LibItem(android.net.Uri.parse("content://x/1"), "clip.mp4", 1024, "video/mp4", 1_795_000_000)))
+        assertTrue("the page drew no row for its file", page.root.childCount > 0)
     }
 }
