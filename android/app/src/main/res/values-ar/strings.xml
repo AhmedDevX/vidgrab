@@ -916,6 +916,7 @@
     <string name="prefetch_title">تجهيز معلومات الفيديو مقدّمًا على الواي فاي</string>
     <string name="prefetch_hint">على الواي فاي فقط، واغا بيقرا معلومات أول 3 فيديوهات في القايمة في الخلفية عشان قايمة الجودة تفتح فورًا والتحميل يبدأ أسرع. بيستهلك نت قليل جدًا ومفيش حاجة بتتحمّل.</string>
     <string name="dl_detail_reading">بنقرا اللينك...</string>
+    <string name="dl_detail_reading_secs">بقرأ اللينك… %1$d ث</string>
     <string name="dl_detail_client">بنجرّب العميل %1$s...</string>
     <string name="dl_detail_update">بنحدّث yt-dlp...</string>
     <string name="dl_queued">في الطابور</string>

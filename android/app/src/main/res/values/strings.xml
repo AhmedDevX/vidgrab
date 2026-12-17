@@ -916,6 +916,7 @@
     <string name="prefetch_title">Get video info ahead on Wi-Fi</string>
     <string name="prefetch_hint">On Wi-Fi only, WAGHA reads the first 3 videos of a list in the background so the quality sheet opens at once and the download starts sooner. It uses very little data and nothing is downloaded.</string>
     <string name="dl_detail_reading">Reading the link...</string>
+    <string name="dl_detail_reading_secs">Reading the link… %1$d s</string>
     <string name="dl_detail_client">Trying client %1$s...</string>
     <string name="dl_detail_update">Updating yt-dlp...</string>
     <string name="dl_queued">Queue</string>

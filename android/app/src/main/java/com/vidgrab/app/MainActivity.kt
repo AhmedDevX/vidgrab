@@ -2485,6 +2485,9 @@ class MainActivity : AppCompatActivity() {
                     // agree instead of leaving "fetching" over a list he can already use.
                     if (fi.title.isNotBlank()) {
                         infoText.text = if (fi.seconds > 0) "${fi.title} - ${fi.seconds / 60} min" else fi.title
+                        // The name the picker shows is the name the running row must carry: without this the row
+                        // fell back to "#id" whenever the download started before the yt-dlp read returned.
+                        lastReadTitle = fi.title.trim()
                     }
                     openSheet()
                 }

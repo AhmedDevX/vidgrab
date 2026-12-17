@@ -82,6 +82,8 @@ class DownloadService : Service() {
         /** Highest percentage shown in the current yt-dlp file pass: an estimated HLS total must not walk the bar back. */
         @Volatile var pctFloor = 0f
         @Volatile var detail = ""
+        /** Set while the link is being read: the row's detail line then counts the seconds instead of freezing on one. */
+        @Volatile var readingAt = 0L
         /** Smoothed live speed (bytes/s) and time left, from [SpeedMeter]: one figure for every screen that shows it. */
         @Volatile var bps = 0.0
         @Volatile var etaSec = -1L
@@ -363,6 +365,22 @@ class DownloadService : Service() {
         pushItems()
     }
 
+    /** A line that is alive: while the link is being read it says how long, and it stops the moment the transfer
+     *  starts, so percent and speed take over without the row changing shape. */
+    private fun startReadingTicker(job: Job) {
+        if (job.readingAt != 0L) return
+        job.readingAt = android.os.SystemClock.elapsedRealtime()
+        Thread {
+            while (job.readingAt != 0L) {
+                val s = ((android.os.SystemClock.elapsedRealtime() - job.readingAt) / 1000).toInt()
+                if (s >= 1) { job.detail = getString(R.string.dl_detail_reading_secs, s); publish() }
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { return@Thread }
+            }
+        }.apply { isDaemon = true; name = "read-tick-${job.id}"; start() }
+    }
+
+    private fun stopReadingTicker(job: Job) { job.readingAt = 0L }
+
     private fun notifyProgress(job: Job, pct: Int, indeterminate: Boolean) {
         val multi = activeJobs.size + synchronized(lock) { pending.size } > 1
         val shown = if (multi) aggPercent().toInt() else pct
@@ -489,6 +507,7 @@ class DownloadService : Service() {
             // download needs anyway, so nothing waits on the sheet.
             val autoSubs = if (job.subsAuto && job.subs == null && !job.audioOnly) {
                 job.detail = getString(R.string.dl_detail_reading)
+                startReadingTicker(job)
                 publish()
                 resolveAutoSubs(job.url)
             } else null
@@ -787,6 +806,7 @@ class DownloadService : Service() {
                         // Direct http streams ahead of any m3u8 variant: on his phone a 720 ask came back as 398,
                         // a 1080p HLS rendition, because the m3u8 family won the selection and its height did not bind.
                         req.addOption("-S", "proto,res")
+                        stopReadingTicker(job)
                         DlTiming.mark(job, "run attempt=$attempts player_info=${playerFile != null} saved_info=${infoFile != null} fast=$fast client=${client ?: "-"} -f=${exact ?: sel ?: "(default)"}")
                         if (sel == null || sel == "best*") DlTiming.mark(job, "selector fallback: picked quality not available, using " + (sel ?: "yt-dlp default"))
                         req.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
