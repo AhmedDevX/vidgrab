@@ -78,6 +78,11 @@ class DownloadService : Service() {
         /** Highest percentage shown in the current yt-dlp file pass: an estimated HLS total must not walk the bar back. */
         @Volatile var pctFloor = 0f
         @Volatile var detail = ""
+        /** Smoothed live speed (bytes/s) and time left, from [SpeedMeter]: one figure for every screen that shows it. */
+        @Volatile var bps = 0.0
+        @Volatile var etaSec = -1L
+        @Volatile var doneBytes = 0L
+        @Volatile var totalBytes = 0L
         @Volatile var perKbps = 0
         @Volatile var paused = false
         /** Timing aid: when the job was accepted and when the first real progress arrived (elapsedRealtime, ms). */
@@ -271,6 +276,7 @@ class DownloadService : Service() {
 
     private fun jobFinished(job: Job) {
         activeJobs.remove(job.id)
+        SpeedMeter.clear(job.id)
         pushItems()
         if (idle()) {
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -309,7 +315,7 @@ class DownloadService : Service() {
                 } catch (_: Exception) {}
             }
             ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, it.percent, it.detail, it.curPhase, it.paused,
-                it.thumb, if (it.tFirst > 0) it.tFirst - it.tCreated else -1L)
+                it.thumb, if (it.tFirst > 0) it.tFirst - it.tCreated else -1L, false, it.bps, it.etaSec)
         } + q.map {
             val lbl = it.batchLabel.trim()
             ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, 0f, "", 0, false, null, -1L, true)
@@ -630,6 +636,14 @@ class DownloadService : Service() {
                 job.percent = pct
                 if (pct > 0f && job.tFirst == 0L) { job.tFirst = android.os.SystemClock.elapsedRealtime(); DlTiming.mark(job, "FIRST BYTES (progress above 0%)") }
                 detailFrom(stats)?.let { job.detail = it }
+                // The raw figure jumps between ticks; the meter turns it into one steady number, and the ETA is
+                // computed from that number rather than from yt-dlp's own estimate so the two always agree.
+                if (stats != null) {
+                    if (stats.bps > 0.0) job.bps = SpeedMeter.feed(job.id, stats.bps)
+                    if (stats.totalBytes > 0L) job.totalBytes = stats.totalBytes
+                    if (stats.doneBytes > 0L) job.doneBytes = stats.doneBytes
+                    job.etaSec = SpeedMeter.etaSeconds(job.doneBytes, job.totalBytes, job.bps)
+                }
                 // yt-dlp prints many progress lines per second. Rebuilding the notification for each one (and posting to the
                 // screen) slows the reader that yt-dlp's output waits on, so the display is refreshed about 4 times a second.
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -675,6 +689,8 @@ class DownloadService : Service() {
             // A name the bundled Python could not look up is asked once more with the IPv4 lookup only, before the
             // normal fallbacks: the same question to the same resolver a third time only spends attempts.
             var dnsRetry = false
+            // Set when a host refused the range requests: the run is repeated once without --http-chunk-size.
+            var noChunk = false
             job.detail = getString(R.string.dl_detail_reading)
             publish()
             fun runWithFormatFallback() {
@@ -694,7 +710,11 @@ class DownloadService : Service() {
                         // Only for YouTube's own links: they are plain https files. An HLS (m3u8) download from any other
                         // site gets its fragments read in ranges too, and a site that answers those inconsistently fails
                         // every fragment ("Conflicting range") and the run ends with an empty file.
-                        if (fastEligible(url)) DlPrefs.chunk(this).let { if (it != "0") req.addOption("--http-chunk-size", it) }
+                        // Ranges from any host that answers them, not only YouTube: one connection is exactly what a
+                        // phone network throttles. A site that refuses ranges fails the run ("Conflicting range") and
+                        // the retry below runs the same request without the option, so nothing is lost by trying.
+                        if (!noChunk) DlPrefs.chunk(this).let { if (it != "0") req.addOption("--http-chunk-size", it) }
+                        req.addOption(DlPrefs.BUFFER_ARG.first, DlPrefs.BUFFER_ARG.second)
                         req.addOption("--continue")   // keep and continue partial files (also yt-dlp's default)
                         // Bounded retries: yt-dlp's default of 10 per fragment turns one refused link into minutes of waiting.
                         req.addOption("--retries", "3")
@@ -758,6 +778,14 @@ class DownloadService : Service() {
                             // with the IPv4 lookup only, and the phone's own resolver is asked the same question so the
                             // timeline says which side failed: a VPN or a Private DNS setting fails both, the bundled
                             // runtime alone fails only the first.
+                            // A host that answers ranges inconsistently fails every fragment; the same request
+                            // without --http-chunk-size is one connection, which is what such a host wants.
+                            if (!noChunk && room && (low.contains("conflicting range") || low.contains("no output file") ||
+                                    low.contains("downloaded file is empty"))) {
+                                noChunk = true
+                                DlTiming.mark(job, "ranges refused by the host; retrying without --http-chunk-size")
+                                continue
+                            }
                             if (Engine.isDnsFailure(e.message) && !dnsRetry && room) {
                                 dnsRetry = true
                                 DlTiming.mark(job, "name lookup failed; retrying with --force-ipv4; phone resolver=" + Engine.probeHost(url))

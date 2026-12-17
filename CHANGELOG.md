@@ -2,6 +2,14 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.9
+
+- A small floating card appears the moment a download is tapped, over whatever screen the user is on, and shows the percentage, the speed and the time left. It is built at the tap with "starting" in place of the numbers, so nothing about it waits for the network, the engine or the first progress tick. It leaves on its own when the download ends, and tapping it opens Downloads.
+- Speed and time left are smoothed with an exponential moving average (weight 0.35, reset after a 4 second gap) instead of being the raw per-tick figure. Measured on a plain JVM with a real-shaped sample series, a raw figure that swung from 8.4 to 1.9 MB/s between two ticks now moves by at most 2.3 MB/s per tick and settles within 0.3 MB/s in about five ticks; a six second pause restarts the average instead of dragging it.
+- Downloads start sooner: the embedded engine and yt-dlp are warmed once at app start (a bare yt-dlp start-up measured 0.92 s before any network request, which the first download used to pay), the quality sheet opens at the tap with the sizes filling in instead of after the read, and the parallel fragment count defaults to 8 instead of 4.
+- Downloads run faster: yt-dlp gets a 1 MB read buffer instead of its 1 KB default, the multi-connection range downloader is on by default with 12 connections, the range chunk is 20 MB, and parallel ranges are used for any host that allows them, with an automatic retry without them when a site refuses ranges.
+- The Running row's speed line now reads the smoothed figures from the service, so the number does not jump between ticks.
+
 ## v1.6.8
 
 - A video that is playing keeps the display awake. The player and the watch page hold the screen on only while a video is actually playing, and let go the moment it pauses, ends or the screen closes, so the phone goes back to its own screen-off timing. Songs never hold it: an audio screen nobody is looking at still sleeps.

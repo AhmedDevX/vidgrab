@@ -27,14 +27,20 @@ object DlPrefs {
 
     // ---- stored values
 
-    /** Parallel fragments inside one download (yt-dlp --concurrent-fragments); saved value "frag_n", default 4. */
-    fun fragments(c: Context): Int = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getInt("frag_n", 4).coerceIn(1, 16)
+    /** Parallel fragments inside one download (yt-dlp --concurrent-fragments); saved value "frag_n".
+     *  Default 8: a phone network throttles one connection hard, and the fragments of a video are independent
+     *  requests, so the start is several times quicker than with the old default of 4. */
+    fun fragments(c: Context): Int = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getInt("frag_n", 8).coerceIn(1, 16)
+
+    /** yt-dlp --buffer-size. yt-dlp's own default is 1 KiB, which makes the reader do a read call per kilobyte;
+     *  a megabyte per connection keeps the socket busy without holding more than a few MB in memory. */
+    val BUFFER_ARG = "--buffer-size" to "1M"
 
     /** HTTP range chunk size for a plain (non-fragmented) download: yt-dlp --http-chunk-size, saved value "chunk",
      *  default "10M". A single connection is often throttled; asking for the file in ranges uses several. "0" turns it off. */
     fun chunk(c: Context): String {
-        val v = p(c).getString("chunk", "10M") ?: "10M"
-        return if (v == "0" || v.matches(Regex("\\d+[KMG]"))) v else "10M"
+        val v = p(c).getString("chunk", "20M") ?: "20M"
+        return if (v == "0" || v.matches(Regex("\\d+[KMG]"))) v else "20M"
     }
 
     fun setChunk(c: Context, v: String) { p(c).edit().putString("chunk", v).apply() }
@@ -43,10 +49,10 @@ object DlPrefs {
      *  once and joined into one file, instead of one connection per stream. Saved value "fast_dl", off by default:
      *  a site limits each of several connections in parallel, so on a normal network one connection is the faster
      *  way, and this is kept for a network that slows a single connection down. */
-    fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", false)
+    fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", true)
 
     /** How many range connections the fast downloader opens for the video stream. "fast_conns", 8 by default. */
-    fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 8).coerceIn(2, 16)
+    fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 12).coerceIn(2, 16)
     fun setFastConns(c: Context, n: Int) { p(c).edit().putInt("fast_conns", n.coerceIn(2, 16)).apply() }
 
     /** The smallest range the fast downloader asks for. The file is split between the connections, so this only

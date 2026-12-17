@@ -130,10 +130,19 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 else -> { pctSize = 11.5f; pctTxt = context.getString(R.string.dl_size_unknown); indet = true; target = 0f }
             }
             // The percent stays visible when the speed is missing; the detail line says so instead of vanishing.
-            var det = item.detail
-            if (item.queued) det = context.getString(R.string.dl_queued_hint)
-            else if (item.paused) det = context.getString(R.string.dl_tap_resume)
-            else if (item.phase == 1 && item.percent > 0f && det.isBlank()) det = context.getString(R.string.dl_speed_unknown)
+            // The live figure comes from the service's smoothed meter, not from yt-dlp's raw line, so the speed and
+            // the time left do not jump between ticks; the raw detail is only the fallback while there is no figure.
+            var det = when {
+                item.queued -> context.getString(R.string.dl_queued_hint)
+                item.paused -> context.getString(R.string.dl_tap_resume)
+                item.bps > 0.0 -> {
+                    val sp = SpeedMeter.speedText(context, item.bps)
+                    val eta = if (item.etaSec >= 0) SpeedMeter.clock(item.etaSec) else ""
+                    if (eta.isNotEmpty()) context.getString(R.string.dl_card_speed_left, sp, eta) else sp
+                }
+                else -> item.detail
+            }
+            if (item.phase == 1 && item.percent > 0f && det.isBlank()) det = context.getString(R.string.dl_speed_unknown)
             // Timing aid (measured on the phone itself, once the first bytes arrive): how long the start took.
             if (item.startMs >= 0 && !item.paused && !item.queued && item.phase == 1) {
                 det = (if (det.isBlank()) "" else det + "  \u00b7  ") + context.getString(R.string.dl_start_after, String.format(java.util.Locale.US, "%.1f", item.startMs / 1000.0))

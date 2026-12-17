@@ -90,6 +90,24 @@ object Engine {
             .putLong("nightly_try_at", System.currentTimeMillis()).apply()
     }
 
+    /** Starts the embedded runtime and runs one trivial yt-dlp command, so the first real read or download does not
+     *  pay for the extraction and the Python start-up. Called once per process at app start, on a background thread:
+     *  measured on a fast desktop the bare start-up is 0.9 s before any network request, and a phone is slower. */
+    @Volatile
+    private var warmed = false
+    fun warm(context: Context) {
+        if (warmed) return
+        synchronized(this) { if (warmed) return }
+        try {
+            ensureInit(context)
+            if (!ready) return
+            val req = com.yausername.youtubedl_android.YoutubeDLRequest("--version")
+            com.yausername.youtubedl_android.YoutubeDL.getInstance().execute(req, null, null)
+            warmed = true
+        } catch (_: Throwable) {
+        }
+    }
+
     /** Installed yt-dlp version (what the app actually runs), or "unknown". */
     fun version(context: Context): String = try {
         YoutubeDL.getInstance().versionName(context.applicationContext)

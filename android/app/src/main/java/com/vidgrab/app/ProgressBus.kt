@@ -22,7 +22,9 @@ object ProgressBus {
 
     /** One row per active download, for the Running view: label, live percent and a detail line with the speed. */
     data class Item(val id: Int, val label: String, val percent: Float, val detail: String, val phase: Int, val paused: Boolean = false,
-        val thumb: String? = null, val startMs: Long = -1L, val queued: Boolean = false)
+        val thumb: String? = null, val startMs: Long = -1L, val queued: Boolean = false,
+        /** Smoothed bytes per second and seconds left, so every screen that shows a live row reads the same figures. */
+        val bps: Double = 0.0, val etaSec: Long = -1L)
 
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items

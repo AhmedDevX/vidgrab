@@ -406,7 +406,7 @@ class MainActivity : AppCompatActivity() {
                 .putBoolean("subs_off_1574", true).apply()
         }
         // Start the download engine in the background now, so the first download does not wait for it (it unpacks on first use).
-        Thread { try { Engine.ensureInit(applicationContext) } catch (_: Exception) {} }.apply { isDaemon = true; start() }
+        Thread { try { Engine.warm(applicationContext) } catch (_: Exception) {} }.apply { isDaemon = true; start() }
         restyleXmlButtons(findViewById(android.R.id.content))
 
         urlInput = findViewById(R.id.urlInput)
@@ -630,6 +630,11 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // The live card goes up in the same frame as the tap, not after the first progress tick: it says
+        // "starting" until the service has numbers, so nothing about it waits for the network or the engine.
+        if ((pagerHost?.current ?: 0) != 1) {
+            try { DownloadCard.show(this) { openDownloadsTab() } } catch (_: Exception) {}
+        }
         startService(
             Intent(this, DownloadService::class.java)
                 .putExtra(DownloadService.EXTRA_URL, req.url)
@@ -909,6 +914,11 @@ class MainActivity : AppCompatActivity() {
             GlassMenu.Entry(R.drawable.ic_share, getString(R.string.tab_share)) { selectPage(6) },
             GlassMenu.Entry(R.drawable.ic_gear, getString(R.string.tab_settings)) { selectPage(7) },
         ))
+    }
+
+    /** The Downloads tab, for the live card's tap. */
+    internal fun openDownloadsTab() {
+        openTab(1)
     }
 
     private fun openTab(idx: Int, fromPager: Boolean = false) {
@@ -2427,6 +2437,11 @@ class MainActivity : AppCompatActivity() {
         fun openSheet() {
             if (sheetOpened.compareAndSet(false, true)) showQualityPicker()
         }
+        // The quality list is on screen at once, with "…" where the sizes go. A sheet that waits for a read is the
+        // wait he describes: the rows and the Download button already work before any read finishes (the service does
+        // its own read), and the sizes drop into the rows the moment either read answers. A playlist link keeps its
+        // own path, where the video list has to be read first.
+        if (!isPlaylistUrl(url)) openSheet()
         /** Write the rows from the player read and open the sheet, unless the yt-dlp read got there first. */
         fun applyFast(fi: YtFast.Info?) {
             if (fi == null) return
