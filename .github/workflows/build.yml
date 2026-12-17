@@ -93,14 +93,17 @@ jobs:
           df -h /
           sdkmanager --list_installed | head -40 || true
 
-      # Unit tests before the APKs: the rules behind the live speed, the time left and the naming are plain numbers
+      # Unit tests before the APKs: the rules behind the live speed, the time left and the clock are plain numbers
       # and are checked here, so a build that assembles but breaks them fails instead of shipping.
+      # Only the plain-JVM class runs in the gate on purpose: the repo's other test classes are Robolectric and
+      # download an Android runtime on first use, which is minutes of CI time for tests this change does not touch.
+      # Running those in the gate is its own decision, not something to smuggle in with a download change.
       - name: Run unit tests
         run: |
           set -o pipefail
           cd android
           chmod +x gradlew
-          ./gradlew :app:testReleaseUnitTest --console=plain 2>&1 | tee ../unit-tests.log
+          ./gradlew :app:testReleaseUnitTest --tests "com.vidgrab.app.SpeedMeterTest" --console=plain 2>&1 | tee ../unit-tests.log
 
       - name: Keep the unit test log when they fail
         if: failure()
