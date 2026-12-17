@@ -215,7 +215,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         val label = TextView(context).apply {
             text = item.label; textSize = 14f; paint.isFakeBoldText = true
-            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             setTextColor(Ui.primaryText(context))
         }
         val pct = TextView(context).apply { textSize = 13.5f; paint.isFakeBoldText = true; setTextColor(Ui.goldDeep(context)) }

@@ -2789,6 +2789,11 @@ class MainActivity : AppCompatActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        // The card goes up at the tap on this path too. It was only shown for a download started from the browser, so
+        // the paste-and-pick path, the one he actually uses, had no card at all.
+        if ((pagerHost?.current ?: 0) != 1) {
+            try { DownloadCard.show(this) { openDownloadsTab() } } catch (_: Exception) {}
+        }
         startService(
             Intent(this, DownloadService::class.java)
                 .putExtra(DownloadService.EXTRA_URL, urls[0])

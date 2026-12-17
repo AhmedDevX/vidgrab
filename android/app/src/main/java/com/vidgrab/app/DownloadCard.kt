@@ -66,13 +66,13 @@ object DownloadCard {
             paint.isFakeBoldText = true
             setTextColor(Ui.primaryText(act))
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }
         val line = TextView(act).apply {
             textSize = 12f
             setTextColor(Ui.subText(act))
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             setPadding(0, px(2), 0, 0)
         }
         texts.addView(title, LinearLayout.LayoutParams(-1, -2))
