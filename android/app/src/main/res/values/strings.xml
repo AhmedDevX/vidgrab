@@ -963,6 +963,8 @@
     <string name="wn_1545_6">The download engine starts in the background when the app opens, so the first download can start sooner.</string>
     <string name="dl_card_starting">Starting…</string>
     <string name="dl_card_waiting">Waiting for the first bytes</string>
+    <string name="dl_card_failed_title">Download failed</string>
+    <string name="dl_card_failed">It stopped before the file was saved.</string>
     <string name="dl_card_done">Finished</string>
     <string name="dl_card_speed_left">%1$s  ·  %2$s left</string>
     <string name="dl_btn_pause">Pause</string>

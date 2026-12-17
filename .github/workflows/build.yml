@@ -93,6 +93,23 @@ jobs:
           df -h /
           sdkmanager --list_installed | head -40 || true
 
+      # Unit tests before the APKs: the rules behind the live speed, the time left and the naming are plain numbers
+      # and are checked here, so a build that assembles but breaks them fails instead of shipping.
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:testReleaseUnitTest --console=plain 2>&1 | tee ../unit-tests.log
+
+      - name: Keep the unit test log when they fail
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests-log
+          path: unit-tests.log
+          if-no-files-found: ignore
+
       - name: Build APKs
         env:
           # Repository variable (Settings > Secrets and variables > Actions > Variables): SHA-256 of the release

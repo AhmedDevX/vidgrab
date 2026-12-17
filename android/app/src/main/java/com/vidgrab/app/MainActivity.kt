@@ -2382,6 +2382,10 @@ class MainActivity : AppCompatActivity() {
     /** The link the read in flight is for, so typing a different one cancels it and the sheet it would open. */
     private var fetchUrl: String? = null
 
+    /** The title the last successful read of this link produced, so a started download is named from the first frame
+     *  instead of showing a job number until the engine reads the page again. */
+    private var lastReadTitle = ""
+
     /** The link this screen is reading now, and the two reads that carry it (the player read and the yt-dlp read).
      *  A second request for the same link while these are alive is the same read, not a new one. */
     private var readingUrl: String? = null
@@ -2578,6 +2582,7 @@ class MainActivity : AppCompatActivity() {
             // A sheet already open on the fast read's title must not have that title replaced by an error about a
             // read he no longer needs.
             if (ok || !sheetOpened.get()) infoText.text = result
+            if (ok) lastReadTitle = result.substringBefore(" - ").trim()
             if (!ok) {
                 // A name lookup failure is not the end of it: the download asks again on its own, with the IPv4 lookup
                 // and its retries, so the sheet opens and the button is there instead of leaving him on a dead box.
@@ -2763,6 +2768,7 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(DownloadService.EXTRA_AUDIO_FORMAT, quality.audioFormat)
                 .putExtra(DownloadService.EXTRA_DIRECT, direct)
                 .putExtra(DownloadService.EXTRA_SUBS_AUTO, autoSubs)
+                .putExtra(DownloadService.EXTRA_LABEL, if (urls.size == 1) lastReadTitle else null)
                 .apply {
                     if (sub != null) {
                         putExtra(DownloadService.EXTRA_SUB_KIND, sub.kind.name)

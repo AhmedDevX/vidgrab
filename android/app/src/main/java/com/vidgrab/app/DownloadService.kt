@@ -26,6 +26,10 @@ class DownloadService : Service() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_URLS = "urls"
+
+        /** The title the picker already knows for this link, so the live card and the row are named from the first
+         *  frame instead of showing a number until the engine reads the page. */
+        const val EXTRA_LABEL = "label"
         const val EXTRA_FORMAT = "format"
         const val EXTRA_AUDIO_ONLY = "audioOnly"
         const val EXTRA_AUDIO_FORMAT = "audioFormat"
@@ -224,9 +228,14 @@ class DownloadService : Service() {
         val names = intent.getStringArrayExtra(EXTRA_NAMES)
         val subsFor = intent.getStringExtra(EXTRA_SUBS_FOR)?.takeIf { it.isNotBlank() }
         val subsAuto = intent.getBooleanExtra(EXTRA_SUBS_AUTO, false)
+        val knownLabel = intent.getStringExtra(EXTRA_LABEL)?.trim().orEmpty()
         val jobs = urls.mapIndexed { i, u ->
             Job(nextId.getAndIncrement(), gen, listOf(u), u, format, audioOnly, audioFmt, subs, subSave, direct, ua, cookie, referer, subsFor, subsAuto)
-                .also { j -> if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] "; if (direct) j.forcedName = names?.getOrNull(i) }
+                .also { j ->
+                    if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] "
+                    else if (knownLabel.isNotEmpty()) j.batchLabel = knownLabel
+                    if (direct) j.forcedName = names?.getOrNull(i)
+                }
         }
         synchronized(lock) { pending.addAll(jobs) }
         if (!fgStarted) {
@@ -265,19 +274,29 @@ class DownloadService : Service() {
             val parallel = minOf(DlPrefs.maxNow(this), activeJobs.size + synchronized(lock) { pending.size })
             job.perKbps = DlPrefs.perDownloadKbps(DlPrefs.limitKbps(this), parallel)
             scope.launch {
+                // The outcome is carried to jobFinished so the terminal event says finished, failed or cancelled
+                // instead of leaving the screens to infer it from a row that stopped moving.
+                var ok = false
+                var why: String? = null
                 try {
                     if (job.direct) doDirectDownload(job) else doDownload(job)
+                    ok = true
+                } catch (t: Throwable) {
+                    if (!job.cancelled()) why = (t.message ?: t.toString()).take(200)
                 } finally {
-                    main.post { jobFinished(job) }
+                    val failed = why
+                    main.post { jobFinished(job, ok, failed) }
                 }
             }
         }
     }
 
-    private fun jobFinished(job: Job) {
+    private fun jobFinished(job: Job, ok: Boolean = true, reason: String? = null) {
         activeJobs.remove(job.id)
         SpeedMeter.clear(job.id)
         pushItems()
+        val label = job.batchLabel.trim().ifEmpty { "#" + job.id }
+        ProgressBus.postEnded(ProgressBus.Ended(job.id, label, ok, reason, cancelled = job.cancelled()))
         if (idle()) {
             wakeLock?.let { if (it.isHeld) it.release() }
             fgStarted = false

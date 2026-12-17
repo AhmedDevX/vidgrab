@@ -255,7 +255,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     segRow?.visibility = View.GONE
                 }
             }
-            ui.postDelayed(this, 1000)
+            // The service publishes about four times a second while something runs; a one second poll put up to a
+            // second of lag between the service and the screen, which is what made the numbers look late.
+            val live = !hub && root.isShown && ProgressBus.items.value.isNotEmpty()
+            ui.postDelayed(this, if (live) 250L else 1000L)
         }
     }
     private var showTrash = false

@@ -126,23 +126,50 @@ object DownloadCard {
 
         var shownId = -1
         var doneAt = 0L
+        var ended = false
+
+        fun finish(ok: Boolean, reason: String?) {
+            if (ended) return
+            ended = true
+            doneAt = System.currentTimeMillis()
+            bar.progress = if (ok) 100 else bar.progress
+            if (ok) {
+                pct.text = "100%"
+                line.text = act.getString(R.string.dl_card_done)
+            } else {
+                pct.text = ""
+                title.text = act.getString(R.string.dl_card_failed_title)
+                line.text = reason?.takeIf { it.isNotBlank() } ?: act.getString(R.string.dl_card_failed)
+            }
+            SpeedMeter.clear(shownId)
+            card.postDelayed({ leave() }, DONE_HOLD_MS)
+        }
+
+        // The service says when a job really ends, so the card never has to guess it from a row that stopped moving.
+        act.lifecycleScope.launch {
+            ProgressBus.ended.collect { e ->
+                if (!card.isAttachedToWindow) return@collect
+                if (e.cancelled) { leave(); return@collect }
+                if (shownId < 0 || e.id == shownId) {
+                    if (e.name.isNotBlank() && !e.name.startsWith("#")) title.text = e.name
+                    finish(e.ok, e.reason)
+                }
+            }
+        }
         act.lifecycleScope.launch {
             ProgressBus.items.collect { items ->
                 if (!card.isAttachedToWindow) return@collect
                 val item = items.firstOrNull { !it.queued } ?: items.firstOrNull()
                 if (item == null) {
-                    // Nothing running: hold the last line for a moment so a finished download does not blink away.
-                    if (shownId >= 0 && doneAt == 0L) {
+                    // Nothing running and no terminal event ever arrived (the job died with the process): leave
+                    // rather than sit on a stale number for ever.
+                    if (shownId >= 0 && !ended && doneAt == 0L) {
                         doneAt = System.currentTimeMillis()
-                        line.text = act.getString(R.string.dl_card_done)
-                        bar.progress = 100
-                        pct.text = "100%"
-                        SpeedMeter.clear(shownId)
-                    } else if (doneAt != 0L && System.currentTimeMillis() - doneAt > DONE_HOLD_MS) {
-                        leave()
+                        card.postDelayed({ if (!ended) leave() }, DONE_HOLD_MS)
                     }
                     return@collect
                 }
+                if (ended) return@collect
                 if (item.id != shownId) {
                     shownId = item.id
                     doneAt = 0L

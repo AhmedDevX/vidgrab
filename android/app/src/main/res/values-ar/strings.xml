@@ -963,6 +963,8 @@
     <string name="wn_1545_6">محرك التنزيل بيشتغل في الخلفية أول ما التطبيق يفتح، فأول تنزيل ممكن يبدأ أسرع.</string>
     <string name="dl_card_starting">جاري البدء…</string>
     <string name="dl_card_waiting">مستني أول بايت</string>
+    <string name="dl_card_failed_title">التحميل فشل</string>
+    <string name="dl_card_failed">وقف قبل ما الملف يتحفظ.</string>
     <string name="dl_card_done">خلص</string>
     <string name="dl_card_speed_left">%1$s  ·  فاضل %2$s</string>
     <string name="dl_btn_pause">إيقاف مؤقت</string>
