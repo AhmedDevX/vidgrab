@@ -99,6 +99,11 @@ class DownloadService : Service() {
         @Volatile var pauseKill = false
         @Volatile var tmpPath: File? = null
         val ytLog = StringBuilder()
+        /** Which transfer actually ran: "range" (the fast range downloader) or "ytdlp". Written to the timing file. */
+        @Volatile var path = ""
+        /** Per-connection facts of the fast downloader, one line per stream, written to the timing file at the end. */
+        @Volatile var vStatsNote = ""
+        @Volatile var aStatsNote = ""
         /** Where the time went before the first bytes: yt-dlp's own lines with the milliseconds since the job was accepted. */
         val timeline = StringBuilder()
         @Volatile var timelineLines = 0
@@ -595,6 +600,12 @@ class DownloadService : Service() {
         } finally {
             if (job.urls.size == 1) {
                 DlTiming.mark(job, "end $outcome")
+                // One line that answers "which path, how many connections, how fast" without reading the whole timeline.
+                val totalMs = android.os.SystemClock.elapsedRealtime() - job.tCreated
+                val firstMs = if (job.tFirst > 0) job.tFirst - job.tCreated else -1L
+                DlTiming.mark(job, "SUMMARY path=" + job.path.ifEmpty { "unknown" } + " totalMs=" + totalMs +
+                    " firstByteMs=" + firstMs + " bytes=" + job.doneBytes +
+                    " v[" + job.vStatsNote + "] a[" + job.aStatsNote + "]")
                 DlTiming.save(this, job.timeline.toString())
             }
         }
@@ -718,6 +729,7 @@ class DownloadService : Service() {
             // Set when a host refused the range requests: the run is repeated once without --http-chunk-size.
             var noChunk = false
             job.detail = getString(R.string.dl_detail_reading)
+            if (job.path.isEmpty()) job.path = "ytdlp"
             publish()
             fun runWithFormatFallback() {
                 val selectors = listOf(format, null, "best*")
@@ -939,6 +951,9 @@ class DownloadService : Service() {
             val savedName = copyToDownloads(produced)
             // The site's own title is kept with the file, because the saved name is now only a couple of words.
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref), siteTitle) } catch (_: Exception) {}
+            // The height this file was saved at, so a second tap on the same link can say what is already there
+            // (OrganizeStore already keys the file on the video id, which is what survives a rename or a move).
+            try { Dupes.remember(this, savedName, SizeEstimate.maxHeightOf(format) ?: 0) } catch (_: Throwable) {}
             if (!audioOnly && subs != null) {
                 var srts = tmpDir.listFiles()?.filter { it.extension.equals("srt", true) } ?: emptyList()
                 var secondPass = false
@@ -1111,6 +1126,7 @@ class DownloadService : Service() {
         // millisecond and the number jumped around.
         val onBytes: (Long) -> Unit = { n ->
             val d = done.addAndGet(n)
+            if (job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
             val now = System.currentTimeMillis()
             val prev = lastUiAt.get()
             if (now - prev >= 250 && lastUiAt.compareAndSet(prev, now)) {
@@ -1124,6 +1140,12 @@ class DownloadService : Service() {
         }
         // The reply code of each kind of answer, written once: 206 means the server honoured Range, 200 means it sent
         // the whole file and every range then costs the traffic before its offset.
+        job.path = "range"
+        val vStats = FastDl.Stats()
+        val aStats = FastDl.Stats()
+        val onRetry = { msg: String, wait: Long, attempt: Int ->
+            DlTiming.mark(job, "fastdl retry after=$msg wait=${wait}ms attempt=$attempt")
+        }
         val seenCodes = java.util.Collections.synchronizedSet(HashSet<Int>())
         val onCode: (Int) -> Unit = { c -> if (seenCodes.add(c)) DlTiming.mark(job, "fastdl range code=$c") }
         // Paused: the connections wait instead of being dropped, so the same ranges continue afterwards.
@@ -1145,7 +1167,7 @@ class DownloadService : Service() {
             try {
                 FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
                     DlTiming.mark(job, "fastdl v slice$i ms=$ms")
-                })
+                }, stats = vStats, onRetry = onRetry)
             } catch (t: Throwable) {
                 failure.compareAndSet(null, t)
             }
@@ -1154,7 +1176,7 @@ class DownloadService : Service() {
             try {
                 FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
                     DlTiming.mark(job, "fastdl a slice$i ms=$ms")
-                })
+                }, stats = aStats, onRetry = onRetry)
             } catch (t: Throwable) {
                 failure.compareAndSet(null, t)
             }
@@ -1162,6 +1184,12 @@ class DownloadService : Service() {
         t1.start()
         t2.start()
         try { t1.join(); t2.join() } catch (_: InterruptedException) {}
+        job.doneBytes = done.get()
+        job.totalBytes = total
+        job.vStatsNote = vStats.summary(started)
+        job.aStatsNote = aStats.summary(started)
+        DlTiming.mark(job, "fastdl v " + job.vStatsNote)
+        DlTiming.mark(job, "fastdl a " + job.aStatsNote)
         val bad = failure.get()
         if (bad != null) {
             dir.deleteRecursively()

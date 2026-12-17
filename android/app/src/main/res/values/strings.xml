@@ -177,6 +177,7 @@
     <string name="more_rabt">Rabt</string>
     <string name="more_rabt_desc">Link your phone and Windows PC over the same Wi-Fi: clipboard, notes, files, media and remote control. Free, no account, no cloud.</string>
     <string name="link_open_failed">Could not open the link</string>
+    <string name="open_failed">Could not open the link</string>
     <string name="yt_home">Home</string>
     <string name="yt_subs">Subscriptions</string>
     <string name="yt_pick_quality">Download this video as</string>
@@ -924,6 +925,11 @@
     <string name="already_title">Already downloaded</string>
     <string name="already_msg">You already downloaded this link: %1$s. Download it again?</string>
     <string name="already_again">Download again</string>
+    <string name="dupe_same">You already have this video at %1$s: %2$s</string>
+    <string name="dupe_other">You already have this video, but at %1$s. This one is %2$s</string>
+    <string name="dupe_open">Open the file</string>
+    <string name="dupe_new">Download this one</string>
+    <string name="dupe_hq">%1$dp</string>
     <string name="backup_btn">Back up lists and settings</string>
     <string name="restore_btn">Restore from a backup</string>
     <string name="backup_hint">One file with your playlists, favorites, play counts, topics and settings. It does not include the app lock PIN, your YouTube sign-in or the downloaded files. Playlists point to files by their address on this phone, so on another phone copy the files first and check the lists.</string>

@@ -177,6 +177,7 @@
     <string name="more_rabt">Rabt</string>
     <string name="more_rabt_desc">اربط موبايلك بكمبيوتر ويندوز على نفس شبكة الواي فاي: حافظة، ملاحظات، ملفات، ميديا وتحكم عن بعد. مجاني، من غير حساب ولا سيرفر.</string>
     <string name="link_open_failed">تعذر فتح الرابط</string>
+    <string name="open_failed">تعذر فتح الرابط</string>
     <string name="yt_home">الرئيسية</string>
     <string name="yt_subs">الاشتراكات</string>
     <string name="yt_pick_quality">حمّل الفيديو بصيغة</string>
@@ -924,6 +925,11 @@
     <string name="already_title">اتحمّل قبل كده</string>
     <string name="already_msg">انت حمّلت اللينك ده قبل كده: %1$s. تحمّله تاني؟</string>
     <string name="already_again">حمّل تاني</string>
+    <string name="dupe_same">الفيديو ده موجود عندك بجودة %1$s: %2$s</string>
+    <string name="dupe_other">الفيديو ده موجود عندك بجودة %1$s، واللي هتنزّله بجودة %2$s</string>
+    <string name="dupe_open">افتح الملف</string>
+    <string name="dupe_new">نزّل الجودة دي</string>
+    <string name="dupe_hq">%1$dp</string>
     <string name="backup_btn">نسخة احتياطية من القوايم والإعدادات</string>
     <string name="restore_btn">استرجاع من نسخة احتياطية</string>
     <string name="backup_hint">ملف واحد فيه قوايم التشغيل والمفضلة وعدد مرات التشغيل والمواضيع والإعدادات. مفيهوش رقم قفل التطبيق ولا تسجيل دخول يوتيوب ولا الملفات المحمّلة. قوايم التشغيل بتشاور على الملفات بعنوانها على الموبايل ده، فلو موبايل تاني انسخ الملفات الأول وراجع القوايم.</string>

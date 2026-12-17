@@ -2817,15 +2817,33 @@ class MainActivity : AppCompatActivity() {
      *  and lets the user choose to download it again. */
     private fun askIfAlready(url: String, go: () -> Unit) {
         Thread {
-            val have = try {
-                val names = OrganizeStore.namesForLink(this, url).toSet()
-                if (names.isEmpty()) emptyList() else LibraryPage.query(this).filter { it.name in names }
-            } catch (_: Throwable) { emptyList() }
+            val have = try { Dupes.find(this, url, LibraryPage.query(this)) } catch (_: Throwable) { null }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                if (have.isEmpty()) { go(); return@runOnUiThread }
-                GlassDialog.build(this, getString(R.string.already_title), getString(R.string.already_msg, have.first().name),
-                    getString(R.string.already_again), { go() }, getString(android.R.string.cancel), null).dialog.show()
+                if (have == null) { go(); return@runOnUiThread }
+                // The quality he is asking for now, so the message can say which one is already there instead of
+                // offering a blind second copy. Unknown (-1) keeps the old wording: the picker has not run yet.
+                val asked = selectedQuality.takeIf { it in QUALITIES.indices }?.let { QUALITIES[it] }?.let { q ->
+                    SizeEstimate.maxHeightOf(q.format) ?: 0
+                } ?: 0
+                val openIt = {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(have.uri, have.mime ?: "*/*")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    } catch (_: Throwable) { toast(getString(R.string.open_failed)) }
+                    Unit
+                }
+                if (have.height > 0 && asked > 0 && have.height != asked) {
+                    // Same video, different quality: say both and let him choose, never a silent second copy.
+                    GlassDialog.build(this, getString(R.string.already_title),
+                        getString(R.string.dupe_other, getString(R.string.dupe_hq, have.height), getString(R.string.dupe_hq, asked)),
+                        getString(R.string.dupe_new), { go() }, getString(R.string.dupe_open), { openIt() }).dialog.show()
+                } else {
+                    val msg = if (have.height > 0) getString(R.string.dupe_same, getString(R.string.dupe_hq, have.height), have.name)
+                        else getString(R.string.already_msg, have.name)
+                    GlassDialog.build(this, getString(R.string.already_title), msg,
+                        getString(R.string.dupe_open), { openIt() }, getString(android.R.string.cancel), null).dialog.show()
+                }
             }
         }.start()
     }

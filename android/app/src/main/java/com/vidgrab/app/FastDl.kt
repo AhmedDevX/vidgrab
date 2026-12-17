@@ -51,10 +51,54 @@ object FastDl {
      * piece as it lands; [gate] is called before every read (the caller waits there while a download is
      * paused); [cancelled] ends the download.
      */
+    /** What the timing file needs to explain a slow transfer from facts: every connection that actually opened,
+     *  how many bytes it moved and how long it lived, and how long the whole download waited for its first byte.
+     *  A refused or retried attempt is a connection of its own, which is exactly what shows a throttled run. */
+    class Stats {
+        private class C(val start: Long) { var bytes = 0L; var end = 0L }
+        private val map = java.util.concurrent.ConcurrentHashMap<Int, C>()
+        private val seq = java.util.concurrent.atomic.AtomicInteger()
+        private val firstAt = java.util.concurrent.atomic.AtomicLong(0)
+        private val retries = java.util.concurrent.atomic.AtomicInteger()
+
+        fun open(): Int {
+            val id = seq.incrementAndGet()
+            map[id] = C(System.currentTimeMillis())
+            return id
+        }
+
+        fun read(id: Int, n: Int) {
+            if (n <= 0) return
+            map[id]?.let { synchronized(it) { it.bytes += n } }
+            firstAt.compareAndSet(0, System.currentTimeMillis())
+        }
+
+        fun close(id: Int) { map[id]?.let { synchronized(it) { if (it.end == 0L) it.end = System.currentTimeMillis() } } }
+        fun retry() { retries.incrementAndGet() }
+
+        /** "conns=9 firstByteMs=820 perConn=1:1.9MB/s(1.2s),2:2.1MB/s(1.1s),... retries=0" - ids, not URLs. */
+        fun summary(since: Long): String {
+            val first = firstAt.get()
+            val sb = StringBuilder()
+            sb.append("conns=").append(seq.get())
+            sb.append(" firstByteMs=").append(if (first > 0) first - since else -1)
+            sb.append(" retries=").append(retries.get())
+            val parts = map.entries.sortedBy { it.key }.map { (id, c) ->
+                val ms = (if (c.end > 0) c.end else System.currentTimeMillis()) - c.start
+                val secs = (ms / 1000.0).coerceAtLeast(0.001)
+                val bps = c.bytes / secs
+                id.toString() + ":" + String.format(java.util.Locale.US, "%.2fMB/s(%.1fs,%dMB)", bps / 1e6, secs, c.bytes / 1_000_000)
+            }
+            if (parts.isNotEmpty()) sb.append(" perConn=").append(parts.joinToString(","))
+            return sb.toString()
+        }
+    }
+
     fun fetch(
         part: Part, out: File, workers: Int, chunk: Long,
         onBytes: (Long) -> Unit, onCode: (Int) -> Unit = {}, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
         budget: Budget? = null, onSlice: (Int, Long) -> Unit = { _, _ -> }, startDelayMs: Long = 0,
+        stats: Stats? = null, onRetry: (String, Long, Int) -> Unit = { _, _, _ -> },
     ): File {
         val total = part.size
         val w = workers.coerceIn(1, 16)
@@ -64,7 +108,7 @@ object FastDl {
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         if (total <= 0) {
             // The size is unknown: one connection, no ranges, nothing to split.
-            range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop)
+            range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
             return out
         }
         // One slice per connection, so every connection has work to do from the start. The slice is the file divided
@@ -98,7 +142,7 @@ object FastDl {
                     val t0 = System.currentTimeMillis()
                     try {
                         if (f.length() > want) f.delete()
-                        range(part, ranges[i], f, onBytes, onCode, gate, cancelled, limiter, stop)
+                        range(part, ranges[i], f, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
                         onSlice(i, System.currentTimeMillis() - t0)
                     } catch (t: Throwable) {
                         bad += t
@@ -157,10 +201,12 @@ object FastDl {
         part: Part, r: LongArray, f: File,
         onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
         limit: Budget? = null, stop: java.util.concurrent.atomic.AtomicBoolean? = null,
+        stats: Stats? = null, onRetry: (String, Long, Int) -> Unit = { _, _, _ -> },
     ) {
         val whole = r[1] < 0
         var attempt = 0
         var wait = 0L
+        var msgForRetry = ""
         while (true) {
             attempt++
             val want = if (whole) -1L else r[1] - r[0] + 1
@@ -168,8 +214,10 @@ object FastDl {
             if (!whole && have > want) { f.delete(); have = 0 }
             if (!whole && have == want) return
             var c: HttpURLConnection? = null
+            var cid = -1
             try {
                 val from = if (whole) 0L else r[0] + have
+                cid = stats?.open() ?: -1
                 c = URL(part.url).openConnection() as HttpURLConnection
                 c.connectTimeout = 15_000
                 c.readTimeout = 20_000
@@ -202,6 +250,7 @@ object FastDl {
                             }
                             if (off < n) {
                                 o.write(buf, off, n - off)
+                                stats?.read(cid, n - off)
                                 onBytes((n - off).toLong())
                                 have += n - off
                                 limit?.await(n - off)
@@ -214,6 +263,7 @@ object FastDl {
                 throw Fail("short range: $have of $want")
             } catch (e: Throwable) {
                 val msg = e.message ?: e.toString()
+                msgForRetry = msg
                 if (msg == "cancelled" || cancelled() || attempt >= 4 || msg.contains("403")) {
                     throw if (e is Fail) e else Fail(msg)
                 }
@@ -221,8 +271,11 @@ object FastDl {
                 // already on disk so the retry continues where it stopped.
                 wait = if (msg.contains("429")) minOf(attempt.toLong() * attempt * 1500L, 10_000L) else 400L * attempt
             } finally {
+                stats?.close(cid)
                 try { c?.disconnect() } catch (_: Throwable) {}
             }
+            stats?.retry()
+            onRetry(msgForRetry, wait, attempt)
             try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
         }
     }
