@@ -300,8 +300,7 @@ object FastDl {
             val ao = muxer.addTrack(ae.getTrackFormat(at))
             muxer.start()
             started = true
-            pass(ve, vt, muxer, vo)
-            pass(ae, at, muxer, ao)
+            passMerged(ve, vt, ae, at, muxer, vo, ao)
             muxer.stop()
             started = false
             muxer.release()
@@ -326,6 +325,35 @@ object FastDl {
             if (mime != null && mime.startsWith(prefix)) return i
         }
         return -1
+    }
+
+    /** Both tracks in one pass, in timestamp order. The old two-pass copy (all video, then all audio) made
+     *  MediaMuxer sort samples across tracks itself, which on his phone cost 13.5 seconds for a 50 MB file: 4 MB/s
+     *  for what is only a copy. Interleaved arrival is what the muxer is built for, and it is also the layout that
+     *  makes the finished MP4 seek properly. Nothing is re-encoded either way. */
+    private fun passMerged(ve: MediaExtractor, vt: Int, ae: MediaExtractor, at: Int, muxer: MediaMuxer, vo: Int, ao: Int) {
+        ve.selectTrack(vt)
+        ae.selectTrack(at)
+        // 4 MB: a 1080p key frame does not always fit the old 1 MB buffer.
+        val buf = ByteBuffer.allocateDirect(4 shl 20)
+        val info = MediaCodec.BufferInfo()
+        var vDone = false
+        var aDone = false
+        while (!vDone || !aDone) {
+            val vT = if (vDone) Long.MAX_VALUE else ve.sampleTime
+            val aT = if (aDone) Long.MAX_VALUE else ae.sampleTime
+            val video = vT <= aT
+            val ex = if (video) ve else ae
+            val outTrack = if (video) vo else ao
+            val n = ex.readSampleData(buf, 0)
+            if (n < 0) { if (video) vDone = true else aDone = true; continue }
+            info.offset = 0
+            info.size = n
+            info.presentationTimeUs = ex.sampleTime
+            info.flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            muxer.writeSampleData(outTrack, buf, info)
+            ex.advance()
+        }
     }
 
     private fun pass(ex: MediaExtractor, track: Int, muxer: MediaMuxer, outTrack: Int) {

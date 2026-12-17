@@ -929,6 +929,7 @@
     <string name="dupe_other">You already have this video, but at %1$s. This one is %2$s</string>
     <string name="dupe_open">Open the file</string>
     <string name="dupe_new">Download this one</string>
+    <string name="dupe_again">Download it again</string>
     <string name="dupe_hq">%1$dp</string>
     <string name="backup_btn">Back up lists and settings</string>
     <string name="restore_btn">Restore from a backup</string>

@@ -2837,12 +2837,16 @@ class MainActivity : AppCompatActivity() {
                     // Same video, different quality: say both and let him choose, never a silent second copy.
                     GlassDialog.build(this, getString(R.string.already_title),
                         getString(R.string.dupe_other, getString(R.string.dupe_hq, have.height), getString(R.string.dupe_hq, asked)),
-                        getString(R.string.dupe_new), { go() }, getString(R.string.dupe_open), { openIt() }).dialog.show()
+                        getString(R.string.dupe_open), { openIt() }, getString(android.R.string.cancel), null,
+                        neutral = getString(R.string.dupe_new), onNeutral = { go() }).dialog.show()
                 } else {
                     val msg = if (have.height > 0) getString(R.string.dupe_same, getString(R.string.dupe_hq, have.height), have.name)
                         else getString(R.string.already_msg, have.name)
+                    // Three actions in both cases: open the file, download it again, or cancel. Cancel closes the
+                    // dialog and starts nothing, so no row is left behind.
                     GlassDialog.build(this, getString(R.string.already_title), msg,
-                        getString(R.string.dupe_open), { openIt() }, getString(android.R.string.cancel), null).dialog.show()
+                        getString(R.string.dupe_open), { openIt() }, getString(android.R.string.cancel), null,
+                        neutral = getString(R.string.dupe_again), onNeutral = { go() }).dialog.show()
                 }
             }
         }.start()
