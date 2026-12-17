@@ -1076,15 +1076,99 @@ class DownloadService : Service() {
      *  several range connections at once and joined into one MP4. Returns the finished file, or null when anything
      *  does not fit (an expired link, a refused range, a join the phone cannot do): the caller then runs yt-dlp and
      *  the reason is written to wagha-timing.txt. */
+    /** The same multi-connection download, on the URLs the extractor itself chose: used when the player read is
+     *  missing or tops out below the picked height. The extractor's user agent goes on every range request, the sizes
+     *  it reports are the totals the progress bar and the smoothed speed use, and any refusal falls back to yt-dlp
+     *  with a line in the timing file that says so. */
+    private fun extractorFast(job: Job, url: String, tmpDir: File): File? {
+        val chosen = try { DirectParts.read(this, url, job.format, job.audioOnly) } catch (_: Throwable) { null }
+        if (chosen == null) {
+            DlTiming.mark(job, "extractor fast: no direct url")
+            return null
+        }
+        DlTiming.mark(job, "extractor fast start " + chosen.note)
+        val total = chosen.video.size + chosen.audio.size
+        val conns = DlPrefs.fastConns(this)
+        val chunk = FastDl.chunkBytes(DlPrefs.fastChunk(this))
+        val dir = File(tmpDir, "fast").apply { mkdirs() }
+        val done = java.util.concurrent.atomic.AtomicLong(0)
+        val lastUi = java.util.concurrent.atomic.AtomicLong(0)
+        val lastAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
+        job.path = "range"
+        job.curPhase = 1; job.percent = 0f; job.pctFloor = 0f
+        job.totalBytes = total
+        job.detail = getString(R.string.fast_dl_start)
+        publish()
+        val onBytes: (Long) -> Unit = { n ->
+            val d = done.addAndGet(n)
+            if (job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
+            val now = System.currentTimeMillis()
+            val prev = lastUi.get()
+            if (now - prev >= 250 && lastUi.compareAndSet(prev, now)) {
+                val dt = (now - lastAt.getAndSet(now)).coerceAtLeast(50)
+                val bps = (d - lastBytes.getAndSet(d)) * 1000.0 / dt
+                job.percent = (d * 100.0 / total).toFloat().coerceIn(0f, 99.9f)
+                job.doneBytes = d
+                job.detail = getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(total), speedText(bps))
+                publish(); notifyProgress(job, job.percent.toInt(), false)
+            }
+        }
+        val stats = FastDl.Stats()
+        val retry = { msg: String, wait: Long, attempt: Int -> DlTiming.mark(job, "extractor fast retry after=$msg wait=${wait}ms attempt=$attempt") }
+        val gate = { while (job.paused) { if (job.cancelled()) throw FastDl.Fail("cancelled"); Thread.sleep(200) } }
+        val cancelled = { job.cancelled() }
+        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
+        val started = System.currentTimeMillis()
+        val vf = File(dir, "v." + chosen.video.ext.ifBlank { "mp4" })
+        val af = File(dir, "a." + chosen.audio.ext.ifBlank { "m4a" })
+        val fail = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val t1 = Thread { try {
+            FastDl.fetch(chosen.video, vf, conns, chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, stats = stats, onRetry = retry)
+        } catch (t: Throwable) { fail.compareAndSet(null, t) } }
+        val t2 = Thread { try {
+            FastDl.fetch(chosen.audio, af, (conns / 2).coerceIn(1, 4), chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, startDelayMs = 200, stats = stats, onRetry = retry)
+        } catch (t: Throwable) { fail.compareAndSet(null, t) } }
+        t1.start(); t2.start()
+        try { t1.join(); t2.join() } catch (_: InterruptedException) {}
+        job.vStatsNote = stats.summary(started)
+        DlTiming.mark(job, "extractor fast " + job.vStatsNote)
+        val bad = fail.get()
+        if (bad != null) {
+            dir.deleteRecursively()
+            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
+            if (job.cancelled()) throw FastDl.Fail("cancelled")
+            DlTiming.mark(job, "extractor fast fell back: " + (bad.message ?: bad.toString()).take(140))
+            return null
+        }
+        job.curPhase = 2; job.percent = 100f
+        job.detail = getString(R.string.fast_dl_join); publish()
+        val title = chosen.title.ifBlank { "video" }.replace(Regex("[\\\\/:*?\"<>|\n\r\t]"), " ").trim().take(64).ifBlank { "video" }
+        val out = File(tmpDir, title + ".mp4")
+        val ok = FastDl.mux(vf, af, out)
+        dir.deleteRecursively()
+        if (!ok || out.length() <= 0) {
+            out.delete()
+            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
+            DlTiming.mark(job, "extractor fast fell back: join failed")
+            return null
+        }
+        DlTiming.mark(job, "extractor fast done " + out.length() + "B in " + (System.currentTimeMillis() - started) + "ms")
+        job.detail = ""
+        return out
+    }
+
     private fun tryFast(job: Job, url: String, tmpDir: File): File? {
         val info = try { YtFast.cached(url) ?: YtFast.info(url) } catch (_: Exception) { null }
         if (info == null) {
             DlTiming.mark(job, "fastdl no-read")
-            return null
+            return extractorFast(job, url, tmpDir)
         }
         if (fastTooLow(info, job.format, job.audioOnly)) {
             DlTiming.mark(job, "fastdl skipped: any=" + info.topHeight + "p asked=" + (SizeEstimate.maxHeightOf(job.format) ?: 0) + "p")
-            return null
+            // The player read cannot reach the height he picked, but the extractor can: take its own URLs and let the
+            // range downloader move the bytes instead of handing the whole file to one yt-dlp connection.
+            return extractorFast(job, url, tmpDir)
         }
         val pair = pickStreams(info, job.format)
         if (pair == null) {
