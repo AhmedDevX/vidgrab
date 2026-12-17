@@ -2,6 +2,15 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.13
+
+- Downloads are fast on the line the user pays for. The multi-connection downloader was only reachable through the fast player read, so a link whose player read failed or topped out below the picked height moved every byte over one yt-dlp connection: measured on a 32 Mbps phone line that was 190 KB/s, and 19 minutes for a 131 MiB file. The extractor's own URLs, sizes and user agent now feed the range downloader, and known streams win over the fast-mode setting. Measured on the same phone: 50 MB in 26 seconds, about 4 MB/s aggregate, first byte at 306 ms, 10 video connections and 3 audio connections, no retries.
+- The read is bounded and mostly skipped. The app's own player read is now the primary source of formats, so the extraction and its JavaScript challenge only run when it fails: the same phone went from 76.8 seconds to first byte, 47 of them inside quickjs solving YouTube's challenge, to 306 ms. YtFast's own note for a failed read is written to the timing file, and a run that has to fall back to yt-dlp's default selector now says so.
+- The merge is a single interleaved pass. The old copy wrote all video then all audio, which made MediaMuxer sort across tracks: 13.5 seconds for a 50 MB file. Both tracks now arrive in timestamp order, and the buffer is 4 MB so a 1080p key frame always fits.
+- The running row is named from the picker, and the read line counts seconds instead of freezing on "Reading the link...".
+- A link already on the phone says which quality is there and offers open, download again, or cancel, for the same quality and for a different one.
+- Downloads write a summary line to Download/VidGrab/wagha-timing.txt: which path ran, the connections that opened, each one's rate, and every 429 or 403 retry.
+
 ## v1.6.9
 
 - A small floating card appears the moment a download is tapped, over whatever screen the user is on, and shows the percentage, the speed and the time left. It is built at the tap with "starting" in place of the numbers, so nothing about it waits for the network, the engine or the first progress tick. It leaves on its own when the download ends, and tapping it opens Downloads.
