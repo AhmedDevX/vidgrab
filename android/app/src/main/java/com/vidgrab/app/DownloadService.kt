@@ -892,7 +892,20 @@ class DownloadService : Service() {
             var fastFile: File? = null
             // Video only: an audio download (MP3) keeps the yt-dlp path, which extracts the sound. The fast path
             // joins a video stream with an audio stream, so on an audio job it would save an MP4 instead.
-            if (subs == null && !audioOnly && DlPrefs.fastDl(this) && fastEligible(url)) {
+            // A setting must not force a single-connection download when the stream URLs are already in hand: his phone
+            // had the player read (player_info=true) and still spent 19 minutes on one yt-dlp connection at 229 KB/s,
+            // because the fast-mode toggle was off. Known streams now win over the toggle; it only decides the case
+            // where nothing is known yet.
+            val knownStreams = playerFile != null || YtFast.cached(url) != null
+            DlTiming.mark(job, "range downloader: " + when {
+                !fastEligible(url) -> "skipped, not a single-video link"
+                subs != null -> "skipped, this job also fetches subtitles"
+                audioOnly -> "skipped, audio-only job"
+                knownStreams -> "used, streams already known (fast-mode setting ignored)"
+                DlPrefs.fastDl(this) -> "used, fast mode on"
+                else -> "skipped, fast mode off and no streams known"
+            })
+            if (subs == null && !audioOnly && (knownStreams || DlPrefs.fastDl(this)) && fastEligible(url)) {
                 try {
                     fastFile = tryFast(job, url, tmpDir)
                 } catch (t: Throwable) {
