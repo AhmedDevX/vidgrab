@@ -48,6 +48,12 @@ data class LibItem(
  *  Artists, Albums, Playlists and Topics. */
 class LibraryPage(private val context: Context, private val hub: Boolean = false) {
 
+    init {
+        // The list of files hidden from this tab, read once when the page is built; the file-gone cleanup runs on
+        // every draw instead, so a hidden entry cannot outlive its file.
+        if (!hub) loadHidden()
+    }
+
     val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val empty = TextView(context)
@@ -303,6 +309,60 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private val selected = linkedSetOf<String>()
     private lateinit var selAddPl: Button
     private lateinit var selRemovePl: Button
+    private lateinit var selHide: Button
+
+    /** Files hidden from this tab's list without touching the file: a stable key of name + size, never the raw URI,
+     *  which changes when the folder moves or the file is re-indexed. Stored in the app's own settings, and cleaned
+     *  of entries whose file is gone every time the list is drawn. */
+    private val hiddenKeys = HashSet<String>()
+    private fun hiddenPrefs() = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+    private fun keyOf(it: LibItem) = it.name + "|" + it.size
+    private fun loadHidden() {
+        hiddenKeys.clear()
+        hiddenKeys.addAll(hiddenPrefs().getStringSet("lib_hidden", emptySet()) ?: emptySet())
+    }
+    private fun saveHidden() {
+        hiddenPrefs().edit().putStringSet("lib_hidden", HashSet(hiddenKeys)).apply()
+    }
+
+    /** Hides the selected files from this list only: nothing is deleted, and the bar that appears can undo it. */
+    private fun hideSelected() {
+        val gone = items.filter { it.uri.toString() in selected }
+        if (gone.isEmpty()) return
+        for (it in gone) hiddenKeys.add(keyOf(it))
+        saveHidden()
+        selected.clear(); selecting = false; render()
+        showUndoBar(gone)
+    }
+
+    /** A small bar at the top of the list for a few seconds: what was hidden, and the way back. */
+    private fun showUndoBar(gone: List<LibItem>) {
+        val dp = context.resources.displayMetrics.density
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 18 * dp; setColor(Ui.surfaceHigh(context))
+                setStroke(dp.toInt().coerceAtLeast(1), Ui.strokeStrong(context))
+            }
+        }
+        bar.addView(TextView(context).apply {
+            text = context.getString(R.string.lib_hidden_bar, gone.size); textSize = 13f
+            setTextColor(Ui.primaryText(context))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(TextView(context).apply {
+            text = context.getString(R.string.lib_undo); textSize = 13f; paint.isFakeBoldText = true
+            setTextColor(Ui.gold(context)); isClickable = true
+            setPadding((12 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+            setOnClickListener {
+                for (it in gone) hiddenKeys.remove(keyOf(it))
+                saveHidden(); render()
+            }
+        })
+        list.addView(bar, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
+        ui.postDelayed({ if (bar.parent === list) list.removeView(bar) }, 6000)
+    }
     private lateinit var selFav: Button
     private lateinit var selMore: LinearLayout
     /** Visual updater of every row currently on screen, by file address: lets a tap change one row without rebuilding the list. */
@@ -936,6 +996,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         for (b in listOf(selQueue, selAddPl, selFav))
             selMore.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
         selBar.addView(selMore, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+        selHide = selBtn(R.string.lib_hide) { hideSelected() }.apply { visibility = View.GONE }
+        selBar.addView(selHide, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
         selRemovePl = selBtn(R.string.pl_remove) { removeSelectedFromPlaylist() }.apply { visibility = View.GONE }
         selBar.addView(selRemovePl, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt(); marginEnd = (6 * dp).toInt() })
         root.addView(selBar, LinearLayout.LayoutParams(-1, -2).apply {
@@ -1307,6 +1369,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
         selMore.visibility = if (showTrash) View.GONE else View.VISIBLE
         selRemovePl.visibility = View.GONE
+        // "Remove from list" belongs to this tab alone: it hides a file from the list and never deletes it.
+        selHide.visibility = if (!showTrash && !inPlaylists && !hub) View.VISIBLE else View.GONE
         if (inPlaylists && !showTrash) { renderPlaylists(dp, sub, primary); return }
         val favs = if (favOnly) favSet else emptySet()
         if (shortsOnly && !showTrash && !shortsLoading) {
@@ -1319,8 +1383,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val source = if (showTrash) trashItems else filter(items, filter)
             .filter { !favOnly || it.uri.toString() in favs }
             .filter { !shortsOnly || (it.kind == FileKind.VIDEO && VideoMeta.peek(context, it)) }
+        // Keys whose file is gone are dropped here, so a hidden entry can never outlive its file.
+        if (hiddenKeys.isNotEmpty()) {
+            val alive = (items + trashItems).map { keyOf(it) }.toSet()
+            if (hiddenKeys.retainAll(alive)) saveHidden()
+        }
         val shown = sorted(source.filter {
             query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort, sortRev)
+            .filter { keyOf(it) !in hiddenKeys }
         shownNow = shown
         list.removeAllViews()
         // Downloads that failed or were cancelled stay at the top of this same list, with their reason and a Retry.

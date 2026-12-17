@@ -965,6 +965,9 @@
     <string name="dl_card_waiting">مستني أول بايت</string>
     <string name="dl_card_failed_title">التحميل فشل</string>
     <string name="dl_card_failed">وقف قبل ما الملف يتحفظ.</string>
+    <string name="lib_hide">شيل من القائمة</string>
+    <string name="lib_hidden_bar">%1$d اتشالوا من القائمة</string>
+    <string name="lib_undo">رجّع</string>
     <string name="dl_retry">جرب تاني</string>
     <string name="dl_ended_cancelled">اتلغى قبل ما الملف يتحفظ.</string>
     <string name="dl_clear_list">فضّي القائمة</string>

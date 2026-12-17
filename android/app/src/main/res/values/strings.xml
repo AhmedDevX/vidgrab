@@ -965,6 +965,9 @@
     <string name="dl_card_waiting">Waiting for the first bytes</string>
     <string name="dl_card_failed_title">Download failed</string>
     <string name="dl_card_failed">It stopped before the file was saved.</string>
+    <string name="lib_hide">Remove from list</string>
+    <string name="lib_hidden_bar">%1$d removed from the list</string>
+    <string name="lib_undo">Undo</string>
     <string name="dl_retry">Retry</string>
     <string name="dl_ended_cancelled">Cancelled before the file was saved.</string>
     <string name="dl_clear_list">Clear the list</string>
