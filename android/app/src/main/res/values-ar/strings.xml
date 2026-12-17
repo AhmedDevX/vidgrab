@@ -965,6 +965,12 @@
     <string name="dl_card_waiting">مستني أول بايت</string>
     <string name="dl_card_failed_title">التحميل فشل</string>
     <string name="dl_card_failed">وقف قبل ما الملف يتحفظ.</string>
+    <string name="lock_after">يقفل بعد</string>
+    <string name="lock_after_value">يقفل بعد: %1$s</string>
+    <string name="lock_after_now">على طول</string>
+    <string name="lock_after_1">دقيقة</string>
+    <string name="lock_after_2">دقيقتين</string>
+    <string name="lock_after_5">٥ دقايق</string>
     <string name="lib_copy_to">انسخ لمجلد</string>
     <string name="lib_copy_done">اتنسخ في %1$s. الأصل فاضي مكانه زي ما هو.</string>
     <string name="lib_copy_failed">النسخ ما كملش، فمفيش حاجة اتسابت وراه.</string>

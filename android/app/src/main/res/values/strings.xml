@@ -965,6 +965,12 @@
     <string name="dl_card_waiting">Waiting for the first bytes</string>
     <string name="dl_card_failed_title">Download failed</string>
     <string name="dl_card_failed">It stopped before the file was saved.</string>
+    <string name="lock_after">Lock after</string>
+    <string name="lock_after_value">Lock after: %1$s</string>
+    <string name="lock_after_now">Immediately</string>
+    <string name="lock_after_1">1 minute</string>
+    <string name="lock_after_2">2 minutes</string>
+    <string name="lock_after_5">5 minutes</string>
     <string name="lib_copy_to">Copy to folder</string>
     <string name="lib_copy_done">Copied to %1$s. The original stays where it was.</string>
     <string name="lib_copy_failed">The copy did not finish, so nothing was left behind.</string>

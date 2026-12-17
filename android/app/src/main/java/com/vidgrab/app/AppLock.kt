@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 object AppLock {
     private const val PREFS = "vidgrab_settings"
     private const val K_ON = "lock_on"
+    private const val K_GRACE = "lock_grace_sec"
     private const val K_METHOD = "lock_method"   // "phone" or "pin"
     private const val K_SALT = "lock_salt"
     private const val K_HASH = "lock_hash"
@@ -41,10 +42,20 @@ object AppLock {
     private var started = 0
     private val overlays = mutableListOf<View>()
     private var wrong = 0
+
+    /** When the last screen went to the background, for the "lock after" delay. 0 = the app is not away. */
+    private var leftAt = 0L
     private var blockedUntil = 0L
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    fun enabled(c: Context) = prefs(c).getBoolean(K_ON, false)
+    /** The lock is on by default when the phone can authenticate the user (a screen lock, fingerprint or face):
+     *  it is what he asked for, and a phone with none of those would lock him out of his own app, so it stays off
+     *  there until he sets one. An explicit choice, either way, always wins. */
+    fun enabled(c: Context) = if (prefs(c).contains(K_ON)) prefs(c).getBoolean(K_ON, false) else canPhoneAuth(c)
+
+    /** How long the app may stay in the background before it asks again. 0 = immediately. Saved as seconds. */
+    fun graceSec(c: Context) = prefs(c).getInt(K_GRACE, 0).coerceIn(0, 3600)
+    fun setGrace(c: Context, sec: Int) { prefs(c).edit().putInt(K_GRACE, sec.coerceIn(0, 3600)).apply() }
     fun method(c: Context) = prefs(c).getString(K_METHOD, "phone") ?: "phone"
     fun canPhoneAuth(c: Context) = BiometricManager.from(c).canAuthenticate(AUTHS) == BiometricManager.BIOMETRIC_SUCCESS
 
@@ -65,13 +76,22 @@ object AppLock {
     fun onStart(act: AppCompatActivity) {
         started++
         if (!enabled(act)) { unlocked = true; return }
+        // Back from the background after the allowed time: ask again. Within it, the app stays open.
+        if (unlocked && leftAt > 0L) {
+            val away = android.os.SystemClock.elapsedRealtime() - leftAt
+            if (away >= graceSec(act) * 1000L) unlocked = false
+            leftAt = 0L
+        }
         if (!unlocked) show(act)
     }
 
     /** Call from onStop of every app screen. When the last screen stops (not a rotation), the app locks. */
     fun onStop(act: AppCompatActivity) {
         started = (started - 1).coerceAtLeast(0)
-        if (started == 0 && !act.isChangingConfigurations && enabled(act) && !flowActive) unlocked = false
+        if (started == 0 && !act.isChangingConfigurations && enabled(act) && !flowActive) {
+            // Immediately means immediately; otherwise the clock starts now and onStart decides.
+            if (graceSec(act) == 0) unlocked = false else leftAt = android.os.SystemClock.elapsedRealtime()
+        }
     }
 
     // ---- phone fingerprint / face / screen lock

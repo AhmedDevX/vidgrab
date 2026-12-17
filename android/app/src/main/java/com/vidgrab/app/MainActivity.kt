@@ -1506,6 +1506,23 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.lock_change_pin); isAllCaps = false
         }
         inner.addView(change, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+        // How long the app may stay in the background before it asks again. Only meaningful while the lock is on.
+        val after = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false
+        }
+        inner.addView(after, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+        fun afterLabel(sec: Int) = getString(when (sec) {
+            0 -> R.string.lock_after_now
+            60 -> R.string.lock_after_1
+            120 -> R.string.lock_after_2
+            else -> R.string.lock_after_5
+        })
+        fun refreshAfter() {
+            val sec = AppLock.graceSec(this)
+            after.text = getString(R.string.lock_after_value, afterLabel(sec))
+            after.visibility = if (AppLock.enabled(this)) View.VISIBLE else View.GONE
+        }
         fun refresh() {
             val on = AppLock.enabled(this)
             sw.isChecked = on
@@ -1515,8 +1532,18 @@ class MainActivity : AppCompatActivity() {
                 else -> R.string.lock_method_phone
             })
             change.visibility = if (on && AppLock.method(this) == "pin") View.VISIBLE else View.GONE
+            refreshAfter()
         }
         change.setOnClickListener { AppLock.askPin(this) { AppLock.setPinDialog(this) { toast(getString(R.string.lock_on_msg)) } } }
+        after.setOnClickListener {
+            val opts = listOf(0 to R.string.lock_after_now, 60 to R.string.lock_after_1,
+                120 to R.string.lock_after_2, 300 to R.string.lock_after_5)
+            GlassMenu.show(this, getString(R.string.lock_after), opts.map { (sec, label) ->
+                GlassMenu.Entry(R.drawable.ic_lock, getString(label)) {
+                    AppLock.setGrace(this, sec); refreshAfter()
+                }
+            })
+        }
         // A click listener (not a checked-changed one): the switch is moved only after the user has proved who they are.
         sw.setOnClickListener {
             val wantOn = sw.isChecked
