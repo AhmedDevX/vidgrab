@@ -699,6 +699,9 @@ class DownloadService : Service() {
             // The direct player read (YtFast) already holds every stream with its exact byte size and a direct link,
             // so the media can start from it with nothing left to extract: no page read, no JS challenge, no format
             // search. It carries no subtitle list, so a run that has to fetch subtitles keeps the normal read.
+            // The app's own player read is the primary source of formats: it costs one small request and skips the
+            // whole extraction, including YouTube's JS challenge, which on his phone took 47 seconds of a 60 second
+            // read. Only when it gives nothing does the extraction run, and then its own note says why.
             var playerFile: File? = if (subs == null) try {
                 YtFast.cached(url)?.let { i ->
                     // A read that cannot reach the picked height is not handed to yt-dlp either: with only its
@@ -715,6 +718,17 @@ class DownloadService : Service() {
                     }
                 }
             } catch (_: Exception) { null } else null
+            if (playerFile == null && subs == null) {
+                val fresh = try { YtFast.info(url) } catch (_: Throwable) { null }
+                if (fresh != null) {
+                    val d = File(cacheDir, "fast").apply { mkdirs() }
+                    playerFile = File(d, fresh.id + "-" + System.currentTimeMillis() + ".json")
+                        .apply { try { writeText(YtFast.infoJson(fresh)) } catch (_: Throwable) { } }
+                    DlTiming.mark(job, "fast read used: v=" + fresh.topHeight + "p client=" + fresh.client)
+                } else {
+                    DlTiming.mark(job, "fast read failed: " + YtFast.lastNote.ifBlank { "no note" })
+                }
+            }
             var infoFile: File? = playerFile ?: InfoCache.fresh(this, url, fastPref) ?: InfoCache.fresh(this, url, !fastPref)
             var fast = infoFile == null && fastPref
             var useSubs = true
@@ -770,7 +784,11 @@ class DownloadService : Service() {
                             try { SizeEstimate.selectorFor(infoFile!!.readText().lineSequence().map { it.trim() }.first { it.startsWith("{") }, format, audioOnly, audioFmt) } catch (_: Exception) { null }
                         } else null
                         if (sel != null) req.addOption("-f", exact ?: sel)
+                        // Direct http streams ahead of any m3u8 variant: on his phone a 720 ask came back as 398,
+                        // a 1080p HLS rendition, because the m3u8 family won the selection and its height did not bind.
+                        req.addOption("-S", "proto,res")
                         DlTiming.mark(job, "run attempt=$attempts player_info=${playerFile != null} saved_info=${infoFile != null} fast=$fast client=${client ?: "-"} -f=${exact ?: sel ?: "(default)"}")
+                        if (sel == null || sel == "best*") DlTiming.mark(job, "selector fallback: picked quality not available, using " + (sel ?: "yt-dlp default"))
                         req.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
                         if (audioOnly) {
                             req.addOption("-x")

@@ -209,9 +209,14 @@ object YtFast {
      * Reads the formats of a public video. Blocking: call from a background thread.
      * Returns null when YouTube answers with no playable stream for this network, so the caller uses yt-dlp.
      */
+    /** Why the last [info] call gave nothing, in the app's own words ("no client worked", "stream refused", …).
+     *  It was built and thrown away until now, which is why a failed read left no trace in the timing file. */
+    @Volatile var lastNote = ""
+
     fun info(url: String, force: Boolean = false): Info? {
         val id = videoId(url) ?: return null
         if (!force) cached(url)?.let { return it }
+        lastNote = ""
         var lastNote = ""
         // The client that answered last time goes first. A phone network can refuse the first few clients outright
         // (each refusal costs a full round trip), so remembering the winner turns a slow read into a fast one.
@@ -270,6 +275,7 @@ object YtFast {
             return finish(id, j, withUrl, c.name, "", ua)
         }
         if (lastNote.isEmpty()) lastNote = "no client worked"
+        this.lastNote = lastNote
         return null
     }
 
