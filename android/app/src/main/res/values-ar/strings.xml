@@ -965,6 +965,10 @@
     <string name="dl_card_waiting">مستني أول بايت</string>
     <string name="dl_card_failed_title">التحميل فشل</string>
     <string name="dl_card_failed">وقف قبل ما الملف يتحفظ.</string>
+    <string name="dl_retry">جرب تاني</string>
+    <string name="dl_ended_cancelled">اتلغى قبل ما الملف يتحفظ.</string>
+    <string name="dl_clear_list">فضّي القائمة</string>
+    <string name="dl_clear_list_note">الملفات تفضل على الموبايل.</string>
     <string name="dl_card_done">خلص</string>
     <string name="dl_card_speed_left">%1$s  ·  فاضل %2$s</string>
     <string name="dl_btn_pause">إيقاف مؤقت</string>

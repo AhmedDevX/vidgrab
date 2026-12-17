@@ -296,7 +296,12 @@ class DownloadService : Service() {
         SpeedMeter.clear(job.id)
         pushItems()
         val label = job.batchLabel.trim().ifEmpty { "#" + job.id }
-        ProgressBus.postEnded(ProgressBus.Ended(job.id, label, ok, reason, cancelled = job.cancelled()))
+        val cancelled = job.cancelled()
+        ProgressBus.postEnded(ProgressBus.Ended(job.id, label, ok, reason, cancelled = cancelled,
+            url = job.url, format = job.format, audioOnly = job.audioOnly, audioFmt = job.audioFmt))
+        // A failure and a cancellation stay in the list as a row with a Retry; a finished job is a file already.
+        if (!ok) EndedJobs.add(EndedJobs.Row(job.id, label, ok = false, reason = reason, cancelled = cancelled,
+            url = job.url, format = job.format, audioOnly = job.audioOnly, audioFmt = job.audioFmt))
         if (idle()) {
             wakeLock?.let { if (it.isHeld) it.release() }
             fgStarted = false

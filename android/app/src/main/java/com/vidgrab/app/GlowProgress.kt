@@ -30,6 +30,10 @@ class GlowProgress(context: Context) : View(context) {
 
     private var indeterminate = false
 
+    /** The bar never draws shorter than this, so a download that has just started (0%) still shows a live bar
+     *  instead of an empty track. 5 dp: visible at any density, small enough not to look like progress. */
+    private val minFillPx = 5 * dp
+
     /** While true (preparing, merging...) a soft block sweeps across the bar instead of a percent. */
     fun setIndeterminate(on: Boolean) {
         if (indeterminate != on) { indeterminate = on; invalidate() }
@@ -75,7 +79,9 @@ class GlowProgress(context: Context) : View(context) {
             c.restore()
             return
         }
-        val fw = (w * shown / 100f).coerceAtLeast(if (shown > 0f) h else 0f)
+        // At least a stub of fill at any percentage, so a download that has just started reads as alive rather
+        // than as an empty track. It is a floor on the drawn bar only; the percentage text is the real figure.
+        val fw = (w * shown / 100f).coerceAtLeast(minFillPx)
         if (fw <= 0f) return
         fill.shader = LinearGradient(0f, 0f, fw, 0f, Ui.goldTop(context), Ui.goldDeep(context), Shader.TileMode.CLAMP)
         rect.set(0f, 0f, fw, h)

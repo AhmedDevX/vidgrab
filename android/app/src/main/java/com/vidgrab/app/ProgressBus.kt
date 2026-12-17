@@ -36,7 +36,8 @@ object ProgressBus {
     /** One event per job when it really ends, so a live row or the floating card switches to finished or failed
      *  from a fact instead of guessing from a row that stopped changing. [reason] is the plain sentence the user
      *  sees; null on a cancelled job, which is neither a success nor a failure. */
-    data class Ended(val id: Int, val name: String, val ok: Boolean, val reason: String? = null, val cancelled: Boolean = false)
+    data class Ended(val id: Int, val name: String, val ok: Boolean, val reason: String? = null, val cancelled: Boolean = false,
+                     val url: String = "", val format: String = "", val audioOnly: Boolean = false, val audioFmt: String = "mp3")
 
     private val _ended = kotlinx.coroutines.flow.MutableSharedFlow<Ended>(extraBufferCapacity = 32)
     val ended: kotlinx.coroutines.flow.SharedFlow<Ended> = _ended

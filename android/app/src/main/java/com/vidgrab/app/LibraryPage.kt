@@ -78,20 +78,21 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var segRunning = false      // false = Completed view, true = Running view
     private var listScroller: View? = null
 
-    private fun showingRunning() = !hub && segRunning
+    /** The list is unified now: the running rows are part of it, so nothing is ever "showing running" alone. */
+    private fun showingRunning() = false
 
     /** Applies the Running/Completed choice: shows the per-item download rows or the file list. */
+    /** One list, no mode switch: the pills are gone and the running rows sit above the files in the same scroller.
+     *  Everything that used to depend on the Running/Completed switch now reads "is anything running". */
     private fun applySeg() {
         if (hub) return
         val dp = context.resources.displayMetrics.density
         // Nothing downloading: no Running view and no pills at all, just the finished files.
         val active = ProgressBus.items.value.isNotEmpty()
-        segRow?.visibility = if (active || segRunning) View.VISIBLE else View.GONE
-        styleChip(segRunningBtn, segRunning, dp)
-        styleChip(segCompletedBtn, !segRunning, dp)
-        runningBox.visibility = if (segRunning) View.VISIBLE else View.GONE
-        listScroller?.visibility = if (segRunning) View.GONE else View.VISIBLE
-        if (segRunning) updateRunningRows(ProgressBus.items.value)
+        segRow?.visibility = View.GONE
+        runningBox.visibility = if (active) View.VISIBLE else View.GONE
+        listScroller?.visibility = View.VISIBLE
+        updateRunningRows(ProgressBus.items.value)
         if (root.isShown) render()
     }
 
@@ -164,6 +165,42 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 row.detail.visibility = if (det.isBlank()) View.GONE else View.VISIBLE
             }
         }
+    }
+
+    /** A download that ended badly, as a row in the same list: what it was, why it ended, and a Retry that starts
+     *  the same link again from scratch. Long-press removes the row and nothing else. */
+    private fun problemRow(r: EndedJobs.Row, dp: Float): View {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 18 * dp; setColor(context.getColor(R.color.card_fill))
+                setStroke(dp.toInt().coerceAtLeast(1), context.getColor(R.color.card_stroke))
+            }
+            isClickable = true; isFocusable = true
+            setOnLongClickListener { EndedJobs.remove(r.id); render(); true }
+        }
+        val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        top.addView(TextView(context).apply {
+            text = r.name; textSize = 14f; paint.isFakeBoldText = true; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            setTextColor(Ui.primaryText(context))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(TextView(context).apply {
+            text = context.getString(R.string.dl_retry); textSize = 13f; paint.isFakeBoldText = true
+            setTextColor(Ui.gold(context))
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
+            isClickable = true
+            setOnClickListener { EndedJobs.retry(context, r); render() }
+        })
+        box.addView(top, LinearLayout.LayoutParams(-1, -2))
+        box.addView(TextView(context).apply {
+            text = r.reason?.takeIf { it.isNotBlank() }
+                ?: context.getString(if (r.cancelled) R.string.dl_ended_cancelled else R.string.dl_card_failed)
+            textSize = 12.5f; maxLines = 2
+            setTextColor(0xFFFFB4A8.toInt())
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (3 * dp).toInt() })
+        return box
     }
 
     private fun runRow(item: ProgressBus.Item, dp: Float): RunRow {
@@ -245,15 +282,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // No work while the Downloads page is not on screen; the poll resumes when it is.
             if (!hub && root.isShown) {
                 val items = ProgressBus.items.value
-                // A download started: the page opens on Running by itself.
-                if (!segRunning && items.isNotEmpty()) { segRunning = true; applySeg() }
-                if (segRunning) {
-                    updateRunningRows(items)
-                    // Queue drained: always move to Completed and reload the list, even after a manual tap.
-                    if (items.isEmpty()) { segRunning = false; applySeg(); refresh() }
-                } else if (items.isEmpty()) {
-                    segRow?.visibility = View.GONE
-                }
+                // One list: the running rows are refreshed in place, and the file list is reloaded once when the
+                // queue drains, because the files that just finished have to appear above the rest.
+                updateRunningRows(items)
+                runningBox.visibility = if (items.isNotEmpty()) View.VISIBLE else View.GONE
+                if (items.isEmpty() && wasRunning) { wasRunning = false; refresh() }
+                if (items.isNotEmpty()) wasRunning = true
             }
             // The service publishes about four times a second while something runs; a one second poll put up to a
             // second of lag between the service and the screen, which is what made the numbers look late.
@@ -261,6 +295,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             ui.postDelayed(this, if (live) 250L else 1000L)
         }
     }
+    /** True while the last poll saw something running, so the file list is reloaded exactly once when it drains. */
+    private var wasRunning = false
     private var showTrash = false
     // Multi-select: long-press a row to start, tap rows to add or remove.
     private var selecting = false
@@ -917,6 +953,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }, { d -> hubHasNeighbor(d) }) { if (pendIdx < pendFiles.size) addMoreRows() }
             else SwipeScroll(context, dp, { }, { false }) { if (pendIdx < pendFiles.size) addMoreRows() }
         listScroller = scroller
+        // One scroll for both: the running rows sit above the files, so there is no mode to switch between.
+        root.removeView(runningBox)
+        scroller.addView(runningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         scroller.addView(list)
         root.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         if (!hub) ui.postDelayed(runningPoll, 1000)
@@ -1284,8 +1323,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort, sortRev)
         shownNow = shown
         list.removeAllViews()
+        // Downloads that failed or were cancelled stay at the top of this same list, with their reason and a Retry.
+        if (!showTrash && query.isEmpty()) for (r in EndedJobs.problems()) list.addView(problemRow(r, dp),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
         empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else if (favOnly) R.string.lib_fav_empty else if (shortsOnly) R.string.lib_shorts_empty else R.string.lib_empty)
-        empty.visibility = if (shown.isEmpty() && !showingRunning()) View.VISIBLE else View.GONE
+        empty.visibility = if (shown.isEmpty() && ProgressBus.items.value.isEmpty()) View.VISIBLE else View.GONE
         if (sort == Sort.TOPIC && !showTrash) { renderTopics(shown, dp, sub, primary); return }
         if ((sort == Sort.ARTIST || sort == Sort.ALBUM) && !showTrash) { renderGrouped(shown, dp, sub, primary); return }
         // Rows are added a screenful at a time and more as the list is scrolled, so hundreds of files do not all build at once.
@@ -1345,6 +1387,22 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             sortBtns += Triple(bt, so, r1 to r2)
             body.addView(bt, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
+        }
+        // Clear the list in one action. It clears the rows this tab keeps for downloads that ended (failed and
+        // cancelled ones, and any note rows), and it says plainly that the files themselves are not touched.
+        if (EndedJobs.all().isNotEmpty()) {
+            body.addView(View(context), LinearLayout.LayoutParams(-1, (4 * dp).toInt()))
+            body.addView(pill(context.getString(R.string.dl_clear_list), true).apply {
+                setOnClickListener {
+                    EndedJobs.clear()
+                    parts.dialog.dismiss()
+                    render()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+            body.addView(TextView(context).apply {
+                text = context.getString(R.string.dl_clear_list_note); textSize = 12f
+                setTextColor(Ui.subText(context)); gravity = android.view.Gravity.CENTER
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * dp).toInt() })
         }
         paint()
         parts.dialog.show()
@@ -2490,7 +2548,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         col.addView(thumb, LinearLayout.LayoutParams(cw, (cw * 9 / 16f).toInt()))
         col.addView(TextView(context).apply {
             text = item.name; maxLines = 1; textSize = 14.5f; paint.isFakeBoldText = true
-            setTextColor(Ui.primaryText(context)); ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(Ui.primaryText(context)); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
         // Quality and length sit on the picture as two small chips (bottom-left), like the reference.
@@ -2702,7 +2760,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         col.addView(TextView(context).apply {
             text = item.name.substringBeforeLast('.', item.name); maxLines = 2; textSize = 15f
             setTextColor(Ui.primaryText(context))
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // Middle: the end of a name is what tells two files apart ("... - 1080p.mp4"), so the middle gives way.
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         val meta = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
