@@ -511,7 +511,9 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
-            <string name="wn_1622_1">The join at the end of a download no longer crawls: the file is built in the app storage and copied once, instead of being written straight into the phone library.</string>
+                <string name="wn_1623_1">A refused link no longer ends the download: the app throws away the link it used, reads the video again and asks with a fresh one, then tries another player client.</string>
+    <string name="wn_1623_2">That recovery existed but never ran, because a line printed before the first byte counted as progress.</string>
+<string name="wn_1622_1">The join at the end of a download no longer crawls: the file is built in the app storage and copied once, instead of being written straight into the phone library.</string>
     <string name="wn_1622_2">Audio downloads on as many connections as the video now, instead of a quarter of them.</string>
 <string name="wn_1621_1">The downloader is rebuilt: connections now take the next slice from one shared queue, so a slow connection no longer holds the whole download back.</string>
     <string name="wn_1621_2">A refused link is asked a different way instead of failing: range header, range in the link, one plain connection, then the normal download.</string>

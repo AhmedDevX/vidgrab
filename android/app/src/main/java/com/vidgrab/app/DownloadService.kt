@@ -683,7 +683,6 @@ class DownloadService : Service() {
             // a format problem, and retrying it pays for the whole extraction again (46 s of QuickJS in his log).
             val gotFormat = java.util.concurrent.atomic.AtomicBoolean(false)
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
-                if (line.contains("Downloading 1 format", true) || line.contains("Destination:", true)) gotFormat.set(true)
                 // The bundled reader only recognises a percentage on a line that carries a real ETA ("ETA 00:12").
                 // An HLS download prints "ETA Unknown" instead, so it reports -1 for the whole run and the bar would
                 // sit at 0.0% while the bytes arrive. Fall back to our own parse of the same line.
@@ -708,7 +707,14 @@ class DownloadService : Service() {
                 ProgressText.phaseOf(line, pct, job.curPhase)?.let { job.curPhase = it }
                 val phaseBefore = lastUiPhase
                 job.percent = pct
-                if (pct > 0f && job.tFirst == 0L) { job.tFirst = android.os.SystemClock.elapsedRealtime(); DlTiming.mark(job, "FIRST BYTES (progress above 0%)") }
+                // Only a percentage above zero means bytes are actually moving. "Destination:" and "Downloading 1
+                // format" are printed before the first byte is asked for, and a 403 on that first request used to set
+                // this flag and skip the whole retry chain below: one refused link ended the download instead of the
+                // app dropping the read it came from and asking again with a fresh one.
+                if (pct > 0f) {
+                    gotFormat.set(true)
+                    if (job.tFirst == 0L) { job.tFirst = android.os.SystemClock.elapsedRealtime(); DlTiming.mark(job, "FIRST BYTES (progress above 0%)") }
+                }
                 detailFrom(stats)?.let { job.detail = it }
                 // The raw figure jumps between ticks; the meter turns it into one steady number, and the ETA is
                 // computed from that number rather than from yt-dlp's own estimate so the two always agree.

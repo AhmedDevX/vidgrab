@@ -15,6 +15,7 @@ object WhatsNew {
 
     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
     private val entries = listOf(
+        Entry("1.6.23-test", listOf(R.string.wn_1623_1, R.string.wn_1623_2, R.string.wn_1622_1, R.string.wn_1622_2, R.string.wn_1621_1)),
         Entry("1.6.22-test", listOf(R.string.wn_1622_1, R.string.wn_1622_2, R.string.wn_1621_1, R.string.wn_1621_2, R.string.wn_1621_3, R.string.wn_1618_1)),
         Entry("1.6.21-test", listOf(R.string.wn_1621_1, R.string.wn_1621_2, R.string.wn_1621_3, R.string.wn_1618_1, R.string.wn_1618_2, R.string.wn_1618_3, R.string.wn_1618_4, R.string.wn_1618_5)),
         Entry("1.6.20-test", listOf(R.string.wn_1618_1, R.string.wn_1618_2, R.string.wn_1618_3, R.string.wn_1618_4, R.string.wn_1618_5)),
