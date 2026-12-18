@@ -418,7 +418,7 @@ object PlaylistPage {
             background = Ui.background(ctx)
             fitsSystemWindows = true
         }
-        val scroll = android.widget.ScrollView(ctx).apply {
+        val scroll = PullScroll(ctx).apply {
             isVerticalScrollBarEnabled = false
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -461,6 +461,8 @@ object PlaylistPage {
             spin.visibility = View.VISIBLE
         }
         val mainH = android.os.Handler(android.os.Looper.getMainLooper())
+        // The fetch is a function so a pull can ask for it again: same request, same rows, no reopening the page.
+        fun reload() {
         scope.launch {
             var failed = false
             val got = withContext(Dispatchers.IO) {
@@ -488,6 +490,10 @@ object PlaylistPage {
                 try { avatarImg.setImageBitmap(bmp); avatarImg.visibility = View.VISIBLE } catch (_: Exception) {}
             }
         }
+        }
+        reload()
+        // A pull asks the same fetch again, now that reload() exists to call.
+        scroll.onPull = { try { reload() } catch (_: Throwable) { } }
     }
 }
 
