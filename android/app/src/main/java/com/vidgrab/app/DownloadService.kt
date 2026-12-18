@@ -768,7 +768,11 @@ class DownloadService : Service() {
             if (job.path.isEmpty()) job.path = "ytdlp"
             publish()
             fun runWithFormatFallback() {
-                val selectors = listOf(format, null, "best*")
+                // Facebook reels, fb.watch and share/r links are served by one progressive stream, and a YouTube-shaped
+                // selector makes their extractor fail on every attempt: six attempts and 110 seconds before the default
+                // finally ran and downloaded at once. On a host that is not YouTube the default goes first.
+                val nonYouTube = !fastEligible(url)
+                val selectors = if (nonYouTube) listOf(null, format, "best*") else listOf(format, null, "best*")
                 var last: Exception? = null
                 for (sel in selectors) {
                     var formatMissing = false
@@ -806,6 +810,12 @@ class DownloadService : Service() {
                             try { SizeEstimate.selectorFor(infoFile!!.readText().lineSequence().map { it.trim() }.first { it.startsWith("{") }, format, audioOnly, audioFmt) } catch (_: Exception) { null }
                         } else null
                         if (sel != null) req.addOption("-f", exact ?: sel)
+                        // The cap has to bind where the format is chosen: a 720 ask came back as 398, a 1080p av01
+                        // stream, because the selector string alone did not settle it. res:N makes yt-dlp prefer the
+                        // closest resolution at or below the cap, and the selector's own filter still applies.
+                        (SizeEstimate.maxHeightOf(format) ?: 0).let { cap ->
+                            if (cap > 0) req.addOption("-S", "res:" + cap)
+                        }
                         // Direct http streams ahead of any m3u8 variant: on his phone a 720 ask came back as 398,
                         // a 1080p HLS rendition, because the m3u8 family won the selection and its height did not bind.
                         req.addOption("-S", "proto,res")
@@ -844,12 +854,13 @@ class DownloadService : Service() {
                             // A refused or rate limited answer needs a moment before the next ask: retrying in the
                             // same instant spends every player client in a second and the download ends on 403/429.
                             val low = (e.message ?: e.toString()).lowercase()
-                            val pauseMs = when {
+                            val pauseMs0 = when {
                                 low.contains("429") || low.contains("too many requests") -> 3000L * minOf(attempts, 2)
                                 low.contains("403") || low.contains("forbidden") -> 1500L * minOf(attempts, 2)
                                 else -> 0L
                             }
-
+                            // Nothing is gained by the long pause on a host that ignores the selector anyway.
+                            val pauseMs = if (nonYouTube) minOf(pauseMs0, 800L) else pauseMs0
                             if (pauseMs > 0 && room) {
                                 DlTiming.mark(job, "run wait-before-retry ms=$pauseMs attempt=$attempts")
                                 try { Thread.sleep(pauseMs) } catch (_: InterruptedException) {}
