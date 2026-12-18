@@ -2,6 +2,13 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.18
+
+- Remove from list is where it was looked for. It was only reachable by holding a file and using the selection bar; it is now in the file's own three-dot menu, next to Rename and Share. It removes the file from this list only, keyed on name and size, and the bar at the top of the list puts it back for a few seconds. The file itself is never touched.
+- Clear the list actually clears the list. It used to clear the failed and cancelled rows and leave every finished file in place, so the list never emptied. It now clears the finished files from the list as well, with the same line saying the files stay on the phone, and the same undo bar.
+- A waiting download shows its place in the queue, like "1 of 3", instead of only the word Queue. The position comes from the service's own pending queue, so it counts down as the ones ahead finish.
+- The Downloads page is one list with no leftover pill row. The old Running/Completed pills were built and then hidden, which left their state in the page; they are not built at all now. Running downloads sit above the files in the same scroller.
+
 ## v1.6.13
 
 - Downloads are fast on the line the user pays for. The multi-connection downloader was only reachable through the fast player read, so a link whose player read failed or topped out below the picked height moved every byte over one yt-dlp connection: measured on a 32 Mbps phone line that was 190 KB/s, and 19 minutes for a 131 MiB file. The extractor's own URLs, sizes and user agent now feed the range downloader, and known streams win over the fast-mode setting. Measured on the same phone: 50 MB in 26 seconds, about 4 MB/s aggregate, first byte at 306 ms, 10 video connections and 3 audio connections, no retries.

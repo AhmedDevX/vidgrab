@@ -359,9 +359,10 @@ class DownloadService : Service() {
             }
             ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, it.percent, it.detail, it.curPhase, it.paused,
                 it.thumb, if (it.tFirst > 0) it.tFirst - it.tCreated else -1L, false, it.bps, it.etaSec)
-        } + q.map {
+        } + q.mapIndexed { i, it ->
             val lbl = it.batchLabel.trim()
-            ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, 0f, "", 0, false, null, -1L, true)
+            ProgressBus.Item(it.id, if (lbl.isNotEmpty()) lbl else "#" + it.id, 0f, "", 0, false, null, -1L, true,
+                0.0, -1L, i + 1, q.size)
         })
     }
 

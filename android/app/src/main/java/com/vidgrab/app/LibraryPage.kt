@@ -71,11 +71,6 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private val runRows = HashMap<Int, RunRow>()
     private val runningRows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val runningBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-    private lateinit var segRunningBtn: Button
-    private lateinit var segCompletedBtn: Button
-    /** The Running/Completed pills: they only exist while something is downloading. */
-    private var segRow: View? = null
-    private var segRunning = false      // false = Completed view, true = Running view
     private var listScroller: View? = null
 
     /** The list is unified now: the running rows are part of it, so nothing is ever "showing running" alone. */
@@ -87,9 +82,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private fun applySeg() {
         if (hub) return
         val dp = context.resources.displayMetrics.density
-        // Nothing downloading: no Running view and no pills at all, just the finished files.
+        // Nothing downloading: no running block at all, just the finished files. There is no pill row to leave behind.
         val active = ProgressBus.items.value.isNotEmpty()
-        segRow?.visibility = View.GONE
         runningBox.visibility = if (active) View.VISIBLE else View.GONE
         listScroller?.visibility = View.VISIBLE
         updateRunningRows(ProgressBus.items.value)
@@ -112,7 +106,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             val pctTxt: String; val pctSize: Float; val indet: Boolean; val target: Float
             when {
                 item.queued -> {
-                    pctSize = 11.5f; pctTxt = context.getString(R.string.dl_queued); indet = false; target = 0f
+                    pctSize = 11.5f
+                    // A waiting row says where it stands in the queue, not just "queued".
+                    pctTxt = if (item.qPos > 0 && item.qSize > 0) context.getString(R.string.dl_queued_pos, item.qPos, item.qSize)
+                             else context.getString(R.string.dl_queued)
+                    indet = false; target = 0f
                 }
                 item.paused -> {
                     pctSize = 12.5f; pctTxt = context.getString(R.string.dl_paused); indet = false; target = item.percent
@@ -867,28 +865,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             addView(bar)
         }
         if (!hub) {
-            // Downloads tab: two views. Running lists each active download with its own percent and speed;
-            // Completed is the file list. It opens on Running while downloads are active and moves to
-            // Completed by itself when the last one finishes.
-            fun segPill(res: Int, onClick: () -> Unit) = Button(context).apply {
-                isAllCaps = false
-                minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-                textSize = 13.5f; paint.isFakeBoldText = true
-                setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
-                stateListAnimator = null
-                text = context.getString(res)
-                setOnClickListener { onClick() }
-            }
-            segRunningBtn = segPill(R.string.dl_running) { segRunning = true; applySeg() }
-            segCompletedBtn = segPill(R.string.dl_completed) { segRunning = false; applySeg() }
-            segRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                visibility = View.GONE
-                setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), (6 * dp).toInt())
-                addView(segRunningBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (8 * dp).toInt() })
-                addView(segCompletedBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
-            root.addView(segRow)
+            // Downloads tab: one list. The running rows sit above the files in the same scroller, so the old
+            // Running/Completed pills are not built at all (hiding them left the row's state behind).
             runningBox.apply {
                 setPadding((16 * dp).toInt(), (4 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt())
                 addView(GlassDialog.button(context, context.getString(R.string.dl_pause_all), false, R.drawable.ic_pause) {
@@ -1061,11 +1039,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     fun refresh() {
-        if (!hub) {
-            // Entering the Downloads tab opens Running while downloads are active, Completed otherwise.
-            segRunning = ProgressBus.items.value.isNotEmpty()
-            if (root.isShown) applySeg()
-        }
+        if (!hub && root.isShown) applySeg()
         val gen = ++refreshGen
         Thread {
             val its = try { query(context, withDevice = hub) } catch (_: Exception) { emptyList() }
@@ -1492,13 +1466,19 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
         // Clear the list in one action. It clears the rows this tab keeps for downloads that ended (failed and
         // cancelled ones, and any note rows), and it says plainly that the files themselves are not touched.
-        if (EndedJobs.all().isNotEmpty()) {
+        if (EndedJobs.all().isNotEmpty() || (!showTrash && shownNow.isNotEmpty())) {
             body.addView(View(context), LinearLayout.LayoutParams(-1, (4 * dp).toInt()))
             body.addView(pill(context.getString(R.string.dl_clear_list), true).apply {
                 setOnClickListener {
+                    // Clearing the list now clears the finished downloads too, not only the failed and cancelled rows:
+                    // the files themselves stay on the phone, and the bar that appears puts them back.
+                    val gone = if (showTrash) emptyList() else shownNow.toList()
+                    for (it in gone) hiddenKeys.add(keyOf(it))
+                    if (gone.isNotEmpty()) saveHidden()
                     EndedJobs.clear()
                     parts.dialog.dismiss()
                     render()
+                    if (gone.isNotEmpty()) showUndoBar(gone)
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
             body.addView(TextView(context).apply {
@@ -2722,6 +2702,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                     },
                     GlassMenu.Entry(R.drawable.ic_note, context.getString(R.string.pl_add_to)) { addToPlaylist(item) },
                     GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.rename_title)) { rename(item) },
+                    // Remove from this list without touching the file: the same action the selection bar has, where he
+                    // looked for it in the row's own menu first.
+                    GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_hide)) {
+                        hiddenKeys.add(keyOf(item)); saveHidden(); selected.remove(item.uri.toString()); render()
+                    },
                     GlassMenu.Entry(R.drawable.ic_share, context.getString(R.string.menu_share)) { share(item) },
                     // A copy somewhere else; the file itself stays where it is.
                     GlassMenu.Entry(R.drawable.ic_file, context.getString(R.string.lib_copy_to)) { copyToFolder(item) },
