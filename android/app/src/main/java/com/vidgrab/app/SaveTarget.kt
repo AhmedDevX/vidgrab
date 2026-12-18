@@ -60,6 +60,42 @@ object SaveTarget {
         return Out(uri, os, false, ctx, values)
     }
 
+    /** A destination that is only a descriptor: the entry is created, but no stream is opened, so nothing truncates
+     *  the file behind the writer's back. Used by the muxer, which needs a descriptor and not a stream. */
+    class FdOut(val uri: Uri, val pfd: android.os.ParcelFileDescriptor, val saf: Boolean, private val ctx: Context, private val values: ContentValues?) {
+        fun commit() {
+            if (values != null) {
+                values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                if (ctx.contentResolver.update(uri, values, null, null) <= 0) throw java.io.IOException("commit failed")
+            }
+        }
+        fun abort() { try { if (saf) DocumentsContract.deleteDocument(ctx.contentResolver, uri) else ctx.contentResolver.delete(uri, null, null) } catch (_: Exception) {} }
+    }
+
+    fun openFdOnly(ctx: Context, name: String, mime: String): FdOut? {
+        val tree = DlPrefs.treeUri(ctx)?.let { Uri.parse(it) }
+        if (tree != null) {
+            try {
+                val doc = DocumentsContract.createDocument(ctx.contentResolver, treeRoot(tree), mime, name)
+                val pfd = doc?.let { ctx.contentResolver.openFileDescriptor(it, "rw") }
+                if (doc != null && pfd != null) return FdOut(doc, pfd, true, ctx, null)
+                if (doc != null) { try { DocumentsContract.deleteDocument(ctx.contentResolver, doc) } catch (_: Exception) {} }
+            } catch (_: Exception) { }
+        }
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/VidGrab")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+            val pfd = ctx.contentResolver.openFileDescriptor(uri, "rw")
+            if (pfd == null) { try { ctx.contentResolver.delete(uri, null, null) } catch (_: Exception) {}; null }
+            else FdOut(uri, pfd, false, ctx, values)
+        } catch (_: Throwable) { null }
+    }
+
     /** A writable descriptor on the same destination [open] would use, for a writer that needs a descriptor rather
      *  than a stream (MediaMuxer). Null when the platform refuses one, and the caller then copies as before. */
     fun openFd(ctx: Context, name: String, mime: String): Pair<android.os.ParcelFileDescriptor, Out>? {

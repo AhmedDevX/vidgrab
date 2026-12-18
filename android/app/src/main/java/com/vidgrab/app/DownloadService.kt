@@ -93,6 +93,9 @@ class DownloadService : Service() {
         /** The size of the finished file, which is what the timing summary reports: the byte counter is a running
          *  estimate and said 261690 for a 6 MB file. */
         @Volatile var outBytes = 0L
+        /** Set when the fast path wrote the finished file straight into the destination: the name to report, and no
+         *  copy is needed afterwards. */
+        @Volatile var fastSavedName: String? = null
         @Volatile var totalBytes = 0L
         @Volatile var perKbps = 0
         @Volatile var paused = false
@@ -962,6 +965,8 @@ class DownloadService : Service() {
             if (subs == null && !audioOnly && (knownStreams || DlPrefs.fastDl(this)) && fastEligible(url)) {
                 try {
                     fastFile = tryFast(job, url, tmpDir)
+                    // The fast path saved the file itself: nothing left to produce, repair or copy.
+                    job.fastSavedName?.let { return it }
                 } catch (t: Throwable) {
                     if (job.cancelled()) throw IllegalStateException("cancelled")
                     if (t !is FastDl.Fail) DlTiming.mark(job, "fastdl fell back: " + (t.message ?: t.toString()).take(120))
@@ -1432,6 +1437,22 @@ class DownloadService : Service() {
         val title = info.title.ifBlank { info.id }.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64).ifBlank { info.id }
         val out = File(tmpDir, title + ".mp4")
         val muxAt = System.currentTimeMillis()
+        // Straight into the destination: the muxer writes where the file belongs, so the finished file is not copied a
+        // third time. If the platform will not hand out a descriptor, the cache-and-copy path below is unchanged.
+        val saveName = FileNames.limit(title + ".mp4")
+        val fdOut = try { SaveTarget.openFdOnly(this, saveName, "video/mp4") } catch (_: Throwable) { null }
+        if (fdOut != null) {
+            val okFd = try { FastDl.muxTo(vf, af, fdOut.pfd.fileDescriptor) } catch (_: Throwable) { false }
+            try { fdOut.pfd.close() } catch (_: Throwable) {}
+            dir.deleteRecursively()
+            if (okFd) {
+                try { fdOut.commit() } catch (_: Throwable) {}
+                DlTiming.mark(job, "fastdl muxed straight to the destination ms=" + (System.currentTimeMillis() - muxAt))
+                job.fastSavedName = saveName
+                return null
+            }
+            try { fdOut.abort() } catch (_: Throwable) {}
+        }
         val ok = FastDl.mux(vf, af, out)
         DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt))
         dir.deleteRecursively()
