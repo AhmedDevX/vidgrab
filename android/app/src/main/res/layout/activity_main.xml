@@ -564,7 +564,7 @@
         </ScrollView>
 
         <!-- ============================= SETTINGS ============================= -->
-        <ScrollView
+        <com.vidgrab.app.PullScroll
             android:id="@+id/pageSettings"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -1186,7 +1186,7 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
-        </ScrollView>
+        </com.vidgrab.app.PullScroll>
     </com.vidgrab.app.PagerHost>
 
     <FrameLayout

@@ -496,6 +496,17 @@ class MainActivity : AppCompatActivity() {
         buildHomeHero()
         buildQualityRow()
         buildSubtitleRow()
+        // Settings: a pull re-reads the app's own state and redraws the values it shows, so a setting changed elsewhere
+        // (a permission, a folder, a lock state) is reflected without leaving the tab.
+        (findViewById<View>(R.id.pageSettings) as? PullScroll)?.onPull = {
+            runOnUiThread {
+                try {
+                    findViewById<TextView>(R.id.versionPill).text =
+                        "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+                    toast(getString(R.string.lib_refreshed))
+                } catch (_: Throwable) { }
+            }
+        }
         findViewById<TextView>(R.id.versionPill).apply {
             text = "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
             // The pill's gradient is a drawable, so the sky theme gets its own copy of the same shape.
