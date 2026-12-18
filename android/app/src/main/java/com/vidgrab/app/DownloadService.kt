@@ -121,7 +121,11 @@ class DownloadService : Service() {
         @Volatile var aStatsNote = ""
         /** Where the time went before the first bytes: yt-dlp's own lines with the milliseconds since the job was accepted. */
         val timeline = StringBuilder()
+        /** Marks after the head, kept as a rolling window so the end of a run is never lost. */
+        val timelineTail = StringBuilder()
         @Volatile var timelineLines = 0
+        @Volatile var tailLines = 0
+        @Volatile var droppedLines = 0
         val procId get() = "vidgrab-$id"
         /** Set when the user resumes a paused job while every download slot is taken: it starts when one frees. */
         @Volatile var wantResume = false
@@ -623,8 +627,10 @@ class DownloadService : Service() {
     /** One yt-dlp download into the temp folder, then copy to Downloads. Returns the saved name. */
     private fun downloadOne(job: Job, url: String, subs: SubSel? = null): String {
         if (job.urls.size == 1) {
-            job.timeline.setLength(0); job.timelineLines = 0
+            job.timeline.setLength(0); job.timelineTail.setLength(0)
+            job.timelineLines = 0; job.tailLines = 0; job.droppedLines = 0
             DlTiming.mark(job, "start url=" + (try { java.net.URI(url).host } catch (_: Exception) { "?" }))
+            DlTiming.mark(job, "space free=" + freeSpaceText())
         }
         var outcome = "ok"
         try {
@@ -642,7 +648,7 @@ class DownloadService : Service() {
                 DlTiming.mark(job, "SUMMARY path=" + job.path.ifEmpty { "unknown" } + " totalMs=" + totalMs +
                     " firstByteMs=" + firstMs + " bytes=" + (if (job.outBytes > 0) job.outBytes else job.doneBytes) +
                     " v[" + job.vStatsNote + "] a[" + job.aStatsNote + "]")
-                DlTiming.save(this, job.timeline.toString())
+                DlTiming.save(this, DlTiming.body(job))
             }
         }
     }
@@ -1448,7 +1454,7 @@ class DownloadService : Service() {
             val t1 = Thread {
                 try {
                     FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
-                        DlTiming.mark(job, "fastdl v slice$i ms=$ms")
+                        if (i % 10 == 0) DlTiming.mark(job, "fastdl v slice$i ms=$ms")
                     }, stats = vStats, onRetry = onRetry, mode = mode)
                 } catch (t: Throwable) {
                     failure.compareAndSet(null, t)
@@ -1457,7 +1463,7 @@ class DownloadService : Service() {
             val t2 = Thread {
                 try {
                     FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
-                        DlTiming.mark(job, "fastdl a slice$i ms=$ms")
+                        if (i % 10 == 0) DlTiming.mark(job, "fastdl a slice$i ms=$ms")
                     }, stats = aStats, onRetry = onRetry, mode = mode)
                 } catch (t: Throwable) {
                     failure.compareAndSet(null, t)
@@ -1767,7 +1773,21 @@ class DownloadService : Service() {
         val name = FileNames.limit(file.name)
         val out = SaveTarget.open(this, name, guessMime(name))
         try {
-            out.stream.use { o -> file.inputStream().use { it.copyTo(o) } }
+            // A megabyte at a time through a buffered stream: the destination is a ContentResolver stream over the media
+            // store, and Kotlin's default copyTo writes 8 KB at a time, which is about 52,800 writes for a 412 MB file.
+            out.stream.use { raw ->
+                java.io.BufferedOutputStream(raw, 1 shl 20).use { o ->
+                    file.inputStream().use { i ->
+                        val buf = ByteArray(1 shl 20)
+                        while (true) {
+                            val n = i.read(buf)
+                            if (n < 0) break
+                            o.write(buf, 0, n)
+                        }
+                        o.flush()
+                    }
+                }
+            }
             out.commit()
         } catch (e: Exception) {
             out.abort()
@@ -1775,6 +1795,14 @@ class DownloadService : Service() {
         }
         return name
     }
+
+    /** Free space where the temp files and the finished file land, so a slow run can be told apart from a full disk. */
+    private fun freeSpaceText(): String = try {
+        val st = android.os.StatFs(cacheDir.absolutePath)
+        val mb = st.availableBytes / (1024L * 1024L)
+        val totalMb = st.totalBytes / (1024L * 1024L)
+        mb.toString() + "MB of " + totalMb + "MB"
+    } catch (_: Throwable) { "?" }
 
     private fun guessMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "mp4" -> "video/mp4"

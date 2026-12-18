@@ -8,13 +8,41 @@ import android.content.Context
 object DlTiming {
     private const val NAME = "wagha-timing.txt"
 
+    /** Lines kept from the start of the run: the setup, the probe, the mode the ladder picked. */
+    private const val HEAD = 45
+    /** Lines kept from the end of the run, rolling: the merge, the save, the end and the summary. */
+    private const val TAIL = 45
+
     internal fun mark(job: DownloadService.Job, text: String) {
         synchronized(job.timeline) {
-            if (job.timelineLines >= 90) return
-            job.timelineLines++
             val ms = android.os.SystemClock.elapsedRealtime() - job.tCreated
-            job.timeline.append('+').append(ms).append("ms  ").append(text).append('\n')
+            val line = "+" + ms + "ms  " + text + '\n'
+            job.timelineLines++
+            // The head and the end are both needed: the head says how the run was set up, the end says where the time
+            // went. 1.6.23 kept only the first 90 lines, so eighty-three slice lines filled it and the merge, the end
+            // and the summary were never written at all. Past the head, lines go into a rolling tail instead.
+            if (job.timelineLines <= HEAD) {
+                job.timeline.append(line)
+            } else {
+                job.timelineTail.append(line)
+                job.tailLines++
+                while (job.tailLines > TAIL) {
+                    val nl = job.timelineTail.indexOf("\n")
+                    if (nl < 0) break
+                    job.timelineTail.delete(0, nl + 1)
+                    job.tailLines--
+                    job.droppedLines++
+                }
+            }
         }
+    }
+
+    /** What is written out: the head, one line saying how many were dropped, then the rolling tail. */
+    internal fun body(job: DownloadService.Job): String = synchronized(job.timeline) {
+        val b = StringBuilder(job.timeline)
+        if (job.droppedLines > 0) b.append("... ").append(job.droppedLines).append(" lines dropped ...\n")
+        b.append(job.timelineTail)
+        b.toString()
     }
 
     fun save(ctx: Context, body: String) {
