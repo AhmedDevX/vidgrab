@@ -111,11 +111,9 @@ object FastDl {
             range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
             return out
         }
-        // One slice per connection, so every connection has work to do from the start. The slice is the file divided
-        // by the connections, and never smaller than the range size from Settings nor than 4 MB: that keeps the
-        // number of requests down on a big file.
-        val floor = maxOf(if (chunk > 0) chunk else 0L, 4L * 1024 * 1024)
-        val step = maxOf((total + w - 1) / w, floor).coerceAtLeast(1)
+        // Flow-style shared cursor: fixed 8 MB ranges handed out as workers free up, so a fast
+        // connection takes more ranges and a throttled one never holds a whole static slice.
+        val step = maxOf(if (chunk > 0) chunk else 0L, 8_000_000L)
         val ranges = ArrayList<LongArray>()
         var s = 0L
         while (s < total) {
@@ -130,7 +128,7 @@ object FastDl {
             Thread {
                 // Connections open one after another, not all in the same instant: a burst of range requests from one
                 // address is what gets a 429, and every attempt after it is refused too.
-                val delay = startDelayMs + minOf(it, 8) * 300L
+                val delay = startDelayMs + minOf(it, 8) * 30L
                 if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
                 while (true) {
                     if (stop.get() || cancelled()) return@Thread
