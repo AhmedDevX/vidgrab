@@ -1018,7 +1018,11 @@ class DownloadService : Service() {
             // A link that keeps the sound of a video in its own stream can end with a silent file, and that file comes
             // as a fragmented MP4 with no index, so seeking snaps back to 0:00. Check what was made and repair it; a
             // file that already has sound and an index comes back untouched.
-            if (!audioOnly) {
+            // The fast path's file is a fresh mux of one video track and one audio track, so the repair normally has
+            // nothing to find. Rather than betting on that, check it: two tracks and a duration the extractor can read
+            // (an index). Only a file that passes skips the repair; anything else goes through it as before.
+            val fastComplete = fastFile != null && !audioOnly && looksComplete(fastFile)
+            if (!audioOnly && !fastComplete) {
                 try {
                     produced0 = AudioFix.repair(
                         this, url, produced0, tmpDir, infoFile ?: playerFile, job.procId + "-audio"
@@ -1154,6 +1158,28 @@ class DownloadService : Service() {
             ?: audio.maxByOrNull { it.bitrateKbps }
         return if (v != null && a != null) v to a else null
     }
+
+    /** Two tracks (one video, one audio) and a readable duration, i.e. an indexed MP4 that does not need repairing. */
+    private fun looksComplete(f: File): Boolean = try {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(f.absolutePath)
+            var video = 0
+            var audio = 0
+            for (i in 0 until ex.trackCount) {
+                val m = ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                if (m.startsWith("video/")) video++
+                if (m.startsWith("audio/")) audio++
+            }
+            // Duration from the first track's format: an MP4 with no index reports none.
+            var dur = 0L
+            for (i in 0 until ex.trackCount) {
+                val f2 = ex.getTrackFormat(i)
+                if (f2.containsKey(android.media.MediaFormat.KEY_DURATION)) dur = maxOf(dur, f2.getLong(android.media.MediaFormat.KEY_DURATION))
+            }
+            video >= 1 && audio >= 1 && dur > 0
+        } finally { try { ex.release() } catch (_: Throwable) {} }
+    } catch (_: Throwable) { false }
 
     private fun speedText(bps: Double): String = when {
         bps <= 0 -> getString(R.string.dl_speed_unknown)
