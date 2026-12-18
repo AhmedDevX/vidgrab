@@ -96,6 +96,9 @@ class DownloadService : Service() {
         /** Set when the fast path wrote the finished file straight into the destination: the name to report, and no
          *  copy is needed afterwards. */
         @Volatile var fastSavedName: String? = null
+        /** Set when the fast path's own probe measured nothing, so the stream links it was given are refused or dead.
+         *  The fallback then drops that saved read instead of handing the same refused links to yt-dlp. */
+        @Volatile var fastReadRefused = false
         @Volatile var totalBytes = 0L
         @Volatile var perKbps = 0
         @Volatile var paused = false
@@ -972,6 +975,16 @@ class DownloadService : Service() {
             if (subs == null && !audioOnly && (knownStreams || DlPrefs.fastDl(this)) && fastEligible(url)) {
                 try {
                     fastFile = tryFast(job, url, tmpDir)
+                    if (job.fastReadRefused && fastFile == null) {
+                        // The links this read produced were refused before a byte was asked for, so yt-dlp would be
+                        // handed the same refused links and fail on them identically (his 1.6.22 log: probe measured
+                        // nothing, then 403 on the media request 50 s later). Forget the read so the extractor makes
+                        // its own links with its own client.
+                        if (playerFile != null) playerFile = null
+                        infoFile = null
+                        YtFast.forget(url); InfoCache.drop(this, url)
+                        DlTiming.mark(job, "fastdl probe measured nothing: dropping the saved read, the extractor makes its own")
+                    }
                     // The fast path saved the file itself: nothing left to produce, repair or copy.
                     job.fastSavedName?.let { return it }
                 } catch (t: Throwable) {
@@ -1346,9 +1359,17 @@ class DownloadService : Service() {
         val midA = if (a.size > 1_048_576) a.size / 2 else 0L
         val bpsV = try { YtFast.rateOf(v.url, info.ua, from = midV) } catch (_: Throwable) { -1.0 }
         val bpsA = try { YtFast.rateOf(a.url, info.ua, from = midA) } catch (_: Throwable) { -1.0 }
-        DlTiming.mark(job, "fastdl probe v=" + (bpsV / 1000).toInt() + "KB/s a=" + (bpsA / 1000).toInt() +
-            "KB/s floor=" + (floor / 1000).toInt() + "KB/s clients=" + YtFast.clientsTried)
-        if (bpsV < floor || bpsA < floor) {
+        fun rateText(b: Double): String = if (b < 0.0) "fail" else (b / 1000).toInt().toString() + "KB/s"
+        DlTiming.mark(job, "fastdl probe v=" + rateText(bpsV) + " a=" + rateText(bpsA) +
+            " floor=" + (floor / 1000).toInt() + "KB/s clients=" + YtFast.clientsTried)
+        // -1 is a measurement that did not happen (refused, timed out, zero bytes), not a slow link. On 1.6.22 the
+        // probe came back -1 for both streams in 99 ms and the job was sent to the extractor as if the host were slow,
+        // which skipped the whole fast path on a link that downloads fine. Only a rate that was actually measured and
+        // came in under the floor disqualifies it; an unmeasured link is tried, and the ladder and the stall rule are
+        // what judge it afterwards.
+        val slow = (bpsV >= 0.0 && bpsV < floor) || (bpsA >= 0.0 && bpsA < floor)
+        if (bpsV < 0.0 || bpsA < 0.0) job.fastReadRefused = true
+        if (slow) {
             DlTiming.mark(job, "fastdl probe too slow: using the extractor's own urls")
             return extractorFast(job, url, tmpDir)
         }
