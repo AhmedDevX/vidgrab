@@ -1273,7 +1273,7 @@ class DownloadService : Service() {
             FastDl.fetch(chosen.video, vf, conns, chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, stats = stats, onRetry = retry)
         } catch (t: Throwable) { fail.compareAndSet(null, t) } }
         val t2 = Thread { try {
-            FastDl.fetch(chosen.audio, af, (conns / 2).coerceIn(1, 4), chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, startDelayMs = 200, stats = stats, onRetry = retry)
+            FastDl.fetch(chosen.audio, af, (conns / 2).coerceIn(2, conns), chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, startDelayMs = 200, stats = stats, onRetry = retry)
         } catch (t: Throwable) { fail.compareAndSet(null, t) } }
         t1.start(); t2.start()
         try { t1.join(); t2.join() } catch (_: InterruptedException) {}
@@ -1327,7 +1327,7 @@ class DownloadService : Service() {
         val conns = DlPrefs.fastConns(this)
         val chunkName = DlPrefs.fastChunk(this)
         val chunk = FastDl.chunkBytes(chunkName)
-        val aConns = (conns / 2).coerceIn(1, 4)
+        val aConns = (conns / 2).coerceIn(2, conns)
         // Both streams are probed before a byte is asked for. The read probes one of them (it prefers the audio), and
         // his log shows the video URL it never probed answering 403 from googlevideo: the probe has to cover the exact
         // URL each connection will use, and a refusal here costs one request instead of a failed download.
@@ -1347,6 +1347,7 @@ class DownloadService : Service() {
             return extractorFast(job, url, tmpDir)
         }
         DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
+        if (info.progNote.isNotEmpty()) DlTiming.mark(job, "fastdl single-file streams offered: " + info.progNote)
         // Which host served the streams and whether the URL carries the throttling parameter YouTube adds (n). A
         // connection whose n is missing or not solved is what makes a single range crawl. No token or value is written.
         fun urlNote(tag: String, u: String) {
@@ -1493,22 +1494,10 @@ class DownloadService : Service() {
         val title = info.title.ifBlank { info.id }.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64).ifBlank { info.id }
         val out = File(tmpDir, title + ".mp4")
         val muxAt = System.currentTimeMillis()
-        // Straight into the destination: the muxer writes where the file belongs, so the finished file is not copied a
-        // third time. If the platform will not hand out a descriptor, the cache-and-copy path below is unchanged.
-        val saveName = FileNames.limit(title + ".mp4")
-        val fdOut = try { SaveTarget.openFdOnly(this, saveName, "video/mp4") } catch (_: Throwable) { null }
-        if (fdOut != null) {
-            val okFd = try { FastDl.muxTo(vf, af, fdOut.pfd.fileDescriptor) } catch (_: Throwable) { false }
-            try { fdOut.pfd.close() } catch (_: Throwable) {}
-            dir.deleteRecursively()
-            if (okFd) {
-                try { fdOut.commit() } catch (_: Throwable) {}
-                DlTiming.mark(job, "fastdl muxed straight to the destination ms=" + (System.currentTimeMillis() - muxAt))
-                job.fastSavedName = saveName
-                return null
-            }
-            try { fdOut.abort() } catch (_: Throwable) {}
-        }
+        // Muxed into a plain file in the cache and then copied once to the destination. Writing the muxer straight into
+        // the destination's MediaStore descriptor measured 1372 s for 412 MB (about 300 KB/s) on a real phone, while
+        // the same 412 MB came off the network and into cache in 212 s: the destination descriptor is not a writer the
+        // muxer can drive at speed. The cache file plus one copy is the path that is fast, and the copy is sequential.
         val ok = FastDl.mux(vf, af, out)
         DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt))
         dir.deleteRecursively()

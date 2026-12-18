@@ -63,6 +63,10 @@ object YtFast {
          *  It is what the video really offers, so a download can tell "the site has nothing taller" apart from
          *  "the streams kept here are not tall enough" and let the yt-dlp path reach the taller one. */
         val topHeight: Int = 0,
+        /** The video-plus-sound single files the response offered ("itag 22 720p 41.2MB"), one per line. Kept only so a
+         *  real run can report whether such a stream exists for the video: the download path merges video and audio,
+         *  so it does not use them yet. */
+        val progNote: String = "",
     )
 
     /** A player client: name, X-YouTube-Client-Name/Version and the context object sent in the body. */
@@ -325,6 +329,7 @@ object YtFast {
     private fun finish(id: String, j: JSONObject, formats: List<JSONObject>, client: String, via: String, ua: String): Info? {
         val vd = j.optJSONObject("videoDetails")
         val out = ArrayList<Stream>()
+        val prog = ArrayList<String>()
         var maxHeight = 0
         var topAny = 0
         for (f in formats) {
@@ -343,7 +348,10 @@ object YtFast {
                 if (!mime.startsWith("video/mp4") || !codec.startsWith("avc1")) continue
                 // A stream that already carries sound (the old 360p/720p single files) is left out on purpose: mixing
                 // "with sound" and "without sound" entries would let the size sum count the audio twice.
-                if (codec.contains(",")) continue
+                if (codec.contains(",")) {
+                    prog += "itag" + f.optInt("itag", 0) + " " + h + "p " + (f.optString("contentLength", "").toLongOrNull()?.let { it / 1048576 } ?: 0) + "MB"
+                    continue
+                }
                 if (h > maxHeight) maxHeight = h
             } else {
                 if (!mime.startsWith("audio/mp4")) continue
@@ -384,6 +392,7 @@ object YtFast {
             note = note,
             at = System.currentTimeMillis(),
             topHeight = topAny,
+            progNote = prog.joinToString(", "),
         )
         memo[id] = info
         return info
