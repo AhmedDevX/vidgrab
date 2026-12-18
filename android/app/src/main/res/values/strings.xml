@@ -511,7 +511,9 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
-                        <string name="wn_1625_1">One refused connection no longer stops the whole download: the other connections keep going, and the fast path gives up only when most of them are refused.</string>
+                            <string name="wn_1626_1">The merge now counts what it copies: if a track ends early or the joined file comes out smaller than the parts, the file is rejected instead of saved.</string>
+    <string name="wn_1626_2">That check runs before anything reaches the phone, so a joined file that is missing its sound is never kept.</string>
+<string name="wn_1625_1">One refused connection no longer stops the whole download: the other connections keep going, and the fast path gives up only when most of them are refused.</string>
     <string name="wn_1625_2">When a link is refused outright, the app stops trying the same link several ways and goes straight to the download that works.</string>
 <string name="wn_1624_1">The file is copied to the phone in large blocks instead of tiny ones, which was making the last step of a big download slower than it needed to be.</string>
     <string name="wn_1624_2">The timing log now always keeps the end of a download, where the merge and the save are timed, instead of filling up with progress lines.</string>

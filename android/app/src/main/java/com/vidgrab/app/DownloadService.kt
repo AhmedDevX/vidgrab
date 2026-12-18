@@ -1542,8 +1542,13 @@ class DownloadService : Service() {
         // the destination's MediaStore descriptor measured 1372 s for 412 MB (about 300 KB/s) on a real phone, while
         // the same 412 MB came off the network and into cache in 212 s: the destination descriptor is not a writer the
         // muxer can drive at speed. The cache file plus one copy is the path that is fast, and the copy is sequential.
-        val ok = FastDl.mux(vf, af, out)
-        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt))
+        // Before the merge: where each downloaded file's own track ends. A short file and a bad merge look the same
+        // in the saved file, and this line is what tells them apart.
+        DlTiming.mark(job, "fastdl files video " + FastDl.trackEnd(vf, "video/") + " | audio " + FastDl.trackEnd(af, "audio/"))
+        val muxReport = FastDl.MuxReport()
+        val ok = FastDl.mux(vf, af, out, muxReport)
+        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
+        if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
         dir.deleteRecursively()
         if (!ok || out.length() <= 0) {
             out.delete()

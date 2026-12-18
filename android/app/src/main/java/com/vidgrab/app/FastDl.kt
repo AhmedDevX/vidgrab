@@ -431,11 +431,63 @@ object FastDl {
     /** Joins [video] and [audio] into [out] without re-encoding: the samples are copied as they are.
      *  False when the files are not MP4 tracks this can copy, and then nothing is left behind. */
     /** The same copy, written straight into the destination descriptor: no third pass over the finished file. */
-    fun muxTo(video: File, audio: File, fd: java.io.FileDescriptor): Boolean = muxInto(video, audio, fd, null)
+    /** What the mux actually copied, per track. A track whose extractor runs out early used to end the loop silently
+     *  and the finished file still looked valid: it had two tracks and a duration. These counters are what makes that
+     *  visible, and [ok] is what refuses to hand out a file that lost samples. */
+    class MuxReport {
+        var vSamples = 0L; var vBytes = 0L; var vLastUs = 0L; var vDurUs = 0L
+        var aSamples = 0L; var aBytes = 0L; var aLastUs = 0L; var aDurUs = 0L
+        var inBytes = 0L; var outBytes = 0L
 
-    fun mux(video: File, audio: File, out: File): Boolean = muxInto(video, audio, null, out)
+        /** A track that stopped more than two seconds before its own declared duration lost samples. */
+        fun vShort() = vDurUs > 0 && vLastUs < vDurUs - 2_000_000
+        fun aShort() = aDurUs > 0 && aLastUs < aDurUs - 2_000_000
 
-    private fun muxInto(video: File, audio: File, fd: java.io.FileDescriptor?, out: File?): Boolean {
+        /** The output must be about the size of its two inputs; a remux cannot be smaller by a percent. */
+        fun tooSmall() = inBytes > 0 && outBytes * 100 < inBytes * 99
+
+        fun ok() = !vShort() && !aShort() && !tooSmall()
+
+        fun text(): String = "mux v=" + vSamples + " samples/" + vBytes + "B to " + (vLastUs / 1000) + "ms of " + (vDurUs / 1000) +
+            "ms a=" + aSamples + " samples/" + aBytes + "B to " + (aLastUs / 1000) + "ms of " + (aDurUs / 1000) +
+            "ms in=" + inBytes + "B out=" + outBytes + "B" +
+            (if (vShort()) " VIDEO SHORT" else "") + (if (aShort()) " AUDIO SHORT" else "") + (if (tooSmall()) " OUTPUT SMALL" else "")
+    }
+
+    /** Where a file's own track really ends, read without copying anything. A file whose samples stop well before its
+     *  declared duration was truncated in transit; a file whose samples reach the end lost them in the merge. The two
+     *  look identical from the saved file and need opposite fixes, so this is written before the merge starts. */
+    fun trackEnd(file: File, prefix: String = ""): String = try {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            var t = -1
+            for (i in 0 until ex.trackCount) {
+                val m = try { ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) } catch (_: Throwable) { null } ?: ""
+                if (prefix.isEmpty() || m.startsWith(prefix)) { t = i; break }
+            }
+            if (t < 0) "no track" else {
+                ex.selectTrack(t)
+                val dur = try { ex.getTrackFormat(t).getLong(android.media.MediaFormat.KEY_DURATION) } catch (_: Throwable) { 0L }
+                var n = 0L
+                var last = 0L
+                val buf = java.nio.ByteBuffer.allocateDirect(1 shl 20)
+                while (true) {
+                    if (ex.readSampleData(buf, 0) < 0) break
+                    n++; last = ex.sampleTime
+                    if (!ex.advance()) break
+                }
+                n.toString() + " samples to " + (last / 1000) + "ms of " + (dur / 1000) + "ms"
+            }
+        } finally { try { ex.release() } catch (_: Throwable) {} }
+    } catch (t: Throwable) { "read failed: " + (t.message ?: t.toString()).take(60) }
+
+    fun muxTo(video: File, audio: File, fd: java.io.FileDescriptor, report: MuxReport? = null): Boolean =
+        muxInto(video, audio, fd, null, report)
+
+    fun mux(video: File, audio: File, out: File, report: MuxReport? = null): Boolean = muxInto(video, audio, null, out, report)
+
+    private fun muxInto(video: File, audio: File, fd: java.io.FileDescriptor?, out: File?, report: MuxReport? = null): Boolean {
         var muxer: MediaMuxer? = null
         var ve: MediaExtractor? = null
         var ae: MediaExtractor? = null
@@ -452,14 +504,26 @@ object FastDl {
                 else MediaMuxer(out!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val vo = muxer.addTrack(ve.getTrackFormat(vt))
             val ao = muxer.addTrack(ae.getTrackFormat(at))
+            // The declared duration of each track, so a track that stops early can be told apart from one that ends.
+            report?.let { r ->
+                r.vDurUs = try { ve.getTrackFormat(vt).getLong(android.media.MediaFormat.KEY_DURATION) } catch (_: Throwable) { 0L }
+                r.aDurUs = try { ae.getTrackFormat(at).getLong(android.media.MediaFormat.KEY_DURATION) } catch (_: Throwable) { 0L }
+                r.inBytes = video.length() + audio.length()
+            }
             muxer.start()
             started = true
-            passMerged(ve, vt, ae, at, muxer, vo, ao)
+            passMerged(ve, vt, ae, at, muxer, vo, ao, report)
             muxer.stop()
             started = false
             muxer.release()
             muxer = null
             done = fd != null || out!!.length() > 0
+            report?.let { r ->
+                r.outBytes = out?.length() ?: 0L
+                // A file that lost samples is not a finished download. Say so instead of saving it: the caller falls
+                // back to the path that produces a correct file.
+                if (!r.ok()) done = false
+            }
             return done
         } catch (_: Throwable) {
             return false
@@ -485,7 +549,7 @@ object FastDl {
      *  MediaMuxer sort samples across tracks itself, which on his phone cost 13.5 seconds for a 50 MB file: 4 MB/s
      *  for what is only a copy. Interleaved arrival is what the muxer is built for, and it is also the layout that
      *  makes the finished MP4 seek properly. Nothing is re-encoded either way. */
-    private fun passMerged(ve: MediaExtractor, vt: Int, ae: MediaExtractor, at: Int, muxer: MediaMuxer, vo: Int, ao: Int) {
+    private fun passMerged(ve: MediaExtractor, vt: Int, ae: MediaExtractor, at: Int, muxer: MediaMuxer, vo: Int, ao: Int, report: MuxReport? = null) {
         ve.selectTrack(vt)
         ae.selectTrack(at)
         // 4 MB: a 1080p key frame does not always fit the old 1 MB buffer.
@@ -506,6 +570,10 @@ object FastDl {
             info.presentationTimeUs = ex.sampleTime
             info.flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
             muxer.writeSampleData(outTrack, buf, info)
+            report?.let { r ->
+                if (video) { r.vSamples++; r.vBytes += n; r.vLastUs = info.presentationTimeUs }
+                else { r.aSamples++; r.aBytes += n; r.aLastUs = info.presentationTimeUs }
+            }
             ex.advance()
         }
     }
