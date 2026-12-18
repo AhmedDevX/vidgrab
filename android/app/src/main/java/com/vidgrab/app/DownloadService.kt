@@ -1411,34 +1411,53 @@ class DownloadService : Service() {
         val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
         val vf = File(dir, "v." + v.ext.ifBlank { "mp4" })
         val af = File(dir, "a." + a.ext.ifBlank { "m4a" })
-        val t1 = Thread {
-            try {
-                FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
-                    DlTiming.mark(job, "fastdl v slice$i ms=$ms")
-                }, stats = vStats, onRetry = onRetry)
-            } catch (t: Throwable) {
-                failure.compareAndSet(null, t)
+        // One way of asking at a time, in the ported order: ranged header, ranged query, one plain connection, one
+        // lean plain connection. A refusal or a stall moves one step down instead of failing the job or resolving the
+        // link again. Their ladder also ends with a googlevideo redirector host; ours stops one rung earlier, and the
+        // order and the trigger are theirs.
+        fun attempt(mode: FastDl.Mode): Throwable? {
+            failure.set(null)
+            val t1 = Thread {
+                try {
+                    FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
+                        DlTiming.mark(job, "fastdl v slice$i ms=$ms")
+                    }, stats = vStats, onRetry = onRetry, mode = mode)
+                } catch (t: Throwable) {
+                    failure.compareAndSet(null, t)
+                }
             }
-        }
-        val t2 = Thread {
-            try {
-                FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
-                    DlTiming.mark(job, "fastdl a slice$i ms=$ms")
-                }, stats = aStats, onRetry = onRetry)
-            } catch (t: Throwable) {
-                failure.compareAndSet(null, t)
+            val t2 = Thread {
+                try {
+                    FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
+                        DlTiming.mark(job, "fastdl a slice$i ms=$ms")
+                    }, stats = aStats, onRetry = onRetry, mode = mode)
+                } catch (t: Throwable) {
+                    failure.compareAndSet(null, t)
+                }
             }
+            t1.start()
+            t2.start()
+            try { t1.join(); t2.join() } catch (_: InterruptedException) {}
+            return failure.get()
         }
-        t1.start()
-        t2.start()
-        try { t1.join(); t2.join() } catch (_: InterruptedException) {}
+        var ladderErr: Throwable? = attempt(FastDl.Mode.RANGED_HEADER)
+        var rung = 1
+        while (ladderErr != null && !job.cancelled() && rung < FastDl.Mode.values().size) {
+            val mode = FastDl.Mode.values()[rung]
+            DlTiming.mark(job, "fastdl mode " + FastDl.Mode.RANGED_HEADER.name + " refused: " +
+                (ladderErr.message ?: "").take(120) + ": trying " + mode.name)
+            job.doneBytes = 0L
+            vf.delete(); af.delete()
+            ladderErr = attempt(mode)
+            rung++
+        }
         job.doneBytes = done.get()
         job.totalBytes = total
         job.vStatsNote = vStats.summary(started)
         job.aStatsNote = aStats.summary(started)
         DlTiming.mark(job, "fastdl v " + job.vStatsNote)
         DlTiming.mark(job, "fastdl a " + job.aStatsNote)
-        val bad = failure.get()
+        val bad = ladderErr
         if (bad != null) {
             dir.deleteRecursively()
             // The size and the progress belong to one decision per job: this stream is abandoned, so its size is not
@@ -1453,8 +1472,10 @@ class DownloadService : Service() {
             // a second resolve in front of it only adds waiting, which on his phone was 26 minutes. Anything else (a
             // slice that died mid-flight, a join that failed) still gets the extractor's own URLs, which is where the
             // parallel path usually wins.
-            if (why.contains("HTTP 403")) {
-                DlTiming.mark(job, "fastdl refused: straight to the plain download, no second resolve")
+            if (why.contains("HTTP 403") || why.contains("no data for 20 s")) {
+                // Every way of asking the same link was refused, so the plain download takes it. Still no second
+                // resolve in front of it: yt-dlp resolves and streams in one process.
+                DlTiming.mark(job, "fastdl every way of asking refused: straight to the plain download, no second resolve")
                 return null
             }
             return extractorFast(job, url, tmpDir)

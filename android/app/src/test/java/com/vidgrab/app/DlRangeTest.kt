@@ -55,7 +55,7 @@ class DlRangeTest {
         try {
             s.use { sock ->
                 val r = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.ISO_8859_1))
-                r.readLine() ?: return
+                val requestLine = r.readLine() ?: return
                 var range: String? = null
                 while (true) {
                     val line = r.readLine() ?: break
@@ -65,6 +65,22 @@ class DlRangeTest {
                 val out = sock.getOutputStream()
                 val n = requests.incrementAndGet()
                 when (mode.get()) {
+                    // 3: the header shape is refused, the query shape is answered. That is the second rung of the
+                    // ladder, and it is the case his phone hit: a link that says no to one way of asking.
+                    3 -> {
+                        val q = Regex("range=(\\d+)-(\\d+)").find(requestLine)
+                        if (q == null) {
+                            val body = "no".toByteArray()
+                            out.write(("HTTP/1.1 403 Forbidden\r\nContent-Length: ${body.size}\r\n\r\n").toByteArray())
+                            out.write(body)
+                        } else {
+                            val from = q.groupValues[1].toLong()
+                            val to = minOf(q.groupValues[2].toLong(), payload.size - 1L)
+                            val len = (to - from + 1).toInt()
+                            out.write(("HTTP/1.1 206 Partial Content\r\nContent-Length: $len\r\n\r\n").toByteArray())
+                            out.write(payload, from.toInt(), len)
+                        }
+                    }
                     1 -> {
                         val body = "refused".toByteArray()
                         out.write(("HTTP/1.1 403 Forbidden\r\nContent-Length: ${body.size}\r\n\r\n").toByteArray())
@@ -152,6 +168,21 @@ class DlRangeTest {
         }
         assertTrue("a server that ignores Range must not be accepted as a ranged transfer", threw != null)
         assertTrue("it should fail on the 200, was: ${threw?.message}", (threw?.message ?: "").contains("HTTP 200"))
+    }
+
+    /** A refused first shape moves to the second instead of failing: the ladder, against a server that says no. */
+    @Test
+    fun theSecondWayOfAskingIsUsedWhenTheFirstIsRefused() {
+        mode.set(3)
+        val out = temp()
+        try {
+            FastDl.fetch(part(), out, workers = 3, chunk = 512 * 1024, onBytes = {},
+                mode = FastDl.Mode.RANGED_QUERY)
+            assertEquals(payload.size.toLong(), out.length())
+            assertTrue("the bytes are in the right places", out.readBytes().contentEquals(payload))
+        } finally {
+            out.delete()
+        }
     }
 
     /** The size is the one the job committed to: the transfer never reports a different one. */

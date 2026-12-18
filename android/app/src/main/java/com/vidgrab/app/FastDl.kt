@@ -31,6 +31,24 @@ object FastDl {
     /** One stream: where it is, which user agent it expects, and how many bytes it holds (0 when unknown). */
     class Part(val url: String, val ua: String, val size: Long, val ext: String)
 
+    /**
+     * The ways of asking for the same file, in the order the ported engine tries them. A refusal or a stall moves one
+     * step down the list instead of failing the job or resolving the link a second time.
+     *
+     * Their ladder has one more rung that we do not need: they ask a googlevideo host through a redirector as a last
+     * resort. Our last rung is the same idea without the host rewrite, and the order and the trigger are theirs.
+     */
+    enum class Mode {
+        /** Range header on several connections. */
+        RANGED_HEADER,
+        /** The range carried in the query string instead of the header. */
+        RANGED_QUERY,
+        /** One plain connection, no ranges. */
+        SINGLE_PLAIN,
+        /** One plain connection with the leanest request we can make. */
+        SINGLE_FRESH,
+    }
+
     class Fail(message: String) : Exception(message)
 
     /** "10M" -> 10485760, "512K" -> 524288. 0 when the value is not a size. */
@@ -99,9 +117,11 @@ object FastDl {
         onBytes: (Long) -> Unit, onCode: (Int) -> Unit = {}, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
         budget: Budget? = null, onSlice: (Int, Long) -> Unit = { _, _ -> }, startDelayMs: Long = 0,
         stats: Stats? = null, onRetry: (String, Long, Int) -> Unit = { _, _, _ -> },
+        mode: Mode = Mode.RANGED_HEADER, onStall: () -> Unit = {},
     ): File {
         val total = part.size
-        val w = workers.coerceIn(1, 16)
+        val single = mode == Mode.SINGLE_PLAIN || mode == Mode.SINGLE_FRESH
+        val w = if (single) 1 else workers.coerceIn(1, 16)
         val limiter = budget
         // Set when one slice is refused for good (403) or gives up: the rest stop too, instead of adding more
         // requests to a site that is already refusing them.
@@ -117,7 +137,11 @@ object FastDl {
         // half the connections ran at 0.03 MB/s and half at 0.22: the job now finishes at the speed of the fast half
         // instead of waiting for the slow one. The bytes go straight into the file at their own offset, so there are no
         // per-slice files and no join pass copying the whole download a second time.
-        val slice = if (chunk > 0) chunk else defaultSlice(total)
+        val slice = when {
+            single -> total
+            chunk > 0 -> chunk
+            else -> defaultSlice(total)
+        }
         val claim = AtomicLong(0)
         val bad = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         // Bytes actually written. The file is pre-sized so positional writes can land anywhere, so its length is not
@@ -144,7 +168,7 @@ object FastDl {
                         if (stop.get() || cancelled()) return@Thread
                         gate()
                         try {
-                            slice(part, at, to, ch, count, onCode, gate, cancelled, limiter, stop, stats, onRetry)
+                            slice(part, at, to, ch, count, onCode, gate, cancelled, limiter, stop, stats, onRetry, mode)
                             ok = true
                             break
                         } catch (t: Throwable) {
@@ -167,7 +191,25 @@ object FastDl {
                 }
             }.apply { isDaemon = true; name = "fastdl-$k"; start() }
         }
+        // Their stall rule: nothing moved for 20 s is not a slow connection, it is the wrong way of asking, so the
+        // transfer stops and the caller moves one step down the ladder instead of waiting it out.
+        val watch = Thread {
+            var lastCount = -1L
+            var since = System.currentTimeMillis()
+            while (!stop.get() && !cancelled()) {
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { return@Thread }
+                val now = written.get()
+                if (now != lastCount) { lastCount = now; since = System.currentTimeMillis(); continue }
+                if (System.currentTimeMillis() - since > 20_000) {
+                    bad.compareAndSet(null, Fail("no data for 20 s"))
+                    stop.set(true)
+                    onStall()
+                    return@Thread
+                }
+            }
+        }.apply { isDaemon = true; name = "fastdl-stall"; start() }
         threads.forEach { try { it.join() } catch (_: InterruptedException) {} }
+        watch.interrupt()
         try { raf.close() } catch (_: Throwable) {}
         if (cancelled()) {
             out.delete()
@@ -196,24 +238,32 @@ object FastDl {
         part: Part, from: Long, to: Long, ch: java.nio.channels.FileChannel,
         onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
         limit: Budget?, stop: java.util.concurrent.atomic.AtomicBoolean?, stats: Stats?,
-        onRetry: (String, Long, Int) -> Unit,
+        onRetry: (String, Long, Int) -> Unit, mode: Mode,
     ) {
         var c: HttpURLConnection? = null
         var cid = -1
         try {
             cid = stats?.open() ?: -1
-            c = URL(part.url).openConnection() as HttpURLConnection
+            val target = if (mode == Mode.RANGED_QUERY)
+                part.url + (if (part.url.contains('?')) "&" else "?") + "range=$from-$to" else part.url
+            c = URL(target).openConnection() as HttpURLConnection
             c.connectTimeout = 15_000
             c.readTimeout = 30_000
             c.instanceFollowRedirects = true
             c.setRequestProperty("User-Agent", part.ua.ifBlank { "Mozilla/5.0" })
             c.setRequestProperty("Accept-Encoding", "identity")
-            c.setRequestProperty("Range", "bytes=$from-$to")
+            when (mode) {
+                Mode.RANGED_HEADER -> c.setRequestProperty("Range", "bytes=$from-$to")
+                // Their second rung: the same request with the range in the query instead of the header.
+                Mode.RANGED_QUERY -> { c.setRequestProperty("Accept", "*/*") }
+                else -> { c.setRequestProperty("Accept", "*/*") }
+            }
             val code = c.responseCode
             onCode(code)
             // The rule from their engine: a slice is 206, or a 200 only when it is the first slice at offset 0 (a
             // server that ignored Range). Anything else is a refusal: stop every connection instead of retrying it.
-            if (code != 206 && !(code == 200 && from == 0L)) {
+            val plain = mode == Mode.SINGLE_PLAIN || mode == Mode.SINGLE_FRESH
+            if (code != 206 && !(code == 200 && (from == 0L || plain))) {
                 val why = try {
                     val body = c.errorStream?.bufferedReader()?.use { it.readText() }?.replace(Regex("\\s+"), " ")?.take(200) ?: ""
                     if (body.isBlank()) "" else " body=" + body
