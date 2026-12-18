@@ -2804,6 +2804,9 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(DownloadService.EXTRA_DIRECT, direct)
                 .putExtra(DownloadService.EXTRA_SUBS_AUTO, autoSubs)
                 .putExtra(DownloadService.EXTRA_LABEL, if (urls.size == 1) lastReadTitle else null)
+                // The tap itself, so the timing file can say how long he waited for the first byte, measured from the
+                // moment he pressed the button rather than from the end of the read.
+                .putExtra(DownloadService.EXTRA_TAP_MS, android.os.SystemClock.elapsedRealtime())
                 .apply {
                     if (sub != null) {
                         putExtra(DownloadService.EXTRA_SUB_KIND, sub.kind.name)

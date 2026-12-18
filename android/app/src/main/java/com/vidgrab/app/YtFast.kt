@@ -191,6 +191,12 @@ object YtFast {
     }
 
     /** True when the stream host answers a one byte range request, i.e. the link is usable from this network. */
+    /** How many player clients the last read tried before one was accepted, for the timing file. */
+    @Volatile var clientsTried = 0
+
+    /** The same one-byte probe the read uses, so a caller can check the exact URL it is about to download from. */
+    fun aliveFor(url: String, ua: String): Boolean = alive(url, ua)
+
     private fun alive(url: String, ua: String): Boolean = try {
         val c = URL(url).openConnection() as HttpURLConnection
         try {

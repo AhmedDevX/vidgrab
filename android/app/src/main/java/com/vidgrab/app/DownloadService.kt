@@ -30,6 +30,8 @@ class DownloadService : Service() {
         /** The title the picker already knows for this link, so the live card and the row are named from the first
          *  frame instead of showing a number until the engine reads the page. */
         const val EXTRA_LABEL = "label"
+        /** elapsedRealtime when the user tapped download, so the timing file can report first byte from the tap. */
+        const val EXTRA_TAP_MS = "tap_ms"
         const val EXTRA_FORMAT = "format"
         const val EXTRA_AUDIO_ONLY = "audioOnly"
         const val EXTRA_AUDIO_FORMAT = "audioFormat"
@@ -96,6 +98,8 @@ class DownloadService : Service() {
         @Volatile var paused = false
         /** Timing aid: when the job was accepted and when the first real progress arrived (elapsedRealtime, ms). */
         val tCreated = android.os.SystemClock.elapsedRealtime()
+        /** The tap that started this job, when the caller passed one: first byte is measured from there. */
+        @Volatile var tapMs = 0L
         @Volatile var tFirst = 0L
         @Volatile var thumb: String? = null
         @Volatile var thumbTried = false
@@ -239,12 +243,14 @@ class DownloadService : Service() {
         val subsFor = intent.getStringExtra(EXTRA_SUBS_FOR)?.takeIf { it.isNotBlank() }
         val subsAuto = intent.getBooleanExtra(EXTRA_SUBS_AUTO, false)
         val knownLabel = intent.getStringExtra(EXTRA_LABEL)?.trim().orEmpty()
+        val tapMs = intent.getLongExtra(EXTRA_TAP_MS, 0L)
         val jobs = urls.mapIndexed { i, u ->
             Job(nextId.getAndIncrement(), gen, listOf(u), u, format, audioOnly, audioFmt, subs, subSave, direct, ua, cookie, referer, subsFor, subsAuto)
                 .also { j ->
                     if (urls.size > 1) j.batchLabel = "[${i + 1}/${urls.size}] "
                     else if (knownLabel.isNotEmpty()) j.batchLabel = knownLabel
                     if (direct) j.forcedName = names?.getOrNull(i)
+                    if (tapMs > 0) j.tapMs = tapMs
                 }
         }
         synchronized(lock) { pending.addAll(jobs) }
@@ -624,7 +630,8 @@ class DownloadService : Service() {
                 DlTiming.mark(job, "end $outcome")
                 // One line that answers "which path, how many connections, how fast" without reading the whole timeline.
                 val totalMs = android.os.SystemClock.elapsedRealtime() - job.tCreated
-                val firstMs = if (job.tFirst > 0) job.tFirst - job.tCreated else -1L
+                // First byte from the tap, which is what the user feels, not from the end of extraction.
+                val firstMs = if (job.tFirst > 0) job.tFirst - (if (job.tapMs > 0) job.tapMs else job.tCreated) else -1L
                 DlTiming.mark(job, "SUMMARY path=" + job.path.ifEmpty { "unknown" } + " totalMs=" + totalMs +
                     " firstByteMs=" + firstMs + " bytes=" + (if (job.outBytes > 0) job.outBytes else job.doneBytes) +
                     " v[" + job.vStatsNote + "] a[" + job.aStatsNote + "]")
@@ -1264,6 +1271,16 @@ class DownloadService : Service() {
         val chunkName = DlPrefs.fastChunk(this)
         val chunk = FastDl.chunkBytes(chunkName)
         val aConns = (conns / 2).coerceIn(1, 4)
+        // Both streams are probed before a byte is asked for. The read probes one of them (it prefers the audio), and
+        // his log shows the video URL it never probed answering 403 from googlevideo: the probe has to cover the exact
+        // URL each connection will use, and a refusal here costs one request instead of a failed download.
+        val okV = try { YtFast.aliveFor(v.url, info.ua) } catch (_: Throwable) { false }
+        val okA = try { YtFast.aliveFor(a.url, info.ua) } catch (_: Throwable) { false }
+        DlTiming.mark(job, "fastdl probe v=" + okV + " a=" + okA + " clients=" + YtFast.clientsTried)
+        if (!okV || !okA) {
+            DlTiming.mark(job, "fastdl probe refused: using the extractor's own urls")
+            return extractorFast(job, url, tmpDir)
+        }
         DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
         // Which host served the streams and whether the URL carries the throttling parameter YouTube adds (n). A
         // connection whose n is missing or not solved is what makes a single range crawl. No token or value is written.
