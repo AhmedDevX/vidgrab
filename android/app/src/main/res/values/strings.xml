@@ -511,7 +511,10 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
-    <string name="wn_1618_1">Remove from list is in the file own menu now, next to Rename and Share: the file leaves the list, not the phone.</string>
+        <string name="wn_1621_1">The downloader is rebuilt: connections now take the next slice from one shared queue, so a slow connection no longer holds the whole download back.</string>
+    <string name="wn_1621_2">A refused link is asked a different way instead of failing: range header, range in the link, one plain connection, then the normal download.</string>
+    <string name="wn_1621_3">Nothing moving for 20 seconds counts as the wrong way of asking, so the app changes method instead of waiting.</string>
+<string name="wn_1618_1">Remove from list is in the file own menu now, next to Rename and Share: the file leaves the list, not the phone.</string>
     <string name="wn_1618_2">Clear the list now clears the finished files too, not only the failed rows, and says the files stay on the phone.</string>
     <string name="wn_1618_3">A download waiting its turn shows its place, like 1 of 3, and the Downloads page is one list with no Running and Completed pills.</string>
     <string name="wn_1618_4">Hidden files are listed in the filter sheet with the way back, so nothing can get lost in the list.</string>
