@@ -149,7 +149,8 @@ jobs:
           set -o pipefail
           chmod +x android/gradlew
           cd android
-          ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a"
+          # x86_64 is built for the emulator launch test only; it is not named or uploaded with the release APKs.
+          ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a,x86_64"
           if [ -n "$CERT_SHA" ]; then ARGS="$ARGS -PvidgrabCertSha256=$CERT_SHA"; fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             # versionCode has to climb with every release or a phone refuses the update.
@@ -190,13 +191,22 @@ jobs:
           mkdir -p phone-apks
           cp "$SRC/app-arm64-v8a-$VARIANT.apk" "phone-apks/VidGrab-${GITHUB_REF_NAME}-phone-64bit.apk"
           cp "$SRC/app-armeabi-v7a-$VARIANT.apk" "phone-apks/VidGrab-${GITHUB_REF_NAME}-phone-32bit.apk"
-          ls -l phone-apks
+          # The emulator image on the runner is x86_64, so the launch test installs the x86_64 split of this same build.
+          mkdir -p emulator-apk
+          cp "$SRC/app-x86_64-$VARIANT.apk" "emulator-apk/app-x86_64.apk"
+          ls -l phone-apks emulator-apk
 
       - name: Store APKs as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-apks
           path: phone-apks/*.apk
+
+      - name: Store the x86_64 APK for the emulator launch test
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-apk
+          path: emulator-apk/*.apk
 
       - name: Store notices + Android ffmpeg source as workflow artifacts
         uses: actions/upload-artifact@v4
@@ -361,11 +371,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Take the APK this run built
+      - name: Take the x86_64 APK this run built
         uses: actions/download-artifact@v4
         with:
-          name: android-apks
-          path: apks
+          name: android-emulator-apk
+          path: emulator-apk
 
       - name: Boot, install, launch, and fail on a crash
         uses: reactivecircus/android-emulator-runner@v2
@@ -377,7 +387,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
             set -e
-            adb install -r apks/*phone-64bit.apk
+            adb install -r emulator-apk/app-x86_64.apk
             adb logcat -c
             adb shell am start -W -n com.vidgrab.app/.MainActivity || true
             sleep 25
