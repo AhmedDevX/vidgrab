@@ -37,6 +37,11 @@ object DhikrReminder {
     private const val VOICE_CHANNEL = "dhikr_voice_1"
     private const val VOICE_RAW = "salawat"
     private const val REQ = 7107
+    /** The backstop's own alarm: a slow, inexact tick that puts a stalled reminder back on its feet. */
+    private const val REQ_BACKSTOP = 7108
+    private const val KEY_NEXT = "next_at"
+    private const val KEY_LOG = "log"
+    private const val LOG_MAX = 80
 
     val INTERVALS = intArrayOf(5, 10, 15, 30, 60, 120)
 
@@ -141,25 +146,106 @@ object DhikrReminder {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    private fun alarm(ctx: Context) = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+
+    /** True when the phone lets WAGHA set exact alarms. Below Android 12 there is no such permission to ask for. */
+    fun exactAllowed(ctx: Context): Boolean = try {
+        Build.VERSION.SDK_INT < 31 || alarm(ctx)?.canScheduleExactAlarms() == true
+    } catch (_: Throwable) { false }
+
+    /** Open the system screen that grants the exact-alarm permission. Nothing is granted from inside the app. */
+    fun askExact(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 31 || exactAllowed(ctx)) return
+        try {
+            val i = Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                android.net.Uri.parse("package:" + ctx.packageName))
+            if (ctx !is android.app.Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(i)
+            log(ctx, "asked the system for the exact-alarm permission")
+        } catch (_: Throwable) { log(ctx, "could not open the exact-alarm screen") }
+    }
+
+    private fun stamp(at: Long) = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(at))
+
+    /** One timestamped line per arm, fire and backstop, kept in the app and written to Download/VidGrab/wagha-dhikr.txt
+     *  so a missed reminder can be explained from the phone's own record instead of guessed at. */
+    fun log(ctx: Context, line: String) {
+        try {
+            val old = p(ctx).getString(KEY_LOG, "") ?: ""
+            val body = (old + stamp(System.currentTimeMillis()) + "  " + line + "\n")
+                .lines().filter { it.isNotBlank() }.takeLast(LOG_MAX).joinToString("\n") + "\n"
+            p(ctx).edit().putString(KEY_LOG, body).apply()
+            CrashLog.saveNamed(ctx, "wagha-dhikr.txt", body + "\n" + CrashLog.deviceInfo(ctx))
+        } catch (_: Throwable) { }
+    }
+
     /** Arm the next reminder. Called when the setting is turned on, after every reminder, and after a restart. */
     fun scheduleNext(ctx: Context) {
         if (!enabled(ctx)) { cancel(ctx); return }
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val at = System.currentTimeMillis() + minutes(ctx) * 60_000L
         val pi = pending(ctx)
+        val exact = exactAllowed(ctx)
         try {
-            if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms())
+            if (Build.VERSION.SDK_INT >= 31 && exact)
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             else
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         } catch (_: Throwable) {
             try { am.set(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Throwable) { }
         }
+        p(ctx).edit().putLong(KEY_NEXT, at).apply()
+        armBackstop(ctx)
+        log(ctx, "armed for " + stamp(at) + " (" + minutes(ctx) + " min, " +
+            (if (exact) "exact" else "inexact: no exact-alarm permission") + ")")
+    }
+
+    /** Put the reminder back only when nothing is armed or the armed time has already passed. The backstop calls this,
+     *  never scheduleNext: re-arming on every tick would push the reminder forward and it would never come. */
+    fun ensureArmed(ctx: Context) {
+        if (!enabled(ctx)) { cancel(ctx); return }
+        val next = p(ctx).getLong(KEY_NEXT, 0L)
+        if (next > System.currentTimeMillis()) { armBackstop(ctx); return }
+        log(ctx, "nothing armed (or it is in the past): arming now")
+        scheduleNext(ctx)
+    }
+
+    private fun backstopPI(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
+        ctx, REQ_BACKSTOP, Intent(ctx, DhikrBackstopReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    /** A slow tick every 15 minutes. Doze and the phone's battery manager can hold a reminder back for hours; this is
+     *  the backstop that notices and fires it instead of leaving it silent until the next time the app is opened. */
+    private fun armBackstop(ctx: Context) {
+        val am = alarm(ctx) ?: return
+        try {
+            am.setInexactRepeating(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60_000L,
+                15 * 60_000L, backstopPI(ctx))
+        } catch (_: Throwable) { }
+    }
+
+    /** One backstop tick: if the armed time has passed by more than two minutes, show the reminder and arm the next. */
+    fun backstopTick(ctx: Context) {
+        if (!enabled(ctx)) { cancel(ctx); return }
+        val next = p(ctx).getLong(KEY_NEXT, 0L)
+        val lateMs = System.currentTimeMillis() - next
+        if (next > 0 && lateMs > 2 * 60_000L) {
+            log(ctx, "backstop: the reminder was " + (lateMs / 60_000L) + " min late, showing it now")
+            notifyNow(ctx)
+            scheduleNext(ctx)
+        } else {
+            log(ctx, "backstop: nothing overdue, next " + (if (next > 0) stamp(next) else "not armed"))
+            ensureArmed(ctx)
+        }
     }
 
     fun cancel(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val am = alarm(ctx) ?: return
         try { am.cancel(pending(ctx)) } catch (_: Throwable) { }
+        try { am.cancel(backstopPI(ctx)) } catch (_: Throwable) { }
+        p(ctx).edit().remove(KEY_NEXT).apply()
+        log(ctx, "reminder off: both alarms cancelled")
     }
 
     private fun ensureChannel(ctx: Context) {
@@ -296,8 +382,16 @@ object DhikrReminder {
 /** Fires at the reminder time: shows the notification, then arms the next one. */
 class DhikrAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        DhikrReminder.log(context, "alarm fired")
         DhikrReminder.notifyNow(context)
         DhikrReminder.scheduleNext(context)
+    }
+}
+
+/** The slow backstop tick: the reminder that a Doze or battery manager held back is shown from here. */
+class DhikrBackstopReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        DhikrReminder.backstopTick(context)
     }
 }
 
@@ -312,7 +406,16 @@ class DhikrActionReceiver : BroadcastReceiver() {
 /** Android forgets alarms when the phone restarts; this puts the reminder back if it is switched on. */
 class DhikrBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == "android.intent.action.QUICKBOOT_POWERON")
-            DhikrReminder.scheduleNext(context)
+        when (intent?.action) {
+            Intent.ACTION_BOOT_COMPLETED, "android.intent.action.QUICKBOOT_POWERON" -> {
+                DhikrReminder.log(context, "phone restarted: re-arming")
+                DhikrReminder.ensureArmed(context)
+            }
+            // A new clock or a new time zone moves every wall-clock alarm with it; re-arming keeps it where the user expects.
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
+                DhikrReminder.log(context, "clock or time zone changed: re-arming")
+                DhikrReminder.scheduleNext(context)
+            }
+        }
     }
 }

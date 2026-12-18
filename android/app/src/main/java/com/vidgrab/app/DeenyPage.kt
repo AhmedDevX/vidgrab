@@ -108,6 +108,7 @@ class DeenyPage(
         val minValue = TextView(ctx)
         val kindValue = TextView(ctx)
         val lookValue = TextView(ctx)
+        val exactValue = TextView(ctx)
         fun refreshValues() {
             onValue.text = ctx.getString(if (p.getBoolean(DhikrReminder.KEY_ON, false)) R.string.dhikr_on else R.string.dhikr_off)
             minValue.text = ctx.getString(R.string.dhikr_minutes_value, DhikrReminder.minutes(ctx))
@@ -118,6 +119,7 @@ class DeenyPage(
                 else -> R.string.dhikr_both
             })
             lookValue.text = ctx.getString(if (DhikrReminder.card(ctx)) R.string.dhikr_look_card else R.string.dhikr_look_banner)
+            exactValue.text = ctx.getString(if (DhikrReminder.exactAllowed(ctx)) R.string.dhikr_exact_on else R.string.dhikr_exact_off)
         }
         fun line(label: String, value: TextView, go: () -> Unit) {
             val row = LinearLayout(ctx).apply {
@@ -138,8 +140,11 @@ class DeenyPage(
         line(ctx.getString(R.string.dhikr_state), onValue) {
             val on = !p.getBoolean(DhikrReminder.KEY_ON, false)
             p.edit().putBoolean(DhikrReminder.KEY_ON, on).apply()
-            if (on) { askNotifyPermission(); DhikrReminder.scheduleNext(ctx) } else DhikrReminder.cancel(ctx)
+            if (on) { askNotifyPermission(); DhikrReminder.askExact(ctx); DhikrReminder.scheduleNext(ctx) } else DhikrReminder.cancel(ctx)
         }
+        // Whether the phone lets the reminder be on time, and the way to allow it. Without this the permission was
+        // asked for by nobody and the reminder fell back to an inexact alarm with no sign of why.
+        line(ctx.getString(R.string.dhikr_exact), exactValue) { DhikrReminder.askExact(ctx) }
         line(ctx.getString(R.string.dhikr_interval), minValue) {
             val list = DhikrReminder.INTERVALS
             val i = list.indexOf(DhikrReminder.minutes(ctx)).coerceAtLeast(0)
