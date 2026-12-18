@@ -389,6 +389,14 @@ jobs:
           # if/then/fi cannot survive here. The checks live in tools/emulator-smoke.sh.
           script: bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk
 
+      - name: Keep what the launch test saw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-smoke-log
+          path: emulator-smoke.log
+          if-no-files-found: ignore
+
   # Update deltas: a phone on an earlier version downloads a small patch instead of the whole APK.
   # A failure here must never take down a release that is already published, so the job continues on error.
   deltas:

@@ -8,35 +8,55 @@
 #
 # The workflow runs this as one command because the emulator action executes each line of its script separately, and a
 # multi-line if/then/fi cannot survive that.
+#
+# Everything it sees is written to emulator-smoke.log, which the workflow stores as an artifact even when the job
+# fails, so a red run can be read instead of guessed at.
 set -u
 
 APK="${1:-emulator-apk/app-x86_64.apk}"
 PKG="com.vidgrab.app"
 ACTIVITY="$PKG/.MainActivity"
+OUT="emulator-smoke.log"
+: > "$OUT"
 
-echo "installing $APK"
-adb install -r "$APK" || { echo "::error::the APK did not install"; exit 1; }
+say() { echo "$@" | tee -a "$OUT"; }
+
+say "installing $APK"
+if ! adb install -r "$APK" 2>&1 | tee -a "$OUT"; then
+  say "::error::the APK did not install"
+  exit 1
+fi
 
 adb logcat -c
-echo "starting $ACTIVITY"
-adb shell am start -W -n "$ACTIVITY" || true
+say "starting $ACTIVITY"
+adb shell am start -W -n "$ACTIVITY" 2>&1 | tee -a "$OUT" || true
 
 # Long enough for the first frame, the engine warm-up thread and the first page builds.
 sleep 25
 
-PID="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
-if [ -z "$PID" ]; then
-  echo "::error::the app process is not running 25 seconds after launch"
-  adb logcat -d -v brief | tail -300
+# ps rather than pidof: pidof is not on every image, and an empty pidof would read as a dead app.
+ALIVE="$(adb shell ps -A 2>/dev/null | grep -c "$PKG" | tr -d '\r' || true)"
+say "processes matching $PKG after 25 s: $ALIVE"
+
+say "--- logcat, the app and the runtime only"
+adb logcat -d 2>/dev/null | grep -E "vidgrab|AndroidRuntime|ActivityManager.*$PKG|FATAL" | tail -200 | tee -a "$OUT" || true
+
+say "--- crash buffer"
+adb logcat -d -b crash 2>/dev/null | tail -100 | tee -a "$OUT" || true
+
+say "--- dropbox entries for this package"
+adb shell dumpsys dropbox --print 2>/dev/null | grep -A40 -i "$PKG" | head -120 | tee -a "$OUT" || true
+
+if [ "$ALIVE" -eq 0 ]; then
+  say "::error::the app process is not running 25 seconds after launch"
   exit 1
 fi
 
-if adb logcat -d | grep -E "FATAL EXCEPTION|E AndroidRuntime.*com\.vidgrab\.app"; then
-  echo "::error::a crash from $PKG appeared in logcat"
-  adb logcat -d -v brief | tail -300
+if adb logcat -d 2>/dev/null | grep -E "FATAL EXCEPTION|E AndroidRuntime.*com\.vidgrab\.app"; then
+  say "::error::a crash from $PKG appeared in logcat"
   exit 1
 fi
 
-echo "app is alive 25 seconds after launch, pid $PID"
-adb shell dumpsys activity activities | grep -i "mResumedActivity" || true
-echo "no crash from $PKG in logcat"
+say "app is alive 25 seconds after launch"
+adb shell dumpsys activity activities 2>/dev/null | grep -i "mResumedActivity" | tee -a "$OUT" || true
+say "no crash from $PKG in logcat"
