@@ -111,71 +111,145 @@ object FastDl {
             range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
             return out
         }
-        // One slice per connection, so every connection has work to do from the start. The slice is the file divided
-        // by the connections, and never smaller than the range size from Settings nor than 4 MB: that keeps the
-        // number of requests down on a big file.
-        val floor = maxOf(if (chunk > 0) chunk else 0L, 4L * 1024 * 1024)
-        val step = maxOf((total + w - 1) / w, floor).coerceAtLeast(1)
-        val ranges = ArrayList<LongArray>()
-        var s = 0L
-        while (s < total) {
-            val e = minOf(total - 1, s + step - 1)
-            ranges += longArrayOf(s, e)
-            s = e + 1
-        }
-        val dir = File(out.parentFile, out.name + ".parts").apply { mkdirs() }
-        val next = AtomicInteger(0)
-        val bad = ConcurrentLinkedQueue<Throwable>()
-        val threads = (0 until minOf(w, ranges.size)).map {
+        // Slices are not handed out in advance. Every connection asks the shared counter for the next slice, so a
+        // connection the host is throttling holds only the slice it is on while the fast ones take the slices behind
+        // it. This is the scheduling from the download engine we ported, and it is the answer to the last log, where
+        // half the connections ran at 0.03 MB/s and half at 0.22: the job now finishes at the speed of the fast half
+        // instead of waiting for the slow one. The bytes go straight into the file at their own offset, so there are no
+        // per-slice files and no join pass copying the whole download a second time.
+        val slice = if (chunk > 0) chunk else defaultSlice(total)
+        val claim = AtomicLong(0)
+        val bad = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        // Bytes actually written. The file is pre-sized so positional writes can land anywhere, so its length is not
+        // evidence of a finished transfer: a job that wrote nothing would still read as the full size.
+        val written = AtomicLong(0)
+        val count: (Long) -> Unit = { n -> written.addAndGet(n); onBytes(n) }
+        out.delete()
+        val raf = java.io.RandomAccessFile(out, "rw").apply { setLength(total) }
+        val ch = raf.channel
+        val threads = (0 until w).map { k ->
             Thread {
                 // Connections open one after another, not all in the same instant: a burst of range requests from one
                 // address is what gets a 429, and every attempt after it is refused too.
-                val delay = startDelayMs + minOf(it, 8) * 300L
+                val delay = startDelayMs + minOf(k, 8) * 300L
                 if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
-                while (true) {
-                    if (stop.get() || cancelled()) return@Thread
-                    val i = next.getAndIncrement()
-                    if (i >= ranges.size) return@Thread
-                    val f = File(dir, "p$i")
-                    val want = ranges[i][1] - ranges[i][0] + 1
-                    if (f.length() == want) continue          // already here: a stopped download continues
+                while (!stop.get() && !cancelled()) {
+                    val at = claim.getAndAdd(slice)
+                    if (at >= total) return@Thread
+                    val to = minOf(total - 1, at + slice - 1)
                     val t0 = System.currentTimeMillis()
-                    try {
-                        if (f.length() > want) f.delete()
-                        range(part, ranges[i], f, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
-                        onSlice(i, System.currentTimeMillis() - t0)
-                    } catch (t: Throwable) {
-                        bad += t
+                    var last: Throwable? = null
+                    var ok = false
+                    for (attempt in 1..3) {
+                        if (stop.get() || cancelled()) return@Thread
+                        gate()
+                        try {
+                            slice(part, at, to, ch, count, onCode, gate, cancelled, limiter, stop, stats, onRetry)
+                            ok = true
+                            break
+                        } catch (t: Throwable) {
+                            last = t
+                            if (stop.get() || cancelled()) {
+                                // A refusal sets stop for every connection; the reason still has to reach the caller.
+                                bad.compareAndSet(null, t)
+                                return@Thread
+                            }
+                            onRetry(t.message ?: t.toString(), 800L, attempt)
+                            try { Thread.sleep(800) } catch (_: InterruptedException) { return@Thread }
+                        }
+                    }
+                    if (!ok) {
+                        bad.compareAndSet(null, last ?: Fail("slice at $at failed"))
                         stop.set(true)
                         return@Thread
                     }
+                    onSlice((at / slice).toInt(), System.currentTimeMillis() - t0)
                 }
-            }.apply { isDaemon = true; name = "fastdl-$it"; start() }
+            }.apply { isDaemon = true; name = "fastdl-$k"; start() }
         }
         threads.forEach { try { it.join() } catch (_: InterruptedException) {} }
+        try { raf.close() } catch (_: Throwable) {}
         if (cancelled()) {
-            dir.deleteRecursively()
+            out.delete()
             throw Fail("cancelled")
         }
-        bad.peek()?.let {
-            dir.deleteRecursively()
+        bad.get()?.let {
+            out.delete()
             throw Fail(it.message ?: it.toString())
         }
-        // The ranges are joined in order: that is the original file.
+        if (written.get() != total) throw Fail("wrote ${written.get()} of $total bytes")
+        return out
+    }
+
+    /** Their default slice when the extractor did not name one: 8 pieces above 64 MB, 6 above 16 MB, else 4. */
+    private fun defaultSlice(total: Long): Long {
+        val n = when {
+            total > 64L * 1024 * 1024 -> 8
+            total > 16L * 1024 * 1024 -> 6
+            else -> 4
+        }
+        return ((total + n - 1) / n).coerceAtLeast(1)
+    }
+
+    /** One slice, one attempt: ask for exactly this range and write it where it belongs. */
+    private fun slice(
+        part: Part, from: Long, to: Long, ch: java.nio.channels.FileChannel,
+        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        limit: Budget?, stop: java.util.concurrent.atomic.AtomicBoolean?, stats: Stats?,
+        onRetry: (String, Long, Int) -> Unit,
+    ) {
+        var c: HttpURLConnection? = null
+        var cid = -1
         try {
-            out.delete()
-            FileOutputStream(out).use { o ->
-                for (i in ranges.indices) {
-                    val f = File(dir, "p$i")
-                    if (f.length() != ranges[i][1] - ranges[i][0] + 1) throw Fail("missing range $i")
-                    f.inputStream().use { it.copyTo(o, 64 * 1024) }
+            cid = stats?.open() ?: -1
+            c = URL(part.url).openConnection() as HttpURLConnection
+            c.connectTimeout = 15_000
+            c.readTimeout = 30_000
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", part.ua.ifBlank { "Mozilla/5.0" })
+            c.setRequestProperty("Accept-Encoding", "identity")
+            c.setRequestProperty("Range", "bytes=$from-$to")
+            val code = c.responseCode
+            onCode(code)
+            // The rule from their engine: a slice is 206, or a 200 only when it is the first slice at offset 0 (a
+            // server that ignored Range). Anything else is a refusal: stop every connection instead of retrying it.
+            if (code != 206 && !(code == 200 && from == 0L)) {
+                val why = try {
+                    val body = c.errorStream?.bufferedReader()?.use { it.readText() }?.replace(Regex("\\s+"), " ")?.take(200) ?: ""
+                    if (body.isBlank()) "" else " body=" + body
+                } catch (_: Throwable) { "" }
+                stop?.set(true)
+                throw Fail("HTTP $code" + why)
+            }
+            var skip = if (code == 200 && from > 0) from else 0L
+            c.inputStream.use { i ->
+                val buf = ByteArray(64 * 1024)
+                var pos = from
+                while (true) {
+                    if (cancelled()) throw Fail("cancelled")
+                    gate()
+                    val n = i.read(buf)
+                    if (n < 0) break
+                    var off = 0
+                    if (skip > 0) {
+                        val k = minOf(skip, n.toLong()).toInt()
+                        skip -= k
+                        off = k
+                    }
+                    if (off < n) {
+                        ch.write(java.nio.ByteBuffer.wrap(buf, off, n - off), pos)
+                        pos += (n - off)
+                        stats?.read(cid, n - off)
+                        onBytes((n - off).toLong())
+                        limit?.await(n - off)
+                    }
+                    if (pos > to) break
                 }
             }
-            if (out.length() != total) throw Fail("size ${out.length()} != $total")
+            if (from > 0 && skip > 0) throw Fail("short slice at $from")
         } finally {
-            dir.deleteRecursively()
+            try { c?.disconnect() } catch (_: Throwable) {}
         }
-        return out
     }
 
     /** One byte budget shared by every connection of one download, so the total stays under the limit the user set

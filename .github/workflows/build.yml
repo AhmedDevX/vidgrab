@@ -123,6 +123,7 @@ jobs:
             --tests "com.vidgrab.app.SpeedMeterTest" \
             --tests "com.vidgrab.app.PageBuildTest" \
             --tests "com.vidgrab.app.LaunchSmokeTest" \
+            --tests "com.vidgrab.app.DlRangeTest" \
             --console=plain 2>&1 | tee ../unit-tests.log
           # A gate that silently ran nothing must not read as green: the result files are listed and counted, and the
           # PageBuildTest result has to exist by name.
@@ -131,6 +132,7 @@ jobs:
           echo "unit tests executed: $(grep -h -o '<testcase ' app/build/test-results/testReleaseUnitTest/*.xml | wc -l)"
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.PageBuildTest.xml
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.LaunchSmokeTest.xml
+          test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.DlRangeTest.xml
 
       - name: Keep the unit test log when they fail
         if: failure()
