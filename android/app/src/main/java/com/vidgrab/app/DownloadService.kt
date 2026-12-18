@@ -88,6 +88,9 @@ class DownloadService : Service() {
         @Volatile var bps = 0.0
         @Volatile var etaSec = -1L
         @Volatile var doneBytes = 0L
+        /** The size of the finished file, which is what the timing summary reports: the byte counter is a running
+         *  estimate and said 261690 for a 6 MB file. */
+        @Volatile var outBytes = 0L
         @Volatile var totalBytes = 0L
         @Volatile var perKbps = 0
         @Volatile var paused = false
@@ -623,7 +626,7 @@ class DownloadService : Service() {
                 val totalMs = android.os.SystemClock.elapsedRealtime() - job.tCreated
                 val firstMs = if (job.tFirst > 0) job.tFirst - job.tCreated else -1L
                 DlTiming.mark(job, "SUMMARY path=" + job.path.ifEmpty { "unknown" } + " totalMs=" + totalMs +
-                    " firstByteMs=" + firstMs + " bytes=" + job.doneBytes +
+                    " firstByteMs=" + firstMs + " bytes=" + (if (job.outBytes > 0) job.outBytes else job.doneBytes) +
                     " v[" + job.vStatsNote + "] a[" + job.aStatsNote + "]")
                 DlTiming.save(this, job.timeline.toString())
             }
@@ -656,7 +659,7 @@ class DownloadService : Service() {
             Engine.jsRuntimeOption(this)?.let { request.addOption(it.first, it.second) }
             request.addOption("--no-playlist")
             request.addOption("-f", format)
-            request.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
+            request.addOption("-o", "${tmpDir.absolutePath}/%(title).120s.%(ext)s")
             if (audioOnly) {
                 request.addOption("-x")
                 request.addOption("--audio-format", audioFmt)
@@ -809,7 +812,7 @@ class DownloadService : Service() {
                         stopReadingTicker(job)
                         DlTiming.mark(job, "run attempt=$attempts player_info=${playerFile != null} saved_info=${infoFile != null} fast=$fast client=${client ?: "-"} -f=${exact ?: sel ?: "(default)"}")
                         if (sel == null || sel == "best*") DlTiming.mark(job, "selector fallback: picked quality not available, using " + (sel ?: "yt-dlp default"))
-                        req.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
+                        req.addOption("-o", "${tmpDir.absolutePath}/%(title).120s.%(ext)s")
                         if (audioOnly) {
                             req.addOption("-x")
                             req.addOption("--audio-format", audioFmt)
@@ -846,6 +849,7 @@ class DownloadService : Service() {
                                 low.contains("403") || low.contains("forbidden") -> 1500L * minOf(attempts, 2)
                                 else -> 0L
                             }
+
                             if (pauseMs > 0 && room) {
                                 DlTiming.mark(job, "run wait-before-retry ms=$pauseMs attempt=$attempts")
                                 try { Thread.sleep(pauseMs) } catch (_: InterruptedException) {}
@@ -999,6 +1003,7 @@ class DownloadService : Service() {
             if (!audioOnly) job.qualityNote = qualityNoteFor(job, produced0, bestKnownHeight(url))
             val siteTitle = produced0.nameWithoutExtension
             val produced = shortenName(produced0, tmpDir, !audioOnly, url)
+            job.outBytes = produced.length()
             val savedName = copyToDownloads(produced)
             // The site's own title is kept with the file, because the saved name is now only a couple of words.
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref), siteTitle) } catch (_: Exception) {}
@@ -1034,7 +1039,7 @@ class DownloadService : Service() {
                             if (value == null) req.addOption(flag) else req.addOption(flag, value)
                         }
                         req.addOption("--sleep-subtitles", "2")
-                        req.addOption("-o", "${tmpDir.absolutePath}/%(title).64B.%(ext)s")
+                        req.addOption("-o", "${tmpDir.absolutePath}/%(title).120s.%(ext)s")
                         YoutubeDL.getInstance().execute(req, "${job.procId}-subs") { _, _, line ->
                             if (job.ytLog.length < 6000 && line.isNotBlank()) job.ytLog.append(line.take(300)).append('\n')
                         }
