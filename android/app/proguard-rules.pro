@@ -5,6 +5,14 @@
 
 # Download engine (yt-dlp + ffmpeg wrapper): reads JSON into its own classes and starts native code by name.
 -keep class com.yausername.** { *; }
+# The zip library the engine unpacks its Python with (Apache Commons Compress, reached from ZipUtils). R8 was allowed
+# to rename and merge it because only a -dontwarn covered it, and the merged class came out "not a concrete class", so
+# the first unpack on a fresh install threw NoClassDefFoundError inside YoutubeDL.init and killed the process 1.8 s
+# after the first frame. Kept whole: the unpack is the first thing a new install does.
+-keep class org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**
+-keep class org.apache.commons.io.** { *; }
+-dontwarn org.apache.commons.io.**
 -keep class com.fasterxml.jackson.** { *; }
 -dontwarn com.fasterxml.jackson.**
 
