@@ -197,6 +197,35 @@ object YtFast {
     /** The same one-byte probe the read uses, so a caller can check the exact URL it is about to download from. */
     fun aliveFor(url: String, ua: String): Boolean = alive(url, ua)
 
+    /** Bytes per second one connection actually gets from this URL, measured over a short slice.
+     *  A 206 only proves the URL is alive: his log had one answering 206 and delivering 0.16 MB/s while another URL on
+     *  the same video gave 0.36-0.69. This reads up to 256 KB with a 2.5 s cap and returns the rate, or -1 when the URL
+     *  does not answer. */
+    fun rateOf(url: String, ua: String, slice: Int = 262_144, capMs: Int = 2500): Double = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 2500; c.readTimeout = 2500
+            c.setRequestProperty("User-Agent", ua)
+            c.setRequestProperty("Range", "bytes=0-" + (slice - 1))
+            val code = c.responseCode
+            if (code != 200 && code != 206) -1.0 else {
+                val t0 = System.currentTimeMillis()
+                var got = 0L
+                val buf = ByteArray(32 * 1024)
+                c.inputStream.use { i ->
+                    while (got < slice) {
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        got += n
+                        if (System.currentTimeMillis() - t0 > capMs) break
+                    }
+                }
+                val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+                if (got <= 0) -1.0 else got * 1000.0 / ms
+            }
+        } finally { c.disconnect() }
+    } catch (_: Exception) { -1.0 }
+
     private fun alive(url: String, ua: String): Boolean = try {
         val c = URL(url).openConnection() as HttpURLConnection
         try {

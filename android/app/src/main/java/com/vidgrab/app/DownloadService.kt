@@ -1277,11 +1277,16 @@ class DownloadService : Service() {
         // Both streams are probed before a byte is asked for. The read probes one of them (it prefers the audio), and
         // his log shows the video URL it never probed answering 403 from googlevideo: the probe has to cover the exact
         // URL each connection will use, and a refusal here costs one request instead of a failed download.
-        val okV = try { YtFast.aliveFor(v.url, info.ua) } catch (_: Throwable) { false }
-        val okA = try { YtFast.aliveFor(a.url, info.ua) } catch (_: Throwable) { false }
-        DlTiming.mark(job, "fastdl probe v=" + okV + " a=" + okA + " clients=" + YtFast.clientsTried)
-        if (!okV || !okA) {
-            DlTiming.mark(job, "fastdl probe refused: using the extractor's own urls")
+        // The probe measures throughput, not just the status code: a URL can answer 206 and still deliver 0.16 MB/s,
+        // and one of those cost him thirteen minutes. Each stream is judged on its own, because the audio URL in that
+        // same log was twenty times slower than the video one.
+        val floor = 150_000.0
+        val bpsV = try { YtFast.rateOf(v.url, info.ua) } catch (_: Throwable) { -1.0 }
+        val bpsA = try { YtFast.rateOf(a.url, info.ua) } catch (_: Throwable) { -1.0 }
+        DlTiming.mark(job, "fastdl probe v=" + (bpsV / 1000).toInt() + "KB/s a=" + (bpsA / 1000).toInt() +
+            "KB/s floor=" + (floor / 1000).toInt() + "KB/s clients=" + YtFast.clientsTried)
+        if (bpsV < floor || bpsA < floor) {
+            DlTiming.mark(job, "fastdl probe too slow: using the extractor's own urls")
             return extractorFast(job, url, tmpDir)
         }
         DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
