@@ -297,6 +297,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
     /** True while the last poll saw something running, so the file list is reloaded exactly once when it drains. */
     private var wasRunning = false
+    /** True while a pull-to-refresh is running, so a second pull does not stack another scan on top. */
+    private var pullBusy = false
     private var showTrash = false
     // Multi-select: long-press a row to start, tap rows to add or remove.
     private var selecting = false
@@ -1008,6 +1010,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val scroller: ScrollView = if (hub) SwipeScroll(context, dp, { d -> goPage(d) }, { d -> hubHasNeighbor(d) }) { if (pendIdx < pendFiles.size) addMoreRows() }
             else SwipeScroll(context, dp, { }, { false }) { if (pendIdx < pendFiles.size) addMoreRows() }
         listScroller = scroller
+        // Pull to refresh: a real MediaStore rescan and a fresh query, not a redraw of the list already held. A file
+        // downloaded by another app does not appear until the media database is asked again, which is exactly the case
+        // he reported.
+        (scroller as? SwipeScroll)?.onPull = { pullToRefresh() }
         // One scroll for both: the running rows sit above the files, so there is no mode to switch between.
         // A ScrollView takes exactly one direct child, so both go into one column and the column goes into the scroll.
         root.removeView(runningBox)
@@ -1027,6 +1033,33 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     /** Reads the file list off the main thread (the MediaStore query was blocking the UI), then redraws once.
      *  A page that is not on screen only stores the new list; it is drawn when its tab opens (which calls refresh again). */
+    /** One pull: ask the media database to rescan, then query again, and say so while it runs and if it fails. */
+    private fun pullToRefresh() {
+        if (pullBusy) return
+        pullBusy = true
+        val label = context.getString(R.string.lib_refreshing)
+        if (empty.visibility == View.VISIBLE) { empty.text = label; }
+        else { Toast.makeText(context.applicationContext, label, Toast.LENGTH_SHORT).show() }
+        Thread {
+            var failed = false
+            try {
+                android.media.MediaScannerConnection.scanFile(
+                    context.applicationContext, arrayOf(android.os.Environment.getExternalStorageDirectory().absolutePath), null, null)
+                Thread.sleep(400)
+            } catch (_: Throwable) { failed = true }
+            ui.post {
+                pullBusy = false
+                try { refresh() } catch (_: Throwable) { failed = true }
+                if (failed) {
+                    // Never leave the old list looking like a fresh one.
+                    Toast.makeText(context.applicationContext, context.getString(R.string.lib_refresh_failed), Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context.applicationContext, context.getString(R.string.lib_refreshed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.apply { isDaemon = true; name = "pull-refresh"; start() }
+    }
+
     fun refresh() {
         if (!hub) {
             // Entering the Downloads tab opens Running while downloads are active, Completed otherwise.
@@ -3240,6 +3273,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
  *  It only watches the touches, so taps, long presses and vertical scrolling work as before. */
 private class SwipeScroll(context: Context, private val dp: Float, private val onSwipe: (Int) -> Unit,
                           private val canSwipe: (Int) -> Boolean, private val onNearEnd: () -> Unit) : ScrollView(context) {
+    /** Set when a downward drag at the very top should be read as a pull-to-refresh, not a scroll. */
+    private var pullArmed = false
+    /** What a pull asks for: a real rescan and re-query, set by the page that owns this scroller. */
+    var onPull: (() -> Unit)? = null
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         val c = getChildAt(0) ?: return
@@ -3274,9 +3311,14 @@ private class SwipeScroll(context: Context, private val dp: Float, private val o
                     if (canSwipe(d)) parent?.requestDisallowInterceptTouchEvent(true)
                 }
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
+            MotionEvent.ACTION_MOVE -> if (tracking && !pullArmed) {
+                val mdy = ev.y - y0
+                if (scrollY <= 0 && mdy > 56 * dp && Math.abs(ev.x - x0) < 40 * dp) pullArmed = true
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { tracking = false; pullArmed = false }
             MotionEvent.ACTION_UP -> if (tracking) {
                 tracking = false
+                if (pullArmed) { pullArmed = false; post { onPull?.invoke() } }
                 val dx = ev.x - x0
                 val dy = ev.y - y0
                 if (Math.abs(dx) > 72 * dp && Math.abs(dx) > 2 * Math.abs(dy) && ev.eventTime - t0 < 800) dir = if (dx < 0) 1 else -1

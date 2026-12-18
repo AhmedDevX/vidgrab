@@ -108,6 +108,9 @@
     <string name="lib_images">صور</string>
     <string name="lib_other">أخرى</string>
     <string name="lib_empty">لا توجد تحميلات بعد. الملفات التي يحفظها WAGHA تظهر هنا. اضغط للتشغيل أو العرض، واضغط مطولاً للحذف.</string>
+    <string name="lib_refreshing">بيحدّث…</string>
+    <string name="lib_refreshed">تمام، اتحدّث</string>
+    <string name="lib_refresh_failed">تعذر إعادة قراءة ملفات الموبايل</string>
     <string name="lib_cannot_open">لا يوجد تطبيق يفتح هذا الملف</string>
     <string name="lib_delete_title">حذف هذا الملف؟</string>
     <string name="lib_delete">حذف</string>

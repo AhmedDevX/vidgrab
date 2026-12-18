@@ -108,6 +108,9 @@
     <string name="lib_images">Images</string>
     <string name="lib_other">Other</string>
     <string name="lib_empty">No downloads yet. Files saved by WAGHA show up here. Tap to play or view, long-press to delete.</string>
+    <string name="lib_refreshing">Refreshing…</string>
+    <string name="lib_refreshed">Up to date</string>
+    <string name="lib_refresh_failed">Could not rescan the media on the phone</string>
     <string name="lib_cannot_open">No app can open this file</string>
     <string name="lib_delete_title">Delete this file?</string>
     <string name="lib_delete">Delete</string>
