@@ -1144,7 +1144,10 @@ class DownloadService : Service() {
         }
         DlTiming.mark(job, "extractor fast start " + chosen.note)
         val total = chosen.video.size + chosen.audio.size
-        val conns = DlPrefs.fastConns(this)
+        // A ceiling, not the whole budget: sixteen connections from one phone address is what a host answers with
+        // 429/403, and a refused range stops every other slice with it. Eight still saturates a 32 Mbps line (measured
+        // at 4 MB/s aggregate) and leaves the limited fallback room to work when a host starts refusing.
+        val conns = DlPrefs.fastConns(this).coerceAtMost(8)
         val chunk = FastDl.chunkBytes(DlPrefs.fastChunk(this))
         val dir = File(tmpDir, "fast").apply { mkdirs() }
         val done = java.util.concurrent.atomic.AtomicLong(0)
@@ -1336,7 +1339,11 @@ class DownloadService : Service() {
             job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
             if (job.cancelled()) throw FastDl.Fail("cancelled")
             DlTiming.mark(job, "fastdl fell back: " + (bad.message ?: bad.toString()).take(140))
-            return null
+            // The player response's URLs can be refused (googlevideo answers 403 when the n-param is not solved on the
+            // client that produced them). The extractor resolves the same streams for the client that actually works,
+            // with the headers it would send, so the parallel download is tried again on those before one yt-dlp
+            // connection takes the file.
+            return extractorFast(job, url, tmpDir)
         }
         if (job.cancelled()) {
             dir.deleteRecursively()
