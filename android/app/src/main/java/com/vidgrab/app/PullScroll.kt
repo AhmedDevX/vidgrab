@@ -1,6 +1,7 @@
 package com.vidgrab.app
 
 import android.content.Context
+import android.util.AttributeSet
 import android.view.MotionEvent
 import android.widget.ScrollView
 
@@ -11,7 +12,13 @@ import android.widget.ScrollView
  * says it is refreshing, and what happens next is a real rescan and re-query by the page that owns this view, not a
  * redraw of the list it already holds.
  */
-class PullScroll(context: Context) : ScrollView(context) {
+class PullScroll : ScrollView {
+    // The two constructors Android's layout inflater looks up by name. Without the (Context, AttributeSet) one the
+    // inflater throws NoSuchMethodException and the whole layout fails, which closed the app on launch in 1.6.18-test.
+    constructor(context: Context) : super(context)
+    constructor(context: Context, attrs: AttributeSet?) : super(context, attrs)
+    constructor(context: Context, attrs: AttributeSet?, defStyle: Int) : super(context, attrs, defStyle)
+
 
     /** What a pull asks for. Set by the page; a page without one simply scrolls as before. */
     var onPull: (() -> Unit)? = null

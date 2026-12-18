@@ -109,7 +109,8 @@ jobs:
       # and are checked here, so a build that assembles but breaks them fails instead of shipping.
       # PageBuildTest is back in the gate: it builds both Downloads pages inside a real Activity, lays them out at
       # 1080x1920 and reads the view tree, which is the check that would have caught the page that shipped empty in
-      # v1.6.9. It is the one Robolectric class in the gate (it fetches its android-all runtime on first use); the
+      # v1.6.9. LaunchSmokeTest inflates activity_main the way Android does and is the check that would have caught
+      # 1.6.18-test closing on launch (a custom view with no (Context, AttributeSet) constructor). It is the one Robolectric class in the gate (it fetches its android-all runtime on first use); the
       # other Robolectric classes stay out until they are reviewed the same way. It was held out while Maven Central
       # answered the runner with 429; if that comes back, the failure is the host, not the code, and the step says so
       # in the log.
@@ -121,6 +122,7 @@ jobs:
           ./gradlew :app:testReleaseUnitTest \
             --tests "com.vidgrab.app.SpeedMeterTest" \
             --tests "com.vidgrab.app.PageBuildTest" \
+            --tests "com.vidgrab.app.LaunchSmokeTest" \
             --console=plain 2>&1 | tee ../unit-tests.log
           # A gate that silently ran nothing must not read as green: the result files are listed and counted, and the
           # PageBuildTest result has to exist by name.
@@ -128,6 +130,7 @@ jobs:
           ls -l app/build/test-results/testReleaseUnitTest/*.xml
           echo "unit tests executed: $(grep -h -o '<testcase ' app/build/test-results/testReleaseUnitTest/*.xml | wc -l)"
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.PageBuildTest.xml
+          test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.LaunchSmokeTest.xml
 
       - name: Keep the unit test log when they fail
         if: failure()
