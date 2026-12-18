@@ -668,7 +668,11 @@ class DownloadService : Service() {
             job.ytLog.setLength(0)
             var lastUiAt = 0L
             var lastUiPhase = -1
+            // Set once an attempt has a usable format and has started moving bytes. A failure after that point is not
+            // a format problem, and retrying it pays for the whole extraction again (46 s of QuickJS in his log).
+            val gotFormat = java.util.concurrent.atomic.AtomicBoolean(false)
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
+                if (line.contains("Downloading 1 format", true) || line.contains("Destination:", true)) gotFormat.set(true)
                 // The bundled reader only recognises a percentage on a line that carries a real ETA ("ETA 00:12").
                 // An HLS download prints "ETA Unknown" instead, so it reports -1 for the whole run and the bar would
                 // sit at 0.0% while the bytes arrive. Fall back to our own parse of the same line.
@@ -851,6 +855,14 @@ class DownloadService : Service() {
                             }
                             attempts++
                             val room = attempts <= 8
+                            if (gotFormat.get()) {
+                                // A usable format was already chosen and the bytes had started: another extraction cannot
+                                // help, it only repeats the same work. Keep the read it used, so a later attempt in this
+                                // job does not pay for it again, and stop here.
+                                if (infoFile == null && playerFile != null) infoFile = playerFile
+                                DlTiming.mark(job, "no retry: a usable format was already chosen, keeping the read")
+                                throw e
+                            }
                             // A refused or rate limited answer needs a moment before the next ask: retrying in the
                             // same instant spends every player client in a second and the download ends on 403/429.
                             val low = (e.message ?: e.toString()).lowercase()
