@@ -1127,8 +1127,11 @@ class DownloadService : Service() {
      *  no picture to compare and is left to the caller's own flag rather than to a missing height. */
     private fun fastTooLow(info: YtFast.Info, format: String, audioOnly: Boolean): Boolean {
         if (audioOnly) return false
-        val cap = SizeEstimate.maxHeightOf(format)
-        val target = if (cap == null) info.topHeight else minOf(cap, info.topHeight)
+        // Auto (no height asked) has nothing to fall short of. The player read's list is H.264/AAC only, so its best is
+        // below the VP9/AV1 top the extractor could reach, and comparing the two refused the fast path on the default
+        // quality: 76 seconds of extraction before a byte moved, on a setting most people never touch.
+        val cap = SizeEstimate.maxHeightOf(format) ?: return false
+        val target = minOf(cap, info.topHeight)
         val best = info.streams.filter { it.height > 0 }.maxOfOrNull { it.height } ?: 0
         return best in 1 until target
     }
