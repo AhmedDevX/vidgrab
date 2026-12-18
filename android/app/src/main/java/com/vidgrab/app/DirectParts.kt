@@ -23,7 +23,14 @@ object DirectParts {
 
     private fun sizeOf(o: JSONObject): Long {
         val a = o.optLong("filesize", 0L)
-        return if (a > 0) a else o.optLong("filesize_approx", 0L)
+        if (a > 0) return a
+        val b = o.optLong("filesize_approx", 0L)
+        if (b > 0) return b
+        // No size at all: estimate it from the bitrate and the length. Dropping these silently capped the picture at
+        // whatever stream happened to carry a size, which is one way a 1080 pick ends up as 720 with no sign of why.
+        val tbr = o.optLong("tbr", 0L).toDouble().let { if (it > 0) it else o.optDouble("vbr", 0.0) + o.optDouble("abr", 0.0) }
+        val dur = o.optDouble("duration", 0.0)
+        return if (tbr > 0 && dur > 0) (tbr * 1000.0 / 8.0 * dur).toLong() else 0L
     }
 
     /** Null when the extractor gave nothing this can use, and the caller then keeps the normal yt-dlp download. */

@@ -230,8 +230,17 @@ object FastDl {
                 if (code == 416) { f.delete(); return }               // nothing left in this range
                 // A refused link stays refused: asking again only adds requests. Stop the other connections too and
                 // let the caller fall back to yt-dlp, which gets its own fresh link.
-                if (code == 403) { stop?.set(true); throw Fail("HTTP 403") }
-                if (code !in 200..299) throw Fail("HTTP $code")
+                // A refusal says why in its body ("The download client has been asked to..." or a bot check) and in a
+                // couple of headers, so the reason travels up into wagha-timing.txt instead of being guessed at later.
+                if (code == 403 || code !in 200..299) {
+                    val why = try {
+                        val body = c.errorStream?.bufferedReader()?.use { it.readText() }?.replace(Regex("\\s+"), " ")?.take(200) ?: ""
+                        val t = c.getHeaderField("x-goog-hash") ?: ""
+                        (if (body.isNotBlank()) " body=" + body else "") + (if (t.isNotBlank()) " x-goog-hash=" + t else "")
+                    } catch (_: Throwable) { "" }
+                    if (code == 403) { stop?.set(true); throw Fail("HTTP 403" + why) }
+                    throw Fail("HTTP $code" + why)
+                }
                 // 200 for a range request means the server ignored Range: skip forward to our slice.
                 var skip = if (!whole && code == 200) from else 0L
                 c.inputStream.use { i ->

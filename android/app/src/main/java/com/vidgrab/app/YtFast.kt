@@ -201,12 +201,17 @@ object YtFast {
      *  A 206 only proves the URL is alive: his log had one answering 206 and delivering 0.16 MB/s while another URL on
      *  the same video gave 0.36-0.69. This reads up to 256 KB with a 2.5 s cap and returns the rate, or -1 when the URL
      *  does not answer. */
-    fun rateOf(url: String, ua: String, slice: Int = 262_144, capMs: Int = 2500): Double = try {
+    /** Bytes per second from this URL, or -1 when it refuses the request. The headers are the ones the download itself
+     *  sends, so the probe proves what the transfer will get: a probe that asked differently once passed at 3.4 MB/s and
+     *  the first real range request 39 ms later was refused with 403. [from] asks for a slice in the middle of the file
+     *  rather than the start, because a link that only answers for offset 0 is not a link the download can use. */
+    fun rateOf(url: String, ua: String, slice: Int = 262_144, capMs: Int = 2500, from: Long = 0L): Double = try {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 2500; c.readTimeout = 2500
             c.setRequestProperty("User-Agent", ua)
-            c.setRequestProperty("Range", "bytes=0-" + (slice - 1))
+            c.setRequestProperty("Accept-Encoding", "identity")
+            c.setRequestProperty("Range", "bytes=" + from + "-" + (from + slice - 1))
             val code = c.responseCode
             if (code != 200 && code != 206) -1.0 else {
                 val t0 = System.currentTimeMillis()

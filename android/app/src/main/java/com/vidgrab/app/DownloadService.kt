@@ -1207,7 +1207,24 @@ class DownloadService : Service() {
      *  it reports are the totals the progress bar and the smoothed speed use, and any refusal falls back to yt-dlp
      *  with a line in the timing file that says so. */
     private fun extractorFast(job: Job, url: String, tmpDir: File): File? {
-        val chosen = try { DirectParts.read(this, url, job.format, job.audioOnly) } catch (_: Throwable) { null }
+        // The extractor read has no deadline of its own: yt-dlp bounds one socket wait and one retry, and nothing
+        // bounds the sum. On his phone that chain took 26 minutes 24 seconds before a single byte moved. It runs on its
+        // own thread now and is abandoned after 45 seconds, and the job goes on to the plain download, which is what it
+        // would have done anyway. The abandoned process is left to finish on its own; the thread is a daemon.
+        DlTiming.mark(job, "extractor read start -f=" + job.format)
+        val readAt = System.currentTimeMillis()
+        val holder = java.util.concurrent.atomic.AtomicReference<DirectParts.Chosen?>(null)
+        val reader = Thread { holder.set(try { DirectParts.read(this, url, job.format, job.audioOnly) } catch (_: Throwable) { null }) }
+        reader.isDaemon = true
+        reader.start()
+        try { reader.join(45_000) } catch (_: InterruptedException) { }
+        if (reader.isAlive) {
+            DlTiming.mark(job, "extractor read gave up after " + (System.currentTimeMillis() - readAt) + "ms: going to the plain download")
+            reader.interrupt()
+            return null
+        }
+        val chosen = holder.get()
+        DlTiming.mark(job, "extractor read done ms=" + (System.currentTimeMillis() - readAt))
         if (chosen == null) {
             DlTiming.mark(job, "extractor fast: no direct url")
             return null
@@ -1318,8 +1335,11 @@ class DownloadService : Service() {
         // and one of those cost him thirteen minutes. Each stream is judged on its own, because the audio URL in that
         // same log was twenty times slower than the video one.
         val floor = 150_000.0
-        val bpsV = try { YtFast.rateOf(v.url, info.ua) } catch (_: Throwable) { -1.0 }
-        val bpsA = try { YtFast.rateOf(a.url, info.ua) } catch (_: Throwable) { -1.0 }
+        // Probe where the transfer will actually work: a slice in the middle of each file, not only at its start.
+        val midV = if (v.size > 1_048_576) v.size / 2 else 0L
+        val midA = if (a.size > 1_048_576) a.size / 2 else 0L
+        val bpsV = try { YtFast.rateOf(v.url, info.ua, from = midV) } catch (_: Throwable) { -1.0 }
+        val bpsA = try { YtFast.rateOf(a.url, info.ua, from = midA) } catch (_: Throwable) { -1.0 }
         DlTiming.mark(job, "fastdl probe v=" + (bpsV / 1000).toInt() + "KB/s a=" + (bpsA / 1000).toInt() +
             "KB/s floor=" + (floor / 1000).toInt() + "KB/s clients=" + YtFast.clientsTried)
         if (bpsV < floor || bpsA < floor) {
@@ -1421,13 +1441,22 @@ class DownloadService : Service() {
         val bad = failure.get()
         if (bad != null) {
             dir.deleteRecursively()
+            // The size and the progress belong to one decision per job: this stream is abandoned, so its size is not
+            // left on screen for the next one to contradict (his log showed ~400 MB and then ~800 MB for one job).
             job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
+            job.totalBytes = 0L; job.doneBytes = 0L
             if (job.cancelled()) throw FastDl.Fail("cancelled")
-            DlTiming.mark(job, "fastdl fell back: " + (bad.message ?: bad.toString()).take(140))
-            // The player response's URLs can be refused (googlevideo answers 403 when the n-param is not solved on the
-            // client that produced them). The extractor resolves the same streams for the client that actually works,
-            // with the headers it would send, so the parallel download is tried again on those before one yt-dlp
-            // connection takes the file.
+            val why = (bad.message ?: bad.toString()).take(200)
+            DlTiming.mark(job, "fastdl fell back: " + why)
+            // A refused URL is not resolved a second time. googlevideo answers 403 when the n-param was not solved on
+            // the client that produced the link, and the plain download resolves the link itself and starts streaming;
+            // a second resolve in front of it only adds waiting, which on his phone was 26 minutes. Anything else (a
+            // slice that died mid-flight, a join that failed) still gets the extractor's own URLs, which is where the
+            // parallel path usually wins.
+            if (why.contains("HTTP 403")) {
+                DlTiming.mark(job, "fastdl refused: straight to the plain download, no second resolve")
+                return null
+            }
             return extractorFast(job, url, tmpDir)
         }
         if (job.cancelled()) {
