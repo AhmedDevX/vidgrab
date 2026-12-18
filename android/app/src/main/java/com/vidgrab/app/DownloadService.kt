@@ -1155,8 +1155,13 @@ class DownloadService : Service() {
         val audio = audioAll.filter { !it.isAutoDub }.ifEmpty { audioAll }
         val ids = Regex("(?:^|[^0-9])(\\d{2,3})\\+").findAll(format).map { it.groupValues[1].toInt() }.toSet()
         val cap = Regex("height\\s*<=?\\s*(\\d{3,4})").find(format)?.groupValues?.get(1)?.toIntOrNull()
-        val v = video.filter { it.itag in ids }.maxByOrNull { it.height }
-            ?: video.filter { cap == null || it.height <= cap }.maxByOrNull { it.height }
+        // Tallest first, then the highest bitrate, then the higher frame rate. YouTube offers more than one stream at
+        // the same height (a 1080 at a low bitrate and a 1080 at a high one), and maxByOrNull on height alone kept
+        // whichever came first in the player's list, which is not necessarily the better picture. The bytes are copied,
+        // never re-encoded, so the bitrate that is picked is the quality that arrives.
+        val best = compareBy<YtFast.Stream>({ it.height }, { it.bitrateKbps }, { it.fps })
+        val v = video.filter { it.itag in ids }.maxWithOrNull(best)
+            ?: video.filter { cap == null || it.height <= cap }.maxWithOrNull(best)
         val want = java.util.Locale.getDefault().language
         val a = audio.filter { it.trackName.contains("original", true) }.maxByOrNull { it.bitrateKbps }
             ?: audio.filter { it.lang.equals(want, true) }.maxByOrNull { it.bitrateKbps }
