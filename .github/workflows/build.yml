@@ -338,6 +338,63 @@ jobs:
           done
           gh release upload "$GITHUB_REF_NAME" ./*.apk.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
+  # The test that would have caught 1.6.18-test: a green build whose APK closed on launch. It boots a real Android
+  # image, installs the APK this run built, launches the activity and fails on a crash in the first seconds or a FATAL
+  # EXCEPTION from the app in logcat. It is deliberately not a dependency of the release job: a red emulator run must
+  # stop a build being called verified, not block a release that is already out.
+  launch-smoke:
+    name: Launch on an emulator
+    needs: [android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The runner has /dev/kvm; this makes it usable by the emulator's user.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Take the APK this run built
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apks
+          path: apks
+
+      - name: Boot, install, launch, and fail on a crash
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            set -e
+            adb install -r apks/*phone-64bit.apk
+            adb logcat -c
+            adb shell am start -W -n com.vidgrab.app/.MainActivity || true
+            sleep 25
+            PID="$(adb shell pidof com.vidgrab.app | tr -d '\r' || true)"
+            if [ -z "$PID" ]; then
+              echo "::error::the app process is not running 25 seconds after launch"
+              adb logcat -d -v brief | tail -300
+              exit 1
+            fi
+            if adb logcat -d | grep -E "FATAL EXCEPTION|E AndroidRuntime.*com\.vidgrab\.app"; then
+              echo "::error::a crash from com.vidgrab.app appeared in logcat"
+              adb logcat -d -v brief | tail -300
+              exit 1
+            fi
+            echo "app is alive after launch, pid $PID"
+            adb shell dumpsys activity activities | grep -i "mResumedActivity" || true
+
   # Update deltas: a phone on an earlier version downloads a small patch instead of the whole APK.
   # A failure here must never take down a release that is already published, so the job continues on error.
   deltas:
