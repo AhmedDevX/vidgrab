@@ -37,6 +37,27 @@ class YouTubePage(
 ) {
     val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val web = WebView(context)
+
+    init {
+        // Pull down at the top of the YouTube tab and the page reloads: on a web page that is the honest equivalent of
+        // a rescan. Returning false keeps YouTube's own scrolling and gestures untouched.
+        web.setOnTouchListener(object : android.view.View.OnTouchListener {
+            private var y0 = 0f
+            private var x0 = 0f
+            private var armed = false
+            override fun onTouch(v: android.view.View, e: android.view.MotionEvent): Boolean {
+                val dp = context.resources.displayMetrics.density
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> { y0 = e.y; x0 = e.x; armed = false }
+                    android.view.MotionEvent.ACTION_MOVE -> if (!armed && web.scrollY <= 0 &&
+                        e.y - y0 > 56 * dp && kotlin.math.abs(e.x - x0) < 40 * dp) armed = true
+                    android.view.MotionEvent.ACTION_UP -> if (armed) { armed = false; web.post { try { web.reload() } catch (_: Throwable) {} } }
+                    android.view.MotionEvent.ACTION_CANCEL -> armed = false
+                }
+                return false
+            }
+        })
+    }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
     private val floatBtn = LinearLayout(context)
     private val homeTab = TextView(context)
