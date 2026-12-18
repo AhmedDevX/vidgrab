@@ -51,6 +51,10 @@ object FastDl {
 
     class Fail(message: String) : Exception(message)
 
+    /** The site refused this way of asking on most of the connections. Different from a stall: the link itself is
+     *  refused, so asking it another way is not worth the seconds it costs. */
+    class Refused(message: String) : Exception(message)
+
     /** "10M" -> 10485760, "512K" -> 524288. 0 when the value is not a size. */
     fun chunkBytes(v: String): Long {
         val m = Regex("^(\\d+)([KMG]?)$").find(v.trim().uppercase()) ?: return 0
@@ -143,6 +147,11 @@ object FastDl {
             else -> defaultSlice(total)
         }
         val claim = AtomicLong(0)
+        // A refusal on one connection is not the end of the attempt: the site refuses some requests and serves others,
+        // and killing all of them on the first refusal is what turned a partly refused link into a dead download. The
+        // attempt fails when a majority of the connections have been refused, or when the bytes do not add up.
+        val refused = java.util.concurrent.atomic.AtomicInteger(0)
+        val majority = (w + 1) / 2
         val bad = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         // Bytes actually written. The file is pre-sized so positional writes can land anywhere, so its length is not
         // evidence of a finished transfer: a job that wrote nothing would still read as the full size.
@@ -183,8 +192,14 @@ object FastDl {
                         }
                     }
                     if (!ok) {
-                        bad.compareAndSet(null, last ?: Fail("slice at $at failed"))
-                        stop.set(true)
+                        val n = refused.incrementAndGet()
+                        if (n >= majority) {
+                            bad.compareAndSet(null, Refused((last?.message ?: "slice at $at failed")))
+                            stop.set(true)
+                        } else {
+                            // This connection is done, the others keep pulling the slices that are left.
+                            onRetry("connection refused ($n of $majority)", 0L, 0)
+                        }
                         return@Thread
                     }
                     onSlice((at / slice).toInt(), System.currentTimeMillis() - t0)
@@ -217,7 +232,7 @@ object FastDl {
         }
         bad.get()?.let {
             out.delete()
-            throw Fail(it.message ?: it.toString())
+            throw if (it is Refused) Refused(it.message ?: "refused") else Fail(it.message ?: it.toString())
         }
         if (written.get() != total) throw Fail("wrote ${written.get()} of $total bytes")
         return out

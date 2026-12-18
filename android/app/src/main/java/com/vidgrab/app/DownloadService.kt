@@ -1386,9 +1386,12 @@ class DownloadService : Service() {
         fun urlNote(tag: String, u: String) {
             try {
                 val uri = android.net.Uri.parse(u)
+                // Parameter NAMES only, never values: which parameters a working link carries and a refused one does
+                // not is the difference that explains a 403, and the values are the signature.
+                val names = (uri.queryParameterNames ?: emptySet<String>()).sorted().joinToString(",")
                 DlTiming.mark(job, "fastdl url $tag host=" + (uri.host ?: "?") +
                     " n=" + (uri.getQueryParameter("n")?.length ?: 0) +
-                    " params=" + (uri.queryParameterNames?.size ?: 0))
+                    " params=" + (uri.queryParameterNames?.size ?: 0) + " names=" + names.take(300))
             } catch (_: Throwable) {}
         }
         urlNote("v", v.url)
@@ -1476,6 +1479,14 @@ class DownloadService : Service() {
         }
         var ladderErr: Throwable? = attempt(FastDl.Mode.RANGED_HEADER)
         var rung = 1
+        // The ladder was written for a stall: bytes moved, then nothing for 20 s, so the way of asking is wrong and the
+        // next one may work. When the very first asks are refused before a single slice completes, the link itself is
+        // refused and walking five ways of asking the same URL only spends seconds and re-asks a refused link. Straight
+        // to the plain download, which is the path that works on a link like that.
+        if (ladderErr is FastDl.Refused) {
+            DlTiming.mark(job, "fastdl refused before any slice: skipping the ladder, straight to the plain download")
+            rung = FastDl.Mode.values().size
+        }
         while (ladderErr != null && !job.cancelled() && rung < FastDl.Mode.values().size) {
             val mode = FastDl.Mode.values()[rung]
             DlTiming.mark(job, "fastdl mode " + FastDl.Mode.RANGED_HEADER.name + " refused: " +
