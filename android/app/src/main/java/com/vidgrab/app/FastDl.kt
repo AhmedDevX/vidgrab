@@ -282,7 +282,12 @@ object FastDl {
 
     /** Joins [video] and [audio] into [out] without re-encoding: the samples are copied as they are.
      *  False when the files are not MP4 tracks this can copy, and then nothing is left behind. */
-    fun mux(video: File, audio: File, out: File): Boolean {
+    /** The same copy, written straight into the destination descriptor: no third pass over the finished file. */
+    fun muxTo(video: File, audio: File, fd: java.io.FileDescriptor): Boolean = muxInto(video, audio, fd, null)
+
+    fun mux(video: File, audio: File, out: File): Boolean = muxInto(video, audio, null, out)
+
+    private fun muxInto(video: File, audio: File, fd: java.io.FileDescriptor?, out: File?): Boolean {
         var muxer: MediaMuxer? = null
         var ve: MediaExtractor? = null
         var ae: MediaExtractor? = null
@@ -294,8 +299,9 @@ object FastDl {
             val vt = track(ve, "video/")
             val at = track(ae, "audio/")
             if (vt < 0 || at < 0) return false
-            out.delete()
-            muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            out?.delete()
+            muxer = if (fd != null) MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                else MediaMuxer(out!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val vo = muxer.addTrack(ve.getTrackFormat(vt))
             val ao = muxer.addTrack(ae.getTrackFormat(at))
             muxer.start()
@@ -305,7 +311,7 @@ object FastDl {
             started = false
             muxer.release()
             muxer = null
-            done = out.length() > 0
+            done = fd != null || out!!.length() > 0
             return done
         } catch (_: Throwable) {
             return false
@@ -315,7 +321,7 @@ object FastDl {
             try { ve?.release() } catch (_: Throwable) {}
             try { ae?.release() } catch (_: Throwable) {}
             // A mux that did not finish must not leave a half-written MP4 where the next attempt would find it.
-            if (!done) out.delete()
+            if (!done) out?.delete()
         }
     }
 

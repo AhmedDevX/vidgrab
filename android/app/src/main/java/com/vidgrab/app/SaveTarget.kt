@@ -60,6 +60,15 @@ object SaveTarget {
         return Out(uri, os, false, ctx, values)
     }
 
+    /** A writable descriptor on the same destination [open] would use, for a writer that needs a descriptor rather
+     *  than a stream (MediaMuxer). Null when the platform refuses one, and the caller then copies as before. */
+    fun openFd(ctx: Context, name: String, mime: String): Pair<android.os.ParcelFileDescriptor, Out>? {
+        val out = try { open(ctx, name, mime) } catch (_: Throwable) { return null }
+        val pfd = try { ctx.contentResolver.openFileDescriptor(out.uri, "rw") } catch (_: Throwable) { null }
+        if (pfd == null) { try { out.stream.close() } catch (_: Throwable) {}; try { out.abort() } catch (_: Throwable) {}; return null }
+        return pfd to out
+    }
+
     /** The files directly inside the picked folder, for the Downloads page. */
     fun listTree(ctx: Context, tree: Uri): List<LibItem> {
         val out = mutableListOf<LibItem>()
