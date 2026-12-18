@@ -7,6 +7,7 @@ Short summaries of each version, taken from the repository history. Versions bet
 - Remove from list is where it was looked for. It was only reachable by holding a file and using the selection bar; it is now in the file's own three-dot menu, next to Rename and Share. It removes the file from this list only, keyed on name and size, and the bar at the top of the list puts it back for a few seconds. The file itself is never touched.
 - Clear the list actually clears the list. It used to clear the failed and cancelled rows and leave every finished file in place, so the list never emptied. It now clears the finished files from the list as well, with the same line saying the files stay on the phone, and the same undo bar.
 - A waiting download shows its place in the queue, like "1 of 3", instead of only the word Queue. The position comes from the service's own pending queue, so it counts down as the ones ahead finish.
+- Hidden files have a way back. Hiding was the only way to empty the list and the undo bar lasts six seconds, so a file hidden yesterday could never be found again. The filter sheet now lists the hidden files by name with their count, and one button brings them all back.
 - The Downloads page is one list with no leftover pill row. The old Running/Completed pills were built and then hidden, which left their state in the page; they are not built at all now. Running downloads sit above the files in the same scroller.
 
 ## v1.6.13

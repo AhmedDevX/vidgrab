@@ -1464,6 +1464,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             sortBtns += Triple(bt, so, r1 to r2)
             body.addView(bt, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
         }
+        // The way back for Remove from list and Clear the list. Without this a hidden file could never be found again:
+        // the undo bar lasts six seconds and nothing else lists what was hidden. The count and the names show here.
+        if (hiddenKeys.isNotEmpty()) {
+            val names = items.filter { keyOf(it) in hiddenKeys }.map { it.name }.ifEmpty { hiddenKeys.map { it.substringBefore("|") } }
+            body.addView(View(context), LinearLayout.LayoutParams(-1, (10 * dp).toInt()))
+            body.addView(TextView(context).apply {
+                text = context.getString(R.string.lib_show_hidden, names.size)
+                textSize = 14f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(context))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+            if (names.isNotEmpty()) body.addView(TextView(context).apply {
+                text = names.take(6).joinToString("\n") +
+                    (if (names.size > 6) "\n" + context.getString(R.string.lib_show_hidden_more, names.size - 6) else "")
+                textSize = 12f; setTextColor(Ui.subText(context))
+                setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+            }, LinearLayout.LayoutParams(-1, -2))
+            body.addView(pill(context.getString(R.string.lib_show_hidden_back), true).apply {
+                setOnClickListener {
+                    hiddenKeys.clear(); saveHidden()
+                    parts.dialog.dismiss(); render()
+                    Toast.makeText(context.applicationContext, context.getString(R.string.lib_hidden_restored), Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (4 * dp).toInt() })
+        }
         // Clear the list in one action. It clears the rows this tab keeps for downloads that ended (failed and
         // cancelled ones, and any note rows), and it says plainly that the files themselves are not touched.
         if (EndedJobs.all().isNotEmpty() || (!showTrash && shownNow.isNotEmpty())) {
