@@ -778,7 +778,11 @@ class DownloadService : Service() {
                         .apply { try { writeText(YtFast.infoJson(fresh)) } catch (_: Throwable) { } }
                     DlTiming.mark(job, "fast read used: v=" + fresh.topHeight + "p client=" + fresh.client)
                 } else {
-                    DlTiming.mark(job, "fast read failed: " + YtFast.lastNote.ifBlank { "no note" })
+                    // "not a YouTube link" is a skip, not a failure: this reader only knows YouTube, and a link from
+                    // anywhere else goes straight to the extractor by design.
+                    DlTiming.mark(job, if (YtFast.lastNote == "not a YouTube link")
+                        "fast read: not a YouTube link, the fast path does not apply"
+                    else "fast read failed: " + YtFast.lastNote.ifBlank { "no reason given" })
                 }
             }
             var infoFile: File? = playerFile ?: InfoCache.fresh(this, url, fastPref) ?: InfoCache.fresh(this, url, !fastPref)

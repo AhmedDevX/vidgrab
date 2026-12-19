@@ -258,7 +258,10 @@ object YtFast {
     @Volatile var lastNote = ""
 
     fun info(url: String, force: Boolean = false): Info? {
-        val id = videoId(url) ?: return null
+        // A link this reader cannot handle at all. Say so: leaving the field alone made the caller print whatever the
+        // previous read had left there, which was either "no note" (reads like a failure) or a reason from a different
+        // video (reads like a lie).
+        val id = videoId(url) ?: run { lastNote = "not a YouTube link"; return null }
         if (!force) cached(url)?.let { return it }
         lastNote = ""
         var lastNote = ""

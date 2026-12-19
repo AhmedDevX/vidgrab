@@ -404,6 +404,9 @@ class MainActivity : AppCompatActivity() {
         // A reminder that was never armed (a phone restart without the boot broadcast, a force stop, an update) is put
         // back here; this does nothing when a future alarm is already set.
         try { DhikrReminder.ensureArmed(this) } catch (_: Throwable) { }
+        // If the exact-alarm access is missing, the system dialog opens here rather than never: a background arm cannot
+        // open one, so the app asks the next time it is in front of him.
+        try { DhikrReminder.maybeAskExact(this) } catch (_: Throwable) { }
         // 1.5.74: a normal download is the video or the song only, with no subtitles. The old defaults had them on,
         // so they are switched off once here; Settings > Subtitles turns them back on, and any saved video can get
         // its subtitles later from the player or its file menu without downloading the video again.

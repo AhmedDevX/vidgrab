@@ -37,6 +37,8 @@ object DhikrReminder {
     private const val VOICE_CHANNEL = "dhikr_voice_1"
     private const val VOICE_RAW = "salawat"
     private const val REQ = 7107
+    /** When the exact-alarm access was last asked for, so a lost permission is asked about again without nagging. */
+    private const val KEY_ASKED = "exact_asked_at"
     /** The backstop's own alarm: a slow, inexact tick that puts a stalled reminder back on its feet. */
     private const val REQ_BACKSTOP = 7108
     private const val KEY_NEXT = "next_at"
@@ -186,18 +188,63 @@ object DhikrReminder {
         val at = System.currentTimeMillis() + minutes(ctx) * 60_000L
         val pi = pending(ctx)
         val exact = exactAllowed(ctx)
+        // What actually happened, not what was intended: the log said "exact" for hours after the permission had been
+        // taken away, because it reported the decision instead of the call.
+        var armed = if (exact) "exact" else "inexact: exact-alarm access is not allowed"
         try {
-            if (Build.VERSION.SDK_INT >= 31 && exact)
+            if (Build.VERSION.SDK_INT >= 31 && exact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-            else
+                armed = "exact"
+            } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        } catch (_: Throwable) {
-            try { am.set(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Throwable) { }
+                if (Build.VERSION.SDK_INT < 31) armed = "inexact: this Android has no exact-alarm switch"
+            }
+        } catch (t: Throwable) {
+            armed = "inexact: the exact call failed (" + (t.message ?: t.javaClass.simpleName) + ")"
+            try { am.set(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Throwable) { armed = "not armed at all" }
         }
         p(ctx).edit().putLong(KEY_NEXT, at).apply()
         armBackstop(ctx)
-        log(ctx, "armed for " + stamp(at) + " (" + minutes(ctx) + " min, " +
-            (if (exact) "exact" else "inexact: no exact-alarm permission") + ")")
+        log(ctx, "armed for " + stamp(at) + " (" + minutes(ctx) + " min, " + armed + ")")
+        // Ask again rather than arm silently and let him find out from a late reminder. From a screen this opens the
+        // system dialog at once; from a background arm it waits for the next time the app is open, because Android
+        // does not let a background app open one.
+        if (!exact) maybeAskExact(ctx)
+    }
+
+    /** Ask for the exact-alarm access at most once every twelve hours. A background arm cannot open a screen, so this
+     *  is called again the next time the app is in front of him; the reminder itself keeps working meanwhile. */
+    fun maybeAskExact(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 31 || exactAllowed(ctx)) return
+        val prefs = p(ctx)
+        val last = prefs.getLong(KEY_ASKED, 0L)
+        if (System.currentTimeMillis() - last < 12 * 60 * 60 * 1000L) return
+        prefs.edit().putLong(KEY_ASKED, System.currentTimeMillis()).apply()
+        if (ctx is android.app.Activity) askExact(ctx) else log(ctx, "exact-alarm access is missing: will ask next time the app is open")
+    }
+
+    /** True when the phone has been told not to stop WAGHA in the background. False means it may, and a reminder can
+     *  then be held back for hours; nothing inside the app can prevent that. */
+    fun ignoringBattery(ctx: Context): Boolean = try {
+        (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .isIgnoringBatteryOptimizations(ctx.packageName)
+    } catch (_: Throwable) { false }
+
+    /** Open the system dialog that asks for the battery-optimisation exemption. Only he can grant it. */
+    fun askBattery(ctx: Context) {
+        if (ignoringBattery(ctx)) return
+        val newTask = if (ctx is android.app.Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK
+        try {
+            ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:" + ctx.packageName)).addFlags(newTask))
+            log(ctx, "asked the system for the battery-optimisation exemption")
+        } catch (_: Throwable) {
+            try {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    .addFlags(newTask))
+                log(ctx, "opened the battery-optimisation list")
+            } catch (_: Throwable) { log(ctx, "could not open the battery screen") }
+        }
     }
 
     /** Put the reminder back only when nothing is armed or the armed time has already passed. The backstop calls this,

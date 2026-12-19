@@ -1329,4 +1329,10 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="dl_silent_note">Saved without sound: the audio stream of this link could not be fetched.</string>
     <string name="dl_lower_quality">saved at %1$dP instead of %2$dP</string>
     <string name="refresh_pill">Refresh this page</string>
+    <string name="dhikr_battery">Battery</string>
+    <string name="dhikr_battery_on">Allowed</string>
+    <string name="dhikr_battery_off">Not allowed</string>
+    <string name="dhikr_battery_hint">Without this the phone can stop WAGHA and hold a reminder back for hours. On Honor: Settings, Battery, App launch, WAGHA, manage manually, and leave all three switches on.</string>
+    <string name="wn_1636_1">Reminders now fire on time without asking for a permission you can lose: the exact-alarm access comes with the install. If the phone ever takes it away, WAGHA re-arms the moment it happens and says so in the log. Reminders also has a Battery row: allow it, and the phone stops holding the reminder back. On Honor the note under it says where the app-launch setting is, because that one has to be turned on by hand.</string>
+    <string name="wn_1636_2">A link that is not from YouTube is no longer logged as a failed fast read. It says the fast path does not apply, so the timing file tells the truth about what was tried.</string>
 </resources>

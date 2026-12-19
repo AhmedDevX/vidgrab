@@ -25,7 +25,7 @@ android {
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
         versionCode = (project.findProperty("vidgrabVersionCode") as String?)
-            ?.toIntOrNull() ?: 10635
+            ?.toIntOrNull() ?: 10636
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
             ?.removePrefix("v") ?: "1.6.35-test"

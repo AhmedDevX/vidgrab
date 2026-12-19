@@ -10,7 +10,17 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Alarms and reminders. USE_EXACT_ALARM, not SCHEDULE_EXACT_ALARM: the latter is granted by the user, can be
+         revoked at any time, and its revocation stops the app and cancels every exact alarm it had (the two-hour holes
+         in the 1.6.35 dhikr log). USE_EXACT_ALARM is granted at install and cannot be revoked, which is what a
+         reminder that must arrive on time needs.
+         Note for a future reader: Google Play restricts USE_EXACT_ALARM to alarm-clock and calendar apps. That does
+         not apply to these sideloaded builds, but if WAGHA ever ships on Play this line has to be revisited, either
+         with a policy case for a reminder app or by going back to SCHEDULE_EXACT_ALARM plus an in-app grant flow. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Asks once for the battery-optimisation exemption: on this phone the power manager stops apps outright, which
+         cancels their alarms, and nothing inside an app can survive that. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -69,6 +79,14 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".DhikrBackstopReceiver" android:exported="false" />
+        <!-- The system says when the exact-alarm access is granted or taken away. Without this the app only finds out at
+             its next arm, which is how the log went from "exact" to "inexact" in the middle of a day with no line
+             saying why. -->
+        <receiver android:name=".DhikrExactReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".TasbihWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tasbih_info" />

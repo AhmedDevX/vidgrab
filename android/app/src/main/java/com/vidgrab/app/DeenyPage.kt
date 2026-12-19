@@ -109,6 +109,7 @@ class DeenyPage(
         val kindValue = TextView(ctx)
         val lookValue = TextView(ctx)
         val exactValue = TextView(ctx)
+        val batteryValue = TextView(ctx)
         fun refreshValues() {
             onValue.text = ctx.getString(if (p.getBoolean(DhikrReminder.KEY_ON, false)) R.string.dhikr_on else R.string.dhikr_off)
             minValue.text = ctx.getString(R.string.dhikr_minutes_value, DhikrReminder.minutes(ctx))
@@ -120,6 +121,7 @@ class DeenyPage(
             })
             lookValue.text = ctx.getString(if (DhikrReminder.card(ctx)) R.string.dhikr_look_card else R.string.dhikr_look_banner)
             exactValue.text = ctx.getString(if (DhikrReminder.exactAllowed(ctx)) R.string.dhikr_exact_on else R.string.dhikr_exact_off)
+            batteryValue.text = ctx.getString(if (DhikrReminder.ignoringBattery(ctx)) R.string.dhikr_battery_on else R.string.dhikr_battery_off)
         }
         fun line(label: String, value: TextView, go: () -> Unit) {
             val row = LinearLayout(ctx).apply {
@@ -145,6 +147,13 @@ class DeenyPage(
         // Whether the phone lets the reminder be on time, and the way to allow it. Without this the permission was
         // asked for by nobody and the reminder fell back to an inexact alarm with no sign of why.
         line(ctx.getString(R.string.dhikr_exact), exactValue) { DhikrReminder.askExact(ctx) }
+        // The other half of the same problem: an exact alarm still does not ring if the phone has stopped the app. The
+        // row is the switch he can flip; the line under it is the part Android cannot do for him on this phone.
+        line(ctx.getString(R.string.dhikr_battery), batteryValue) { DhikrReminder.askBattery(ctx) }
+        col.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.dhikr_battery_hint); textSize = 12f
+            setTextColor(Ui.secondaryText(ctx)); setPadding(px(4), px(8), px(4), 0)
+        })
         line(ctx.getString(R.string.dhikr_interval), minValue) {
             val list = DhikrReminder.INTERVALS
             val i = list.indexOf(DhikrReminder.minutes(ctx)).coerceAtLeast(0)
