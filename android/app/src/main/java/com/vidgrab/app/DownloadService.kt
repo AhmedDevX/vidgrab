@@ -1171,7 +1171,7 @@ class DownloadService : Service() {
         return best in 1 until target
     }
 
-    private fun pickStreams(info: YtFast.Info, format: String): Pair<YtFast.Stream, YtFast.Stream>? {
+    private fun pickStreams(info: YtFast.Info, format: String, job: Job? = null): Pair<YtFast.Stream, YtFast.Stream>? {
         val video = info.streams.filter { it.height > 0 && it.size > 0 }
         val audioAll = info.streams.filter { it.height <= 0 && it.size > 0 }
         // A video can carry more than one audio track: YouTube adds automatic dubs of the original. The download
@@ -1185,8 +1185,19 @@ class DownloadService : Service() {
         // whichever came first in the player's list, which is not necessarily the better picture. The bytes are copied,
         // never re-encoded, so the bitrate that is picked is the quality that arrives.
         val best = compareBy<YtFast.Stream>({ it.height }, { it.bitrateKbps }, { it.fps })
+        // What the read actually offers, so a list that is missing the asked height can be seen instead of guessed at.
+        job?.let { j -> DlTiming.mark(j, "fastdl read video=" + video.joinToString(",") { it.itag.toString() + "@" + it.height + "p/" + (it.size / 1048576) + "MB" }.take(240) +
+            " cap=" + (cap?.toString() ?: "-") + " top=" + info.topHeight) }
         val v = video.filter { it.itag in ids }.maxWithOrNull(best)
             ?: video.filter { cap == null || it.height <= cap }.maxWithOrNull(best)
+        // Never quietly deliver a lower picture than the one that was asked for. A list that stops below the asked
+        // height while the same read says the video has more is an incomplete list: the choice goes to the extractor,
+        // which can fetch the real format, instead of this path saving a 360p file for a 720p request.
+        if (v != null && cap != null && v.height < cap && info.topHeight > v.height) {
+            job?.let { j -> DlTiming.mark(j, "fastdl read stops at " + v.height + "p, the video has " + info.topHeight + "p: leaving the choice to the extractor") }
+            return null
+        }
+        if (v != null && cap != null && v.height < cap) job?.let { j -> DlTiming.mark(j, "fastdl video tops at " + v.height + "p, asked " + cap + "p") }
         val want = java.util.Locale.getDefault().language
         val a = audio.filter { it.trackName.contains("original", true) }.maxByOrNull { it.bitrateKbps }
             ?: audio.filter { it.lang.equals(want, true) }.maxByOrNull { it.bitrateKbps }
@@ -1341,7 +1352,7 @@ class DownloadService : Service() {
             // range downloader move the bytes instead of handing the whole file to one yt-dlp connection.
             return extractorFast(job, url, tmpDir)
         }
-        val pair = pickStreams(info, job.format)
+        val pair = pickStreams(info, job.format, job)
         if (pair == null) {
             DlTiming.mark(job, "fastdl no-stream -f=" + job.format)
             return null

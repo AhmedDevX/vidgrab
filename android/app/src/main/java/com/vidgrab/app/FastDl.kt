@@ -472,10 +472,13 @@ object FastDl {
                 var n = 0L
                 var last = 0L
                 val buf = java.nio.ByteBuffer.allocateDirect(1 shl 20)
+                // The same stop condition the merge uses: readSampleData going below zero. advance() returning false
+                // is not the end of the data on these files (it said 2,557 s of 6,785 s of audio while the merge read
+                // all of it), so it must not end the scan.
                 while (true) {
                     if (ex.readSampleData(buf, 0) < 0) break
                     n++; last = ex.sampleTime
-                    if (!ex.advance()) break
+                    ex.advance()
                 }
                 n.toString() + " samples to " + (last / 1000) + "ms of " + (dur / 1000) + "ms"
             }
