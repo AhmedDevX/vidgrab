@@ -511,7 +511,9 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
-                                    <string name="wn_1628_1">The timing log now records the shape of each downloaded part and where its own track ends, so a slow or broken merge can be diagnosed from the log alone.</string>
+                                        <string name="wn_1629_1">Refresh is back and it is visible: a round refresh control at the top of every page re-scans the phone and reloads what the page shows.</string>
+    <string name="wn_1629_2">Pulling down at the top of a page still refreshes it where the page supports the gesture.</string>
+<string name="wn_1628_1">The timing log now records the shape of each downloaded part and where its own track ends, so a slow or broken merge can be diagnosed from the log alone.</string>
 <string name="wn_1627_1">A download never quietly comes out at a lower quality than the one you picked: if the link cannot give that quality, the app gets it another way instead of saving something smaller.</string>
 <string name="wn_1626_1">The merge now counts what it copies: if a track ends early or the joined file comes out smaller than the parts, the file is rejected instead of saved.</string>
     <string name="wn_1626_2">That check runs before anything reaches the phone, so a joined file that is missing its sound is never kept.</string>
@@ -1314,4 +1316,5 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="wn_1565_1">If a video cannot play in the player, WAGHA now offers Watch in WAGHA: the same video opens in the app\'s own YouTube tab, inside the app. Open on YouTube stays as the last option.</string>
     <string name="dl_silent_note">Saved without sound: the audio stream of this link could not be fetched.</string>
     <string name="dl_lower_quality">saved at %1$dP instead of %2$dP</string>
+    <string name="refresh_pill">Refresh this page</string>
 </resources>

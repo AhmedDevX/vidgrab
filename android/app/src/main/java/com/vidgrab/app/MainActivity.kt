@@ -501,6 +501,7 @@ class MainActivity : AppCompatActivity() {
         buildSubtitleRow()
         // Settings: a pull re-reads the app's own state and redraws the values it shows, so a setting changed elsewhere
         // (a permission, a folder, a lock state) is reflected without leaving the tab.
+        findViewById<View>(R.id.refreshPill)?.setOnClickListener { refreshCurrentPage() }
         (findViewById<View>(R.id.pageSettings) as? PullScroll)?.onPull = {
             runOnUiThread {
                 try {
@@ -873,6 +874,18 @@ class MainActivity : AppCompatActivity() {
 
     /** Refreshes the Downloads list and the Player tab (they show the same files). */
     private fun refreshLibraries() { library?.refresh(); playerHub?.refresh() }
+
+    /** The refresh control: a rescan and re-query of whatever is on screen, from any page, with no gesture to learn. */
+    private fun refreshCurrentPage() {
+        try {
+            refreshLibraries()
+            youtube?.reload()
+            android.media.MediaScannerConnection.scanFile(this, arrayOf(android.os.Environment.getExternalStorageDirectory().absolutePath), null, null)
+            toast(getString(R.string.lib_refreshing))
+        } catch (_: Throwable) {
+            toast(getString(R.string.lib_refresh_failed))
+        }
+    }
 
     private lateinit var allPages: List<View>
     private lateinit var tabPages: List<View>

@@ -58,6 +58,9 @@ class YouTubePage(
             }
         })
     }
+    /** Reload the page the tab is showing, for the refresh control and the pull gesture alike. */
+    fun reload() { try { web.post { try { web.reload() } catch (_: Throwable) {} } } catch (_: Throwable) {} }
+
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
     private val floatBtn = LinearLayout(context)
     private val homeTab = TextView(context)
