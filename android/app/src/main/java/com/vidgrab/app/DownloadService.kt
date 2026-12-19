@@ -989,7 +989,7 @@ class DownloadService : Service() {
                         if (playerFile != null) playerFile = null
                         infoFile = null
                         YtFast.forget(url); InfoCache.drop(this, url)
-                        DlTiming.mark(job, "fastdl probe measured nothing: dropping the saved read, the extractor makes its own")
+                        DlTiming.mark(job, "fastdl read refused: dropping the saved read, the extractor makes its own")
                     }
                     // The fast path saved the file itself: nothing left to produce, repair or copy.
                     job.fastSavedName?.let { return it }
@@ -1364,32 +1364,10 @@ class DownloadService : Service() {
         val chunkName = DlPrefs.fastChunk(this)
         val chunk = FastDl.chunkBytes(chunkName)
         val aConns = (conns / 2).coerceIn(2, conns)
-        // Both streams are probed before a byte is asked for. The read probes one of them (it prefers the audio), and
-        // his log shows the video URL it never probed answering 403 from googlevideo: the probe has to cover the exact
-        // URL each connection will use, and a refusal here costs one request instead of a failed download.
-        // The probe measures throughput, not just the status code: a URL can answer 206 and still deliver 0.16 MB/s,
-        // and one of those cost him thirteen minutes. Each stream is judged on its own, because the audio URL in that
-        // same log was twenty times slower than the video one.
-        val floor = 150_000.0
-        // Probe where the transfer will actually work: a slice in the middle of each file, not only at its start.
-        val midV = if (v.size > 1_048_576) v.size / 2 else 0L
-        val midA = if (a.size > 1_048_576) a.size / 2 else 0L
-        val bpsV = try { YtFast.rateOf(v.url, info.ua, from = midV) } catch (_: Throwable) { -1.0 }
-        val bpsA = try { YtFast.rateOf(a.url, info.ua, from = midA) } catch (_: Throwable) { -1.0 }
-        fun rateText(b: Double): String = if (b < 0.0) "fail" else (b / 1000).toInt().toString() + "KB/s"
-        DlTiming.mark(job, "fastdl probe v=" + rateText(bpsV) + " a=" + rateText(bpsA) +
-            " floor=" + (floor / 1000).toInt() + "KB/s clients=" + YtFast.clientsTried)
-        // -1 is a measurement that did not happen (refused, timed out, zero bytes), not a slow link. On 1.6.22 the
-        // probe came back -1 for both streams in 99 ms and the job was sent to the extractor as if the host were slow,
-        // which skipped the whole fast path on a link that downloads fine. Only a rate that was actually measured and
-        // came in under the floor disqualifies it; an unmeasured link is tried, and the ladder and the stall rule are
-        // what judge it afterwards.
-        val slow = (bpsV >= 0.0 && bpsV < floor) || (bpsA >= 0.0 && bpsA < floor)
-        if (bpsV < 0.0 || bpsA < 0.0) job.fastReadRefused = true
-        if (slow) {
-            DlTiming.mark(job, "fastdl probe too slow: using the extractor's own urls")
-            return extractorFast(job, url, tmpDir)
-        }
+        // Nothing is asked for before the transfer: the two probes that used to run here cost up to five seconds
+        // before a byte moved (his 1.6.30 log: 3.5 s, and the video probe came back failed, so it changed no
+        // decision), and the same judgement is made for real by the first slices and by the ladder below. The rate of
+        // every connection is still written to the timing file by the stats, so the evidence is not lost.
         DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
         if (info.progNote.isNotEmpty()) DlTiming.mark(job, "fastdl single-file streams offered: " + info.progNote)
         // Which host served the streams and whether the URL carries the throttling parameter YouTube adds (n). A
@@ -1505,6 +1483,10 @@ class DownloadService : Service() {
         // refused and walking five ways of asking the same URL only spends seconds and re-asks a refused link. Straight
         // to the plain download, which is the path that works on a link like that.
         if (ladderErr is FastDl.Refused) {
+            // The links this read produced were refused before a slice completed, which is the fact the old probe was
+            // guessing at: remember it, so a fast path that ends up failing hands the extractor a fresh read instead
+            // of the same refused links.
+            job.fastReadRefused = true
             DlTiming.mark(job, "fastdl refused before any slice: skipping the ladder, straight to the plain download")
             rung = FastDl.Mode.values().size
         }
