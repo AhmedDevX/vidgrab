@@ -511,7 +511,8 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
-                                            <string name="wn_1630_1">The join at the end of a download no longer takes minutes: the picture and the sound are copied into one file and the index is rewritten, instead of being fed through the phone muxer one sample at a time.</string>
+                                                <string name="wn_1631_1">The fast join now also works for the format YouTube sends today, where the parts are split into fragments instead of one index. Same idea: copy the bytes, build the index, no re-encoding.</string>
+<string name="wn_1630_1">The join at the end of a download no longer takes minutes: the picture and the sound are copied into one file and the index is rewritten, instead of being fed through the phone muxer one sample at a time.</string>
     <string name="wn_1630_2">If a file cannot be joined that way, the old way still runs, so a download is never lost to the faster path.</string>
 <string name="wn_1629_1">Refresh is back and it is visible: a round refresh control at the top of every page re-scans the phone and reloads what the page shows.</string>
     <string name="wn_1629_2">Pulling down at the top of a page still refreshes it where the page supports the gesture.</string>

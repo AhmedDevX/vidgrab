@@ -100,6 +100,88 @@ object Mp4Remux {
         for (i in 0 until 8) b[at + i] = ((v shr (56 - 8 * i)) and 0xff).toByte()
     }
 
+    /** One sample as the fragments describe it: where its bytes are in the input, how big it is, how long it lasts and
+     *  whether a player can start decoding there. */
+    private class Sample(val offset: Long, val size: Long, val dur: Long, val sync: Boolean)
+
+    /** Reads the samples of a fragmented file out of its moof/traf/trun boxes.
+     *
+     *  A fragmented MP4 keeps no sample table in moov: every fragment carries its own run of samples with a base time
+     *  and a byte offset, and the defaults live in trex/tfhd. Rebuilding those runs into one index is arithmetic on
+     *  numbers the file already states, so nothing is decoded and nothing is guessed: a run that does not state its
+     *  sizes or durations and has no default to fall back on is refused rather than filled in. */
+    private fun fragmentSamples(raf: RandomAccessFile, top: List<Box>, moov: Box, trak: Box): List<Sample> {
+        val tkhd = path(raf, trak, "mdia", "hdlr")?.let { path(raf, trak, "tkhd") } ?: path(raf, trak, "tkhd")
+            ?: throw Fail("no track header")
+        val tk = readAt(raf, tkhd.bodyStart, minOf(tkhd.bodySize, 24L).toInt())
+        val version = tk[0].toInt()
+        val trackId = if (version == 1) u32(tk, 20) else u32(tk, 12)
+
+        // trex defaults for this track: description index, duration, size, flags.
+        var defDur = 0L
+        var defSize = 0L
+        var defFlags = 0L
+        val mvex = child(raf, moov, "mvex") ?: throw Fail("fragmented without mvex")
+        for (t in boxes(raf, mvex.bodyStart, mvex.end).filter { it.type == "trex" }) {
+            val b = readAt(raf, t.bodyStart, t.bodySize.toInt())
+            if (u32(b, 4) != trackId) continue
+            defDur = u32(b, 12)
+            defSize = u32(b, 16)
+            defFlags = u32(b, 20)
+        }
+
+        val out = ArrayList<Sample>()
+        for (moof in top.filter { it.type == "moof" }) {
+            for (traf in boxes(raf, moof.bodyStart, moof.end).filter { it.type == "traf" }) {
+                val tfhd = child(raf, traf, "tfhd") ?: continue
+                val tf = readAt(raf, tfhd.bodyStart, tfhd.bodySize.toInt())
+                val tfFlags = u32(tf, 0) and 0xffffff
+                val tfTrack = u32(tf, 4)
+                if (tfTrack != trackId) continue
+                var at = 8
+                var baseData = moof.start
+                if (tfFlags and 0x1L != 0L) { baseData = u64(tf, at); at += 8 }
+                if (tfFlags and 0x2L != 0L) at += 4
+                var runDur = defDur
+                var runSize = defSize
+                var runFlags = defFlags
+                if (tfFlags and 0x8L != 0L) { runDur = u32(tf, at); at += 4 }
+                if (tfFlags and 0x10L != 0L) { runSize = u32(tf, at); at += 4 }
+                if (tfFlags and 0x20L != 0L) { runFlags = u32(tf, at); at += 4 }
+
+                for (trun in boxes(raf, traf.bodyStart, traf.end).filter { it.type == "trun" }) {
+                    val tr = readAt(raf, trun.bodyStart, trun.bodySize.toInt())
+                    val trFlags = u32(tr, 0) and 0xffffff
+                    val count = u32(tr, 4).toInt()
+                    var p = 8
+                    var dataOffset = 0L
+                    if (trFlags and 0x1L != 0L) { dataOffset = u32(tr, p).toInt().toLong(); p += 4 }
+                    var firstFlags: Long? = null
+                    if (trFlags and 0x4L != 0L) { firstFlags = u32(tr, p); p += 4 }
+                    val perDur = trFlags and 0x100L != 0L
+                    val perSize = trFlags and 0x200L != 0L
+                    val perFlags = trFlags and 0x400L != 0L
+                    val perCts = trFlags and 0x800L != 0L
+                    var off = baseData + dataOffset
+                    for (i in 0 until count) {
+                        val dur = if (perDur) { val v = u32(tr, p); p += 4; v } else runDur
+                        val size = if (perSize) { val v = u32(tr, p); p += 4; v } else runSize
+                        if (perCts) p += 4
+                        val flags = if (perFlags) { val v = u32(tr, p); p += 4; v } else runFlags
+                        val effective = if (i == 0 && firstFlags != null) firstFlags else flags
+                        // Bit 16 is "sample is not a sync sample"; everything else can be decoded from.
+                        val sync = (effective and 0x00010000L) == 0L
+                        if (dur <= 0 || size <= 0) throw Fail("fragment states no size or duration")
+                        out.add(Sample(off, size, dur, sync))
+                        off += size
+                    }
+                }
+            }
+        }
+        if (out.isEmpty()) throw Fail("no samples in the fragments")
+        return out
+    }
+
     // ---------------------------------------------------------------- one input
 
     /** One input file: its single track, where its media data sits, and where that data will sit in the output. */
@@ -117,6 +199,8 @@ object Mp4Remux {
         val spans: List<Box>,
         /** Where each span's body starts in the output. */
         val newStarts: LongArray,
+        /** Samples read from the fragments, or null when the file has a plain sample table. */
+        val samples: List<Sample>?,
     )
 
     private fun open(file: File): Input {
@@ -127,7 +211,7 @@ object Mp4Remux {
         if (traks.size != 1) throw Fail("expected one track in " + file.name + ", found " + traks.size)
         val trak = traks[0]
         val stbl = path(raf, trak, "mdia", "minf", "stbl") ?: throw Fail("no sample table in " + file.name)
-        if (path(raf, moov, "mvex") != null || path(raf, trak, "mvex") != null) throw Fail("fragmented: " + file.name)
+        val fragmented = path(raf, moov, "mvex") != null || top.any { it.type == "moof" }
         val hdlr = path(raf, trak, "mdia", "hdlr") ?: throw Fail("no handler in " + file.name)
         val handler = String(readAt(raf, hdlr.bodyStart + 8, 4), Charsets.ISO_8859_1)
         val mdhd = path(raf, trak, "mdia", "mdhd") ?: throw Fail("no media header in " + file.name)
@@ -153,15 +237,37 @@ object Mp4Remux {
             i++
         }
         val endUs = if (timescale > 0) total * 1_000_000L / timescale else 0L
-        if (sampleCount <= 0) throw Fail("no samples in " + file.name)
+        // A fragmented file keeps an empty sample table in moov; its samples are read from the fragments below.
+        if (!fragmented && sampleCount <= 0) throw Fail("no samples in " + file.name)
 
         val spans = top.filter { it.type == "mdat" }
         if (spans.isEmpty()) throw Fail("no media data in " + file.name)
-        return Input(file, raf, moov, trak, stbl, handler, timescale, sampleCount, endUs, spans, LongArray(spans.size))
+        if (fragmented) {
+            val samples = fragmentSamples(raf, top, moov, trak)
+            val dur = samples.sumOf { it.dur }
+            return Input(file, raf, moov, trak, stbl, handler, timescale, samples.size.toLong(),
+                if (timescale > 0) dur * 1_000_000L / timescale else 0L, spans, LongArray(spans.size), samples)
+        }
+        return Input(file, raf, moov, trak, stbl, handler, timescale, sampleCount, endUs, spans, LongArray(spans.size), null)
     }
 
-    /** A trak rebuilt with its chunk offsets moved to where the payload landed in the output. */
+    /** A trak rebuilt for the output: chunk offsets moved to where the payload landed, and, for a fragmented input,
+     *  a whole sample table built from the fragment runs. */
     private fun rebuildTrak(inp: Input): ByteArray {
+        val samples = inp.samples
+        if (samples != null) {
+            val stsd = child(inp.raf, inp.stbl, "stsd") ?: throw Fail("no sample description in " + inp.file.name)
+            val stsdBytes = readAt(inp.raf, stsd.start, stsd.size.toInt())
+            val stbl = buildStbl(inp, samples, stsdBytes)
+            val minf = path(inp.raf, inp.trak, "mdia", "minf")!!
+            val newMinf = rebuild(inp.raf, minf, mapOf("stbl" to stbl))
+            val mdia = path(inp.raf, inp.trak, "mdia")!!
+            val mdhd = path(inp.raf, inp.trak, "mdia", "mdhd")!!
+            // A fragmented file's media header carries no useful duration; the fragments just told us what it is.
+            val newMdhd = patchDuration(inp.raf, mdhd, samples.sumOf { it.dur })
+            val newMdia = rebuild(inp.raf, mdia, mapOf("minf" to newMinf, "mdhd" to newMdhd))
+            return rebuild(inp.raf, inp.trak, mapOf("mdia" to newMdia))
+        }
         val stco = child(inp.raf, inp.stbl, "stco") ?: child(inp.raf, inp.stbl, "co64")
             ?: throw Fail("no chunk offsets in " + inp.file.name)
         val is64 = stco.type == "co64"
@@ -225,6 +331,94 @@ object Mp4Remux {
         return out
     }
 
+    /** Rewrites the duration field of mvhd, tkhd or mdhd in place and returns the whole box. */
+    private fun patchDuration(raf: RandomAccessFile, box: Box, duration: Long): ByteArray {
+        val b = readAt(raf, box.start, box.size.toInt())
+        val ver = b[box.header].toInt()
+        val off = when (box.type) {
+            "mvhd" -> box.header + if (ver == 1) 24 else 16
+            "tkhd" -> box.header + if (ver == 1) 28 else 20
+            "mdhd" -> box.header + if (ver == 1) 24 else 16
+            else -> return b
+        }
+        if (off + 4 > b.size) return b
+        if (ver == 1 && off + 8 <= b.size) put64(b, off, duration) else put32(b, off, duration)
+        return b
+    }
+
+    /** The sample table for a fragmented input: sizes, durations, one chunk per sample, and the sync samples. */
+    private fun buildStbl(inp: Input, samples: List<Sample>, stsd: ByteArray): ByteArray {
+        val n = samples.size
+        // stts: runs of the same duration.
+        val sttsOut = java.io.ByteArrayOutputStream()
+        var k = 0
+        val pairs = ArrayList<Pair<Long, Long>>()
+        while (k < n) {
+            val d = samples[k].dur
+            var j = k
+            while (j < n && samples[j].dur == d) j++
+            pairs.add((j - k).toLong() to d)
+            k = j
+        }
+        writeU32(sttsOut, 0) // version + flags
+        writeU32(sttsOut, pairs.size.toLong())
+        for ((count, delta) in pairs) { writeU32(sttsOut, count); writeU32(sttsOut, delta) }
+
+        // stsz: every size listed.
+        val stszOut = java.io.ByteArrayOutputStream()
+        writeU32(stszOut, 0)
+        writeU32(stszOut, 0)             // sample_size 0: the table follows
+        writeU32(stszOut, n.toLong())
+        for (sm in samples) writeU32(stszOut, sm.size)
+
+        // One chunk per sample, so stsc is a single entry and stco lists every sample's offset.
+        val stscOut = java.io.ByteArrayOutputStream()
+        writeU32(stscOut, 0)
+        writeU32(stscOut, 1)
+        writeU32(stscOut, 1)             // first_chunk
+        writeU32(stscOut, 1)             // samples per chunk
+        writeU32(stscOut, 1)             // sample description index
+
+        val stcoOut = java.io.ByteArrayOutputStream()
+        writeU32(stcoOut, 0)
+        writeU32(stcoOut, n.toLong())
+        for (sm in samples) writeU32(stcoOut, mapOffset(inp, sm.offset))
+
+        val parts = ArrayList<ByteArray>()
+        parts.add(stsd)
+        parts.add(box("stts", sttsOut.toByteArray()))
+        parts.add(box("stsc", stscOut.toByteArray()))
+        parts.add(box("stsz", stszOut.toByteArray()))
+        val syncIdx = samples.indices.filter { samples[it].sync }
+        if (syncIdx.size != n) {
+            val stssOut = java.io.ByteArrayOutputStream()
+            writeU32(stssOut, 0)
+            writeU32(stssOut, syncIdx.size.toLong())
+            for (idx in syncIdx) writeU32(stssOut, (idx + 1).toLong())
+            parts.add(box("stss", stssOut.toByteArray()))
+        }
+        parts.add(box("stco", stcoOut.toByteArray()))
+        val body = java.io.ByteArrayOutputStream()
+        for (p2 in parts) body.write(p2)
+        return box("stbl", body.toByteArray())
+    }
+
+    /** Where a byte that lives in one of the input's media spans ends up in the output. */
+    private fun mapOffset(inp: Input, old: Long): Long {
+        for (k in inp.spans.indices) {
+            val sp = inp.spans[k]
+            if (old >= sp.bodyStart && old < sp.end) return inp.newStarts[k] + (old - sp.bodyStart)
+        }
+        throw Fail("sample outside the media data in " + inp.file.name)
+    }
+
+    private fun writeU32(out: java.io.ByteArrayOutputStream, v: Long) {
+        out.write(((v shr 24) and 0xff).toInt())
+        out.write(((v shr 16) and 0xff).toInt())
+        out.write(((v shr 8) and 0xff).toInt())
+        out.write((v and 0xff).toInt())
+    }
+
     // ---------------------------------------------------------------- merge
 
     fun isFragmented(file: File): Boolean = try {
@@ -237,7 +431,6 @@ object Mp4Remux {
 
     /** Merge [video] and [audio] into [out]. Throws [Fail] when either file's tables cannot be used. */
     fun merge(video: File, audio: File, out: File): Result {
-        if (isFragmented(video) || isFragmented(audio)) throw Fail("fragmented input")
         val v = open(video)
         val a = open(audio)
         try {
@@ -262,7 +455,12 @@ object Mp4Remux {
             val vTrak = rebuildTrak(v)
             val aTrak = rebuildTrak(a)
             val mvhd = child(v.raf, v.moov, "mvhd") ?: throw Fail("no movie header")
-            val mvhdBytes = readAt(v.raf, mvhd.start, mvhd.size.toInt())
+            // The movie duration in the movie timescale, from the two tracks rather than from either input's header.
+            val mvhdRaw = readAt(v.raf, mvhd.start, minOf(mvhd.size, 32L).toInt())
+            val mvVer = mvhdRaw[mvhd.header].toInt()
+            val movieScale = if (mvVer == 1) u32(mvhdRaw, mvhd.header + 20) else u32(mvhdRaw, mvhd.header + 12)
+            val endUs = maxOf(v.endUs, a.endUs)
+            val mvhdBytes = patchDuration(v.raf, mvhd, if (movieScale > 0) endUs * movieScale / 1_000_000L else 0L)
             val moovBody = mvhdBytes + vTrak + aTrak
             val moov = box("moov", moovBody)
 

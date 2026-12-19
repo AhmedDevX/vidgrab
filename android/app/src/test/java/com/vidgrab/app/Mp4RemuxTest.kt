@@ -152,6 +152,62 @@ class Mp4RemuxTest {
         )
     }
 
+    /** A fragmented pair: samples live in moof boxes, so the merge has to build the tables from the fragment runs.
+     *  The check is not "a duration reads back" but "the same number of samples, at offsets that land on the media". */
+    @Test
+    fun mergesAFragmentedPair() {
+        val v = fixture("fx_v_frag.mp4")
+        val a = fixture("fx_a_frag.m4a")
+        assertTrue("video fixture is fragmented", Mp4Remux.isFragmented(v))
+        assertTrue("audio fixture is fragmented", Mp4Remux.isFragmented(a))
+
+        val out = File.createTempFile("merged-frag-", ".mp4").also { it.deleteOnExit() }
+        val r = Mp4Remux.merge(v, a, out)
+        // Left where a person can inspect it: the proof that matters is that the file decodes, not that the test
+        // passed, and the merged output is small enough to keep.
+        try { out.copyTo(File(System.getProperty("java.io.tmpdir"), "wagha-remux-frag.mp4"), overwrite = true) } catch (_: Throwable) {}
+
+        // ffprobe counts 20 video frames and 88 audio frames in these fixtures; the fragments state the same.
+        assertEquals("video samples from the fragments", 20L, r.vSamples)
+        assertEquals("audio samples from the fragments", 88L, r.aSamples)
+        // Both fixtures are 2 s long.
+        assertTrue("video ends near 2 s, was ${r.vEndUs}", r.vEndUs in 1_900_000..2_100_000)
+        assertTrue("audio ends near 2 s, was ${r.aEndUs}", r.aEndUs in 1_900_000..2_100_000)
+
+        RandomAccessFile(out, "r").use { raf ->
+            val top = boxes(raf, 0, raf.length())
+            val moov = top.first { it.type == "moov" }
+            val traks = boxes(raf, moov.body, moov.end).filter { it.type == "trak" }
+            assertEquals("tracks in the output", 2, traks.size)
+            val mdat = top.first { it.type == "mdat" }
+            for (t in traks) {
+                val stbl = path(raf, t, "mdia", "minf", "stbl")!!
+                val stsz = child(raf, stbl, "stsz")!!
+                val sz = ByteArray(12); raf.seek(stsz.body); raf.readFully(sz)
+                val count = u32(sz, 8)
+                assertTrue("sample count in a track", count > 0)
+                val stco = child(raf, stbl, "stco") ?: child(raf, stbl, "co64")!!
+                val co = ByteArray(stco.size.toInt() - stco.header); raf.seek(stco.body); raf.readFully(co)
+                val n = u32(co, 4).toInt()
+                assertEquals("one chunk per sample", count, n.toLong())
+                val is64 = stco.type == "co64"
+                var first = -1L
+                var last = -1L
+                for (i in 0 until n) {
+                    val at = 8 + i * (if (is64) 8 else 4)
+                    val off = if (is64) {
+                        var vv = 0L; for (k in 0 until 8) vv = (vv shl 8) or (co[at + k].toLong() and 0xff); vv
+                    } else u32(co, at)
+                    // Every sample must sit inside the output's media data, and offsets must move forward.
+                    assertTrue("sample offset inside mdat: $off", off >= mdat.body && off < mdat.end)
+                    if (i == 0) first = off else assertTrue("offsets increase", off > last)
+                    last = off
+                }
+                assertTrue("first offset inside mdat", first >= mdat.body)
+            }
+        }
+    }
+
     @Test
     fun refusesAFragmentedInput() {
         // A file whose samples live in moof boxes has no index to carry across; the merge must say so instead of
