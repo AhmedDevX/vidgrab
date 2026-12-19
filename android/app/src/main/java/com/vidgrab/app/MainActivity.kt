@@ -262,6 +262,9 @@ class MainActivity : AppCompatActivity() {
             if (old != uri.toString()) try { contentResolver.releasePersistableUriPermission(Uri.parse(old), rw) } catch (_: Exception) {}
         }
         DlPrefs.setTreeUri(this, uri.toString())
+        // The files this folder holds are visible from this moment, which is when a list restored before the pick can
+        // find its files again.
+        Thread { try { Backup.repair(this@MainActivity) } catch (_: Throwable) {} }.start()
         dlFolderRefresh?.invoke()
         refreshLibraries()
     }
@@ -548,6 +551,9 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("welcome_shown", true).apply()
             WhatsNew.markSeen(this)
             showWelcome()
+            // First launch after an install: if this install can see no downloads, the files from a previous one may
+            // still be in Download/VidGrab, and one line pointing at the folder saves a support question later.
+            RestoreHint.maybeShow(this) { msg -> toast(msg) }
         } else {
             WhatsNew.showWhenReady(this)
         }

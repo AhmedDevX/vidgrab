@@ -511,6 +511,9 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
+                                                <string name="wn_1632_1">The backup now covers every setting in the app, not only the playlists: the dhikr reminder, the tasbih count, the widgets and the ad-block exceptions are in it too.</string>
+                                                <string name="wn_1632_2">A restored playlist finds its files again by name and size, so the songs open even when the phone gave them new addresses.</string>
+                                                <string name="wn_1632_3">After a reinstall, WAGHA says once that its files are still in Download/VidGrab and points at Settings > Downloads > Folder.</string>
                                                 <string name="wn_1631_1">The fast join now also works for the format YouTube sends today, where the parts are split into fragments instead of one index. Same idea: copy the bytes, build the index, no re-encoding.</string>
 <string name="wn_1630_1">The join at the end of a download no longer takes minutes: the picture and the sound are copied into one file and the index is rewritten, instead of being fed through the phone muxer one sample at a time.</string>
     <string name="wn_1630_2">If a file cannot be joined that way, the old way still runs, so a download is never lost to the faster path.</string>
@@ -968,11 +971,12 @@
     <string name="dupe_hq">%1$dp</string>
     <string name="backup_btn">Back up lists and settings</string>
     <string name="restore_btn">Restore from a backup</string>
-    <string name="backup_hint">One file with your playlists, favorites, play counts, topics and settings. It does not include the app lock PIN, your YouTube sign-in or the downloaded files. Playlists point to files by their address on this phone, so on another phone copy the files first and check the lists.</string>
+    <string name="backup_hint">One file with your playlists, favorites, play counts, topics, settings, dhikr reminder, tasbih count and widgets. It does not include the app lock PIN, your YouTube sign-in or the downloaded files. A restored list finds its files again by name and size, so the songs open even if the phone gave them new addresses.</string>
     <string name="backup_saved">Backup saved (%1$d items)</string>
     <string name="backup_failed">Could not save the backup</string>
     <string name="restore_done">Restored %1$d items. Close and reopen the app to see everything.</string>
     <string name="restore_bad">This is not a WAGHA backup file</string>
+    <string name="restore_hint">The Downloads list is empty, but the Download/VidGrab folder is still on this phone. After a reinstall WAGHA can only see those files again once you pick the folder: Settings > Downloads > Folder.</string>
     <string name="ringtone_trim_title">Choose the part for the ringtone</string>
     <string name="ringtone_range">From %1$s, length %2$s</string>
     <string name="ringtone_use_part">Use this part</string>
