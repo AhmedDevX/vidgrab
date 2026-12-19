@@ -1555,7 +1555,11 @@ class DownloadService : Service() {
         // muxer can drive at speed. The cache file plus one copy is the path that is fast, and the copy is sequential.
         // Before the merge: where each downloaded file's own track ends. A short file and a bad merge look the same
         // in the saved file, and this line is what tells them apart.
-        DlTiming.mark(job, "fastdl files video " + FastDl.trackEnd(vf, "video/") + " | audio " + FastDl.trackEnd(af, "audio/"))
+        // The container shape decides how the merge has to read the file: a plain MP4 keeps its sample tables in moov,
+        // a fragmented one spreads them over moof boxes. Logged here so the two shapes can be told apart from a log.
+        DlTiming.mark(job, "fastdl files video " + FastDl.trackEnd(vf, "video/") +
+            " fragmented=" + AudioFix.fragmented(vf) + " | audio " + FastDl.trackEnd(af, "audio/") +
+            " fragmented=" + AudioFix.fragmented(af))
         val muxReport = FastDl.MuxReport()
         val ok = FastDl.mux(vf, af, out, muxReport)
         DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
