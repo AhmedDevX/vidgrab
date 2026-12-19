@@ -36,8 +36,10 @@ object AppLock {
     private const val AUTHS = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
     @Volatile var unlocked = false
-    /** True while a Settings flow (turning the lock on or off) is showing the phone's own unlock screen. */
+    /** True while the phone's own unlock screen is showing, so it never counts as leaving the app. */
     @Volatile private var flowActive = false
+    /** True while a BiometricPrompt is on screen; a second one must never stack on the first. */
+    @Volatile private var promptActive = false
     /** Number of app screens currently on screen; the app counts as "left" when it reaches 0. */
     private var started = 0
     private val overlays = mutableListOf<View>()
@@ -99,16 +101,33 @@ object AppLock {
     /** [flow] is true for the Settings screens (turning the lock on or off): the phone's own unlock screen then
      *  does not count as leaving the app. */
     fun phoneAuth(act: AppCompatActivity, title: String, flow: Boolean = false, onOk: () -> Unit) {
-        if (flow) flowActive = true
-        val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { flowActive = false; onOk() }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { flowActive = false }
-        })
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setAllowedAuthenticators(AUTHS)
-            .build()
-        prompt.authenticate(info)
+        if (promptActive || act.isFinishing || act.isDestroyed) return
+        // The system credential screen stops this activity; that must not count as leaving the app
+        // (it relocked and re-prompted in a loop, and on some phones the app simply exited).
+        flowActive = true
+        promptActive = true
+        try {
+            val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    promptActive = false; flowActive = false; onOk()
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    // Cancel / no credential / lockout: stay on the lock screen, Unlock can be tapped again.
+                    promptActive = false; flowActive = false
+                    try { CrashLog.note(act, "biometric error $errorCode: $errString") } catch (_: Throwable) {}
+                }
+            })
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setAllowedAuthenticators(AUTHS)
+                .build()
+            prompt.authenticate(info)
+        } catch (t: Throwable) {
+            // A prompt that cannot even launch must never take the whole app down with it.
+            promptActive = false; flowActive = false
+            try { CrashLog.write(act, Thread.currentThread(), t) } catch (_: Throwable) {}
+            try { Toast.makeText(act, t.message ?: t.javaClass.simpleName, Toast.LENGTH_LONG).show() } catch (_: Throwable) {}
+        }
     }
 
     // ---- PIN dialogs
@@ -262,6 +281,11 @@ object AppLock {
         act.findViewById<ViewGroup>(android.R.id.content).addView(root, ViewGroup.LayoutParams(-1, -1))
         root.tag = act
         overlays.add(root)
-        if (method(act) != "pin") Handler(Looper.getMainLooper()).postDelayed({ if (root.parent != null) phone() }, 250)
+        if (method(act) != "pin") Handler(Looper.getMainLooper()).postDelayed({
+            // Only prompt once the screen is fully resumed; prompting during start/stop is what
+            // made some phones drop straight out of the app.
+            if (root.parent != null && !act.isFinishing && !act.isDestroyed &&
+                act.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) phone()
+        }, 600)
     }
 }
