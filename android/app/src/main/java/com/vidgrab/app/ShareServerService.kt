@@ -18,8 +18,8 @@ import kotlinx.coroutines.launch
 class ShareServerService : Service() {
 
     companion object {
-        const val ACTION_START = "com.vidgrab.app.SHARE_START"
-        const val ACTION_STOP = "com.vidgrab.app.SHARE_STOP"
+        const val ACTION_START = "com.vidgrab.twin.SHARE_START"
+        const val ACTION_STOP = "com.vidgrab.twin.SHARE_STOP"
         const val EXTRA_URIS = "uris"
         const val EXPIRY_MILLIS = 10 * 60 * 1000L
         private const val NOTIF_ID = 2

@@ -68,7 +68,12 @@ object Updater {
     const val ERR_RATE = 2
     const val ERR_OTHER = 3
 
-    private fun fetchLatest(): Fetch = try {
+    // WAGHA 2 is a separate app with no release channel of its own yet: never offer the original
+    // WAGHA release here, it is a different package and would not update this app.
+    private fun fetchLatest(): Fetch = Fetch(null, ERR_OTHER)
+
+    @Suppress("unused")
+    private fun fetchLatestOriginal(): Fetch = try {
         val c = (URL(API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000; readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")

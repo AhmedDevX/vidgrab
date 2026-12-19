@@ -71,9 +71,9 @@ class TasbihWidget : AppWidgetProvider() {
         }
 
         const val PREFS = "wagha_tasbih"
-        const val ACT_TAP = "com.vidgrab.app.TASBIH_TAP"
-        const val ACT_NEXT = "com.vidgrab.app.TASBIH_NEXT"
-        const val ACT_RESET = "com.vidgrab.app.TASBIH_RESET"
+        const val ACT_TAP = "com.vidgrab.twin.TASBIH_TAP"
+        const val ACT_NEXT = "com.vidgrab.twin.TASBIH_NEXT"
+        const val ACT_RESET = "com.vidgrab.twin.TASBIH_RESET"
         val PHRASES = listOf(
             "سُبْحَانَ اللَّهِ", "الْحَمْدُ لِلَّهِ", "لَا إِلَٰهَ إِلَّا اللَّهُ", "اللَّهُ أَكْبَرُ",
             "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ", "أَسْتَغْفِرُ اللَّهَ", "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ",

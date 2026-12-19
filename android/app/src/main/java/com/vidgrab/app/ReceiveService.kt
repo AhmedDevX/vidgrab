@@ -88,12 +88,12 @@ object ReceiveBus {
 class ReceiveService : Service() {
 
     companion object {
-        const val ACTION_START = "com.vidgrab.app.RECEIVE_START"
-        const val ACTION_STOP = "com.vidgrab.app.RECEIVE_STOP"
-        const val ACTION_ACCEPT = "com.vidgrab.app.OFFER_ACCEPT"
-        const val ACTION_DECLINE = "com.vidgrab.app.OFFER_DECLINE"
-        const val ACTION_CODE_ACCEPT = "com.vidgrab.app.CODE_ACCEPT"
-        const val ACTION_CODE_DECLINE = "com.vidgrab.app.CODE_DECLINE"
+        const val ACTION_START = "com.vidgrab.twin.RECEIVE_START"
+        const val ACTION_STOP = "com.vidgrab.twin.RECEIVE_STOP"
+        const val ACTION_ACCEPT = "com.vidgrab.twin.OFFER_ACCEPT"
+        const val ACTION_DECLINE = "com.vidgrab.twin.OFFER_DECLINE"
+        const val ACTION_CODE_ACCEPT = "com.vidgrab.twin.CODE_ACCEPT"
+        const val ACTION_CODE_DECLINE = "com.vidgrab.twin.CODE_DECLINE"
         private const val NOTIF_ID = 3
         private const val OFFER_NOTIF_ID = 4
         private const val DONE_NOTIF_ID = 5

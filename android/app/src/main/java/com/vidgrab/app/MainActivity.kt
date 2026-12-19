@@ -44,9 +44,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         /** Launcher shortcuts send this action with the tab index in [OPEN_TAB_EXTRA]. */
-        const val OPEN_TAB_ACTION = "com.vidgrab.app.OPEN_TAB"
+        const val OPEN_TAB_ACTION = "com.vidgrab.twin.OPEN_TAB"
         /** Open a YouTube page inside the app's own YouTube tab (used when a video cannot play in the player). */
-        const val OPEN_YT_ACTION = "com.vidgrab.app.OPEN_YT"
+        const val OPEN_YT_ACTION = "com.vidgrab.twin.OPEN_YT"
         const val OPEN_TAB_EXTRA = "tab"
         const val OPEN_YT_EXTRA = "url"
         /** Links the user shared or copied that already opened the quality sheet, so a dismissed sheet stays dismissed. */

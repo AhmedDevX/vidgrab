@@ -94,86 +94,338 @@ object FastDl {
         }
     }
 
+    /**
+     * Flow-style transfer, rebuilt from scratch for the twin: one ranged GET is both the probe and the
+     * first chunk, the file is preallocated at its full size, and every worker pulls the next fixed-size
+     * range from one shared cursor and writes it positionally into that single file. No per-slice files
+     * and no concatenation pass at the end, so the last byte downloaded is the last byte of work.
+     * A sidecar bitmap remembers finished ranges, so a stopped download resumes instead of restarting.
+     */
     fun fetch(
         part: Part, out: File, workers: Int, chunk: Long,
         onBytes: (Long) -> Unit, onCode: (Int) -> Unit = {}, gate: () -> Unit = {}, cancelled: () -> Boolean = { false },
         budget: Budget? = null, onSlice: (Int, Long) -> Unit = { _, _ -> }, startDelayMs: Long = 0,
         stats: Stats? = null, onRetry: (String, Long, Int) -> Unit = { _, _, _ -> },
     ): File {
-        val total = part.size
         val w = workers.coerceIn(1, 16)
-        val limiter = budget
-        // Set when one slice is refused for good (403) or gives up: the rest stop too, instead of adding more
-        // requests to a site that is already refusing them.
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
-        if (total <= 0) {
-            // The size is unknown: one connection, no ranges, nothing to split.
-            range(part, longArrayOf(0, -1), out, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
+        if (part.size <= 0) {
+            streamWhole(part, out, onBytes, onCode, gate, cancelled, budget, stats)
             return out
         }
-        // Flow-style shared cursor: fixed 8 MB ranges handed out as workers free up, so a fast
-        // connection takes more ranges and a throttled one never holds a whole static slice.
-        val step = maxOf(if (chunk > 0) chunk else 0L, 8_000_000L)
-        val ranges = ArrayList<LongArray>()
-        var s = 0L
-        while (s < total) {
-            val e = minOf(total - 1, s + step - 1)
-            ranges += longArrayOf(s, e)
-            s = e + 1
+        val chunkSize = if (chunk > 0) chunk.coerceAtLeast(1_000_000L) else 8_000_000L
+        var total = part.size
+        val bitmapFile = File(out.parentFile, out.name + ".bitmap")
+        val done = loadBitmap(bitmapFile, out, total, chunkSize, part.url)
+        val nChunks = ((total + chunkSize - 1) / chunkSize).toInt()
+        if (done.isNotEmpty()) {
+            var resumed = 0L
+            for (i in done) resumed += minOf(chunkSize, total - i * chunkSize)
+            if (resumed > 0) onBytes(resumed)
+            if (done.size >= nChunks && out.length() == total) { bitmapFile.delete(); return out }
         }
-        val dir = File(out.parentFile, out.name + ".parts").apply { mkdirs() }
-        val next = AtomicInteger(0)
-        val bad = ConcurrentLinkedQueue<Throwable>()
-        val threads = (0 until minOf(w, ranges.size)).map {
-            Thread {
-                // Connections open one after another, not all in the same instant: a burst of range requests from one
-                // address is what gets a 429, and every attempt after it is refused too.
-                val delay = startDelayMs + minOf(it, 8) * 30L
-                if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
-                while (true) {
-                    if (stop.get() || cancelled()) return@Thread
-                    val i = next.getAndIncrement()
-                    if (i >= ranges.size) return@Thread
-                    val f = File(dir, "p$i")
-                    val want = ranges[i][1] - ranges[i][0] + 1
-                    if (f.length() == want) continue          // already here: a stopped download continues
-                    val t0 = System.currentTimeMillis()
-                    try {
-                        if (f.length() > want) f.delete()
-                        range(part, ranges[i], f, onBytes, onCode, gate, cancelled, limiter, stop, stats, onRetry)
-                        onSlice(i, System.currentTimeMillis() - t0)
-                    } catch (t: Throwable) {
-                        bad += t
-                        stop.set(true)
-                        return@Thread
+        out.parentFile?.mkdirs()
+        val raf = java.io.RandomAccessFile(out, "rw")
+        try {
+            if (raf.length() != total) raf.setLength(total)
+            val channel = raf.channel
+            // Probe = first chunk on this thread, unless a resumed download already has it.
+            var cursorStart = 0L
+            if (0 !in done) {
+                val probe = probeFirstChunk(part, channel, minOf(chunkSize, total), onBytes, onCode, gate, cancelled, budget, stats)
+                when (probe) {
+                    is Probe.Whole -> { bitmapFile.delete(); return out }
+                    is Probe.Done -> {
+                        if (probe.serverTotal > 0 && probe.serverTotal != total) {
+                            // The server is the truth about its own file; resize and re-plan around it.
+                            total = probe.serverTotal
+                            if (raf.length() != total) raf.setLength(total)
+                        }
+                        markDone(bitmapFile, total, chunkSize, part.url, 0)
+                        done += 0
+                        cursorStart = chunkSize
+                        onSlice(0, probe.ms)
+                    }
+                    is Probe.Retry -> cursorStart = 0L   // workers take chunk 0 with the normal retry policy
+                }
+            } else {
+                cursorStart = chunkSize
+            }
+            val cursor = AtomicLong(cursorStart)
+            val bad = ConcurrentLinkedQueue<Throwable>()
+            val threads = (0 until w).map { wi ->
+                Thread {
+                    val delay = startDelayMs + minOf(wi, 8) * 30L
+                    if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
+                    while (true) {
+                        if (stop.get() || cancelled()) return@Thread
+                        val offset = cursor.getAndAdd(chunkSize)
+                        if (offset >= total) return@Thread
+                        val idx = (offset / chunkSize).toInt()
+                        if (idx in done) continue
+                        val end = minOf(total - 1, offset + chunkSize - 1)
+                        val t0 = System.currentTimeMillis()
+                        try {
+                            downloadRange(part, channel, offset, end, onBytes, onCode, gate, cancelled, budget, stop, stats, onRetry)
+                            synchronized(done) { done += idx }
+                            markDone(bitmapFile, total, chunkSize, part.url, idx)
+                            onSlice(idx, System.currentTimeMillis() - t0)
+                        } catch (t: Throwable) {
+                            bad += t
+                            stop.set(true)
+                            return@Thread
+                        }
+                    }
+                }.apply { isDaemon = true; name = "wagha-dl-$wi"; start() }
+            }
+            threads.forEach { try { it.join() } catch (_: InterruptedException) {} }
+            if (cancelled()) throw Fail("cancelled")
+            bad.peek()?.let { throw Fail(it.message ?: it.toString()) }
+            val expect = ((total + chunkSize - 1) / chunkSize).toInt()
+            if (done.size < expect) throw Fail("missing ranges: ${done.size} of $expect")
+            if (out.length() != total) throw Fail("size ${out.length()} != $total")
+            bitmapFile.delete()
+            return out
+        } finally {
+            try { raf.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private sealed class Probe {
+        class Done(val serverTotal: Long, val ms: Long) : Probe()
+        object Whole : Probe()
+        object Retry : Probe()
+    }
+
+    /** The first ranged GET. 206: its body is chunk 0, written at offset 0. 200: the server ignored
+     *  Range, so the body is the whole file and it is streamed to the end on this one connection.
+     *  403 is a refusal and stops everything; anything else is left for the workers to retry. */
+    private fun probeFirstChunk(
+        part: Part, channel: java.nio.channels.FileChannel, want: Long,
+        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        budget: Budget?, stats: Stats?,
+    ): Probe {
+        val t0 = System.currentTimeMillis()
+        var c: HttpURLConnection? = null
+        var cid = -1
+        try {
+            cid = stats?.open() ?: -1
+            c = open(part, "bytes=0-" + (want - 1))
+            val code = c.responseCode
+            onCode(code)
+            if (code == 403) throw Fail("HTTP 403")
+            if (code == 200) {
+                var pos = 0L
+                c.inputStream.use { i ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (cancelled()) throw Fail("cancelled")
+                        gate()
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        writeAt(channel, buf, n, pos)
+                        pos += n
+                        stats?.read(cid, n)
+                        onBytes(n.toLong())
+                        budget?.await(n)
                     }
                 }
-            }.apply { isDaemon = true; name = "fastdl-$it"; start() }
-        }
-        threads.forEach { try { it.join() } catch (_: InterruptedException) {} }
-        if (cancelled()) {
-            dir.deleteRecursively()
-            throw Fail("cancelled")
-        }
-        bad.peek()?.let {
-            dir.deleteRecursively()
-            throw Fail(it.message ?: it.toString())
-        }
-        // The ranges are joined in order: that is the original file.
-        try {
-            out.delete()
-            FileOutputStream(out).use { o ->
-                for (i in ranges.indices) {
-                    val f = File(dir, "p$i")
-                    if (f.length() != ranges[i][1] - ranges[i][0] + 1) throw Fail("missing range $i")
-                    f.inputStream().use { it.copyTo(o, 64 * 1024) }
+                if (pos <= 0) throw Fail("empty body")
+                return Probe.Whole
+            }
+            if (code != 206) return Probe.Retry
+            val serverTotal = c.getHeaderField("Content-Range")
+                ?.substringAfter('/', "")?.toLongOrNull() ?: 0L
+            var have = 0L
+            c.inputStream.use { i ->
+                val buf = ByteArray(64 * 1024)
+                while (have < want) {
+                    if (cancelled()) throw Fail("cancelled")
+                    gate()
+                    val n = i.read(buf, 0, minOf(buf.size.toLong(), want - have).toInt())
+                    if (n < 0) break
+                    writeAt(channel, buf, n, have)
+                    have += n
+                    stats?.read(cid, n)
+                    onBytes(n.toLong())
+                    budget?.await(n)
                 }
             }
-            if (out.length() != total) throw Fail("size ${out.length()} != $total")
+            if (have < want) {
+                // Short probe: hand chunk 0 to the workers, but take the counted bytes back so the
+                // progress bar does not count them twice when the range is fetched again.
+                if (have > 0) onBytes(-have)
+                return Probe.Retry
+            }
+            return Probe.Done(serverTotal, System.currentTimeMillis() - t0)
+        } catch (e: Fail) {
+            throw e
+        } catch (_: Throwable) {
+            return Probe.Retry
         } finally {
-            dir.deleteRecursively()
+            stats?.close(cid)
+            try { c?.disconnect() } catch (_: Throwable) {}
         }
-        return out
+    }
+
+    /** One range into the preallocated file, up to four tries, resuming inside the range where the
+     *  last try stopped. A 200 answer means Range was ignored: skip forward to our offset. */
+    private fun downloadRange(
+        part: Part, channel: java.nio.channels.FileChannel, offset: Long, end: Long,
+        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        budget: Budget?, stop: java.util.concurrent.atomic.AtomicBoolean,
+        stats: Stats?, onRetry: (String, Long, Int) -> Unit,
+    ) {
+        val want = end - offset + 1
+        var have = 0L
+        var attempt = 0
+        while (true) {
+            attempt++
+            var c: HttpURLConnection? = null
+            var cid = -1
+            var msg = ""
+            try {
+                cid = stats?.open() ?: -1
+                c = open(part, "bytes=" + (offset + have) + "-" + end)
+                val code = c.responseCode
+                onCode(code)
+                if (code == 403) { stop.set(true); throw Fail("HTTP 403") }
+                if (code !in 200..299) throw Fail("HTTP $code")
+                var skip = if (code == 200) offset + have else 0L
+                c.inputStream.use { i ->
+                    val buf = ByteArray(64 * 1024)
+                    while (have < want) {
+                        if (cancelled()) throw Fail("cancelled")
+                        if (stop.get()) throw Fail("stopped")
+                        gate()
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        var off = 0
+                        if (skip > 0) {
+                            val k = minOf(skip, n.toLong()).toInt()
+                            skip -= k
+                            off = k
+                        }
+                        if (off < n) {
+                            val take = minOf((n - off).toLong(), want - have).toInt()
+                            writeAt(channel, buf, off, take, offset + have)
+                            have += take
+                            stats?.read(cid, take)
+                            onBytes(take.toLong())
+                            budget?.await(take)
+                        }
+                    }
+                }
+                if (have >= want) return
+                throw Fail("short range: $have of $want")
+            } catch (e: Throwable) {
+                msg = e.message ?: e.toString()
+                if (msg == "cancelled" || msg == "stopped" || cancelled() || attempt >= 4 || msg.contains("403")) {
+                    throw if (e is Fail) e else Fail(msg)
+                }
+            } finally {
+                stats?.close(cid)
+                try { c?.disconnect() } catch (_: Throwable) {}
+            }
+            val wait = if (msg.contains("429")) minOf(attempt.toLong() * attempt * 1500L, 10_000L) else 800L
+            stats?.retry()
+            onRetry(msg, wait, attempt)
+            try { Thread.sleep(wait) } catch (_: InterruptedException) { throw Fail("cancelled") }
+        }
+    }
+
+    /** Unknown size: one plain connection, streamed to disk. */
+    private fun streamWhole(
+        part: Part, out: File,
+        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        budget: Budget?, stats: Stats?,
+    ) {
+        var c: HttpURLConnection? = null
+        var cid = -1
+        try {
+            cid = stats?.open() ?: -1
+            c = open(part, null)
+            val code = c.responseCode
+            onCode(code)
+            if (code !in 200..299) throw Fail("HTTP $code")
+            out.parentFile?.mkdirs()
+            c.inputStream.use { i ->
+                FileOutputStream(out).use { o ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (cancelled()) throw Fail("cancelled")
+                        gate()
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        o.write(buf, 0, n)
+                        stats?.read(cid, n)
+                        onBytes(n.toLong())
+                        budget?.await(n)
+                    }
+                }
+            }
+        } finally {
+            stats?.close(cid)
+            try { c?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun open(part: Part, range: String?): HttpURLConnection {
+        val c = URL(part.url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 30_000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", part.ua.ifBlank { "Mozilla/5.0" })
+        c.setRequestProperty("Accept-Encoding", "identity")
+        if (range != null) c.setRequestProperty("Range", range)
+        return c
+    }
+
+    private fun writeAt(channel: java.nio.channels.FileChannel, buf: ByteArray, n: Int, pos: Long) =
+        writeAt(channel, buf, 0, n, pos)
+
+    private fun writeAt(channel: java.nio.channels.FileChannel, buf: ByteArray, off: Int, n: Int, pos: Long) {
+        val bb = ByteBuffer.wrap(buf, off, n)
+        var p = pos
+        while (bb.hasRemaining()) p += channel.write(bb, p)
+    }
+
+    // Sidecar bitmap: header "total chunkSize urlHash" then one byte per range. Only trusted when the
+    // header matches this exact download and the preallocated file is already at full size.
+    private fun loadBitmap(file: File, out: File, total: Long, chunkSize: Long, url: String): MutableSet<Int> {
+        val done = java.util.Collections.synchronizedSet(HashSet<Int>())
+        try {
+            if (!file.exists() || out.length() != total) return done
+            val lines = file.readText().split('\n')
+            if (lines.size < 2) return done
+            if (lines[0] != "$total $chunkSize ${url.hashCode()}") return done
+            lines[1].split(',').forEach { it.toIntOrNull()?.let { i -> done += i } }
+        } catch (_: Throwable) {
+        }
+        return done
+    }
+
+    private val bitmapLock = Any()
+    private fun markDone(file: File, total: Long, chunkSize: Long, url: String, idx: Int) {
+        synchronized(bitmapLock) {
+            try {
+                val cur = loadBitmapRaw(file, total, chunkSize, url).toMutableSet()
+                cur += idx
+                file.writeText("$total $chunkSize ${url.hashCode()}\n" + cur.sorted().joinToString(","))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun loadBitmapRaw(file: File, total: Long, chunkSize: Long, url: String): Set<Int> {
+        return try {
+            if (!file.exists()) return emptySet()
+            val lines = file.readText().split('\n')
+            if (lines.size < 2 || lines[0] != "$total $chunkSize ${url.hashCode()}") emptySet()
+            else lines[1].split(',').mapNotNull { it.toIntOrNull() }.toSet()
+        } catch (_: Throwable) {
+            emptySet()
+        }
     }
 
     /** One byte budget shared by every connection of one download, so the total stays under the limit the user set
@@ -190,91 +442,6 @@ object FastDl {
             if (sleep > 0) {
                 try { Thread.sleep(sleep.coerceAtMost(500)) } catch (_: InterruptedException) {}
             }
-        }
-    }
-
-    /** One range, up to three tries. A server that ignores Range and answers 200 is handled by skipping
-     *  to our slice, so a plain download still works. */
-    private fun range(
-        part: Part, r: LongArray, f: File,
-        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
-        limit: Budget? = null, stop: java.util.concurrent.atomic.AtomicBoolean? = null,
-        stats: Stats? = null, onRetry: (String, Long, Int) -> Unit = { _, _, _ -> },
-    ) {
-        val whole = r[1] < 0
-        var attempt = 0
-        var wait = 0L
-        var msgForRetry = ""
-        while (true) {
-            attempt++
-            val want = if (whole) -1L else r[1] - r[0] + 1
-            var have = if (whole) 0L else f.length()
-            if (!whole && have > want) { f.delete(); have = 0 }
-            if (!whole && have == want) return
-            var c: HttpURLConnection? = null
-            var cid = -1
-            try {
-                val from = if (whole) 0L else r[0] + have
-                cid = stats?.open() ?: -1
-                c = URL(part.url).openConnection() as HttpURLConnection
-                c.connectTimeout = 15_000
-                c.readTimeout = 20_000
-                c.instanceFollowRedirects = true
-                c.setRequestProperty("User-Agent", part.ua.ifBlank { "Mozilla/5.0" })
-                c.setRequestProperty("Accept-Encoding", "identity")
-                if (!whole) c.setRequestProperty("Range", "bytes=$from-${r[1]}")
-                val code = c.responseCode
-                onCode(code)
-                if (code == 416) { f.delete(); return }               // nothing left in this range
-                // A refused link stays refused: asking again only adds requests. Stop the other connections too and
-                // let the caller fall back to yt-dlp, which gets its own fresh link.
-                if (code == 403) { stop?.set(true); throw Fail("HTTP 403") }
-                if (code !in 200..299) throw Fail("HTTP $code")
-                // 200 for a range request means the server ignored Range: skip forward to our slice.
-                var skip = if (!whole && code == 200) from else 0L
-                c.inputStream.use { i ->
-                    FileOutputStream(f, !whole).use { o ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            if (cancelled()) throw Fail("cancelled")
-                            gate()
-                            val n = i.read(buf)
-                            if (n < 0) break
-                            var off = 0
-                            if (skip > 0) {
-                                val k = minOf(skip, n.toLong()).toInt()
-                                skip -= k
-                                off = k
-                            }
-                            if (off < n) {
-                                o.write(buf, off, n - off)
-                                stats?.read(cid, n - off)
-                                onBytes((n - off).toLong())
-                                have += n - off
-                                limit?.await(n - off)
-                            }
-                            if (!whole && have >= want) break
-                        }
-                    }
-                }
-                if (whole || have >= want) return
-                throw Fail("short range: $have of $want")
-            } catch (e: Throwable) {
-                val msg = e.message ?: e.toString()
-                msgForRetry = msg
-                if (msg == "cancelled" || cancelled() || attempt >= 4 || msg.contains("403")) {
-                    throw if (e is Fail) e else Fail(msg)
-                }
-                // 429 is a rate limit, not a refusal: wait longer each time instead of hammering, and keep the bytes
-                // already on disk so the retry continues where it stopped.
-                wait = if (msg.contains("429")) minOf(attempt.toLong() * attempt * 1500L, 10_000L) else 400L * attempt
-            } finally {
-                stats?.close(cid)
-                try { c?.disconnect() } catch (_: Throwable) {}
-            }
-            stats?.retry()
-            onRetry(msgForRetry, wait, attempt)
-            try { Thread.sleep(wait) } catch (_: InterruptedException) { return }
         }
     }
 

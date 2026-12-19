@@ -25,7 +25,7 @@ class AyahWidget : AppWidgetProvider() {
     }
 
     companion object {
-        const val ACT_NEXT = "com.vidgrab.app.AYAH_NEXT"
+        const val ACT_NEXT = "com.vidgrab.twin.AYAH_NEXT"
         private const val PREFS = "wagha_ayah"
         /** How long one verse stays: three hours. A launcher refresh also brings a new one. */
         private const val EVERY_MS = 3L * 60 * 60 * 1000

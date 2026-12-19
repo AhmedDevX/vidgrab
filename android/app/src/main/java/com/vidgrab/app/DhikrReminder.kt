@@ -306,7 +306,7 @@ class DhikrActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == ACTION_NEXT) DhikrReminder.notifyNow(context)
     }
-    companion object { const val ACTION_NEXT = "com.vidgrab.app.DHIKR_NEXT" }
+    companion object { const val ACTION_NEXT = "com.vidgrab.twin.DHIKR_NEXT" }
 }
 
 /** Android forgets alarms when the phone restarts; this puts the reminder back if it is switched on. */

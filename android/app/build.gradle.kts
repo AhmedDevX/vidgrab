@@ -20,7 +20,7 @@ android {
     buildToolsVersion = "34.0.0"
 
     defaultConfig {
-        applicationId = "com.vidgrab.app"
+        applicationId = "com.vidgrab.twin"
         minSdk = 29
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
@@ -28,7 +28,7 @@ android {
             ?.toIntOrNull() ?: 10614
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
-            ?.removePrefix("v") ?: "1.6.14-test"
+            ?.removePrefix("v") ?: "1.6.14-twin"
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.

@@ -47,11 +47,11 @@ class DownloadService : Service() {
         /** The picker started the download before its own read finished: the subtitles are chosen here, from the
          *  read the download needs anyway, instead of holding the download back until the sheet knows. */
         const val EXTRA_SUBS_AUTO = "subsAuto"
-        const val ACTION_CANCEL = "com.vidgrab.app.CANCEL_DOWNLOAD"
+        const val ACTION_CANCEL = "com.vidgrab.twin.CANCEL_DOWNLOAD"
         /** Cancels one download (EXTRA_JOB_ID) and deletes its partial files. */
-        const val ACTION_CANCEL_ONE = "com.vidgrab.app.CANCEL_ONE_DOWNLOAD"
+        const val ACTION_CANCEL_ONE = "com.vidgrab.twin.CANCEL_ONE_DOWNLOAD"
         /** Pauses a running download, or resumes a paused one (EXTRA_JOB_ID). The partial files are kept. */
-        const val ACTION_TOGGLE_PAUSE = "com.vidgrab.app.TOGGLE_PAUSE_DOWNLOAD"
+        const val ACTION_TOGGLE_PAUSE = "com.vidgrab.twin.TOGGLE_PAUSE_DOWNLOAD"
         const val EXTRA_JOB_ID = "jobId"
         private const val NOTIF_ID = 1
         /** Raised by Cancel: every job started before it counts as cancelled. */
