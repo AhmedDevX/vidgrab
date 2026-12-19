@@ -26,7 +26,10 @@ object Engine {
     fun cacheDirOption(context: Context): Pair<String, String> =
         "--cache-dir" to java.io.File(context.cacheDir, "ytdlp-cache").apply { mkdirs() }.absolutePath
 
-    val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=android_vr"
+    /** The player client whose links need no JavaScript challenge at all. */
+    const val CHALLENGE_FREE_CLIENT = "android_vr"
+
+    val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=$CHALLENGE_FREE_CLIENT"
 
     /** Player clients tried, in order, when the default one is refused (an HTTP 403 on the stream links): the
      *  default client's links are bound to it, so asking again with another client is the only way to get links

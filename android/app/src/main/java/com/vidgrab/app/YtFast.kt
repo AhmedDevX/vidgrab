@@ -457,6 +457,24 @@ object YtFast {
     }
 
     /** Forgets the remembered answer for this link: a refused or expired direct link must not be handed out again. */
+    /** Why the links in this read can no longer work, or null when nothing says they are dead. Pure arithmetic on
+     *  what the URLs already carry and on when the read was taken: no request, so it can run before the first byte.
+     *
+     *  googlevideo links carry expire= and are bound to the address that asked for them, so a read taken long enough
+     *  ago mints links that every client is refused (his 1.6.34 log: four ways of asking, all 403, then yt-dlp refused
+     *  the same saved links too and only a fresh read worked). */
+    fun stale(info: Info, nowMs: Long = System.currentTimeMillis()): String? {
+        val expire = info.streams.mapNotNull { expireOf(it.url) }.minOrNull() ?: 0L
+        if (expire > 0 && nowMs / 1000 >= expire - 30) return "links expire at " + expire
+        val ageMin = (nowMs - info.at) / 60_000L
+        if (info.at > 0 && ageMin >= 60) return "read is " + ageMin + " min old"
+        return null
+    }
+
+    private fun expireOf(url: String): Long? = try {
+        Regex("[?&]expire=(\\d{9,12})").find(url)?.groupValues?.get(1)?.toLongOrNull()
+    } catch (_: Throwable) { null }
+
     fun forget(url: String) {
         val id = videoId(url) ?: return
         memo.remove(id)

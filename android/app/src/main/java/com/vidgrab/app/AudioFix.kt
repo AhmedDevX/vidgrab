@@ -39,6 +39,27 @@ object AudioFix {
         }
     }
 
+    /** The picture tracks. Counted the same way as [audioTracks], so a log line can say both and neither can be read
+     *  as the other. */
+    fun videoTracks(f: File): Int = countTracks(f, "video/")
+
+    private fun countTracks(f: File, prefix: String): Int {
+        var ex: MediaExtractor? = null
+        return try {
+            ex = MediaExtractor().apply { setDataSource(f.absolutePath) }
+            var n = 0
+            for (i in 0 until ex.trackCount) {
+                val mime = try { ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME) } catch (_: Exception) { null }
+                if (mime != null && mime.startsWith(prefix)) n++
+            }
+            n
+        } catch (_: Throwable) {
+            -1
+        } finally {
+            try { ex?.release() } catch (_: Throwable) {}
+        }
+    }
+
     /** True when [f] is a fragmented MP4: its header carries mvex and its samples live in moof boxes, so it holds no
      *  index a player could seek with. */
     fun fragmented(f: File): Boolean = try {

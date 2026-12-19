@@ -786,7 +786,10 @@ class DownloadService : Service() {
             var useSubs = true
             // When YouTube refuses the stream (403) the same link is asked again with another player client; its links
             // only play/download with that client, so the client name is kept for the request that succeeds.
-            var client: String? = null
+            // The challenge-free client first: its links need no JavaScript challenge, and that challenge is the most
+            // expensive thing in a fallback (his 1.6.34 log: 248 s inside quickjs before the first media request). The
+            // clients in FALLBACK_CLIENTS come after it, and the default set is the last resort.
+            var client: String? = Engine.CHALLENGE_FREE_CLIENT
             var clientIdx = 0
             var attempts = 0
             // A name the bundled Python could not look up is asked once more with the IPv4 lookup only, before the
@@ -880,7 +883,7 @@ class DownloadService : Service() {
                                 continue
                             }
                             attempts++
-                            val room = attempts <= 8
+                            val room = attempts <= 9
                             if (gotFormat.get()) {
                                 // A usable format was already chosen and the bytes had started: another extraction cannot
                                 // help, it only repeats the same work. Keep the read it used, so a later attempt in this
@@ -933,12 +936,14 @@ class DownloadService : Service() {
                                 fast = false
                                 continue
                             }
-                            // Another client (ios, tv, mweb, web): YouTube refuses the default client's links with 403.
-                            if (clientIdx < Engine.FALLBACK_CLIENTS.size && room) {
-                                client = Engine.FALLBACK_CLIENTS[clientIdx++]
+                            // The other clients in turn (ios, tv, mweb, web), then the default set once: each client's
+                            // links only work with that client, so the list is walked instead of guessed at.
+                            if (clientIdx <= Engine.FALLBACK_CLIENTS.size && room) {
+                                client = if (clientIdx < Engine.FALLBACK_CLIENTS.size) Engine.FALLBACK_CLIENTS[clientIdx] else null
+                                clientIdx++
                                 fast = false
                                 job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
-                                job.detail = getString(R.string.dl_detail_client, client)
+                                job.detail = getString(R.string.dl_detail_client, client ?: "default")
                                 publish()
                                 continue
                             }
@@ -979,8 +984,32 @@ class DownloadService : Service() {
                 else -> "skipped, fast mode off and no streams known"
             })
             if (subs == null && !audioOnly && (knownStreams || DlPrefs.fastDl(this)) && fastEligible(url)) {
+                // The links in a saved read are bound to the address that minted them and carry their own expiry, so a
+                // read that is old enough, or whose links have expired, can only be refused. That is arithmetic on what
+                // is already in hand, so it costs nothing before the first byte; the re-read it causes is the only way
+                // to get links that work.
+                YtFast.cached(url)?.let { known ->
+                    YtFast.stale(known)?.let { why ->
+                        DlTiming.mark(job, "fastdl saved read stale ($why): reading the link again")
+                        YtFast.forget(url); InfoCache.drop(this, url)
+                        if (playerFile != null) playerFile = null
+                        infoFile = null
+                    }
+                }
+                var reread = false
                 try {
                     fastFile = tryFast(job, url, tmpDir)
+                    // Refused on a read we did not just take? One fresh read is what rescued yt-dlp in the 1.6.34 log,
+                    // so try it once before paying for the fallback. Once only per job: a refusal after a fresh read
+                    // means the address really is refused, and then the extractor runs as it always did.
+                    if (fastFile == null && job.fastReadRefused && !reread) {
+                        reread = true
+                        DlTiming.mark(job, "fastdl refused on the first read: reading the link once more")
+                        YtFast.forget(url); InfoCache.drop(this, url)
+                        if (playerFile != null) playerFile = null
+                        infoFile = null
+                        fastFile = tryFast(job, url, tmpDir)
+                    }
                     if (job.fastReadRefused && fastFile == null) {
                         // The links this read produced were refused before a byte was asked for, so yt-dlp would be
                         // handed the same refused links and fail on them identically (his 1.6.22 log: probe measured
@@ -1058,7 +1087,8 @@ class DownloadService : Service() {
                     produced0 = AudioFix.repair(
                         this, url, produced0, tmpDir, infoFile ?: playerFile, job.procId + "-audio"
                     ) { job.cancelled() }
-                    DlTiming.mark(job, "produced tracks=" + AudioFix.audioTracks(produced0) +
+                    DlTiming.mark(job, "produced audio=" + AudioFix.audioTracks(produced0) +
+                        " video=" + AudioFix.videoTracks(produced0) +
                         " fragmented=" + AudioFix.fragmented(produced0) + " bytes=" + produced0.length())
                     if (AudioFix.audioTracks(produced0) == 0) job.soundNote = " " + getString(R.string.dl_silent_note)
                 } catch (_: Throwable) {}
