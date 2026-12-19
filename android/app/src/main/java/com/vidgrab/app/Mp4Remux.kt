@@ -281,7 +281,9 @@ object Mp4Remux {
             val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length())
             // The output must be about the size of its parts: a table rewrite cannot shrink the media.
             val inBytes = video.length() + audio.length()
-            if (result.bytes * 100 < inBytes * 99) throw Fail("output smaller than its parts")
+            // One percent, or 64 KB on a small file: the merge drops each input's edit lists and metadata, which is a
+            // rounding error on a 400 MB download and most of a 20 KB one. Media itself is never dropped.
+            if (result.bytes < inBytes - maxOf(inBytes / 100, 65536L)) throw Fail("output smaller than its parts")
             return result
         } finally {
             try { v.raf.close() } catch (_: Throwable) {}

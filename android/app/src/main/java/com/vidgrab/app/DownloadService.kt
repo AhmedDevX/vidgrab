@@ -1560,10 +1560,27 @@ class DownloadService : Service() {
         DlTiming.mark(job, "fastdl files video " + FastDl.trackEnd(vf, "video/") +
             " fragmented=" + AudioFix.fragmented(vf) + " | audio " + FastDl.trackEnd(af, "audio/") +
             " fragmented=" + AudioFix.fragmented(af))
+        // The merge copies the two payloads and rewrites the sample tables, which is seconds on a file that takes the
+        // platform muxer minutes: that muxer costs about a millisecond per sample, and a long video is hundreds of
+        // thousands of samples. A file whose tables cannot be read (a fragmented one, for now) is refused by Mp4Remux
+        // and the platform merge below still produces a correct file.
         val muxReport = FastDl.MuxReport()
-        val ok = FastDl.mux(vf, af, out, muxReport)
-        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
-        if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
+        var ok = false
+        val remuxAt = System.currentTimeMillis()
+        try {
+            val r = Mp4Remux.merge(vf, af, out)
+            ok = true
+            DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
+                " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
+                " samples to " + (r.aEndUs / 1000) + "ms bytes=" + r.bytes)
+        } catch (e: Throwable) {
+            DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(120) + " (using the platform merge)")
+        }
+        if (!ok) {
+            ok = FastDl.mux(vf, af, out, muxReport)
+            DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
+            if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
+        }
         dir.deleteRecursively()
         if (!ok || out.length() <= 0) {
             out.delete()

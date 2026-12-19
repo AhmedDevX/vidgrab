@@ -444,7 +444,7 @@ object FastDl {
         fun aShort() = aDurUs > 0 && aLastUs < aDurUs - 2_000_000
 
         /** The output must be about the size of its two inputs; a remux cannot be smaller by a percent. */
-        fun tooSmall() = inBytes > 0 && outBytes * 100 < inBytes * 99
+        fun tooSmall() = inBytes > 0 && outBytes < inBytes - maxOf(inBytes / 100, 65536L)
 
         fun ok() = !vShort() && !aShort() && !tooSmall()
 
