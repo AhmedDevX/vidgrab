@@ -504,8 +504,9 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Ui.ink(this@MainActivity))
             }
         }
-        showOwnFingerprint()
-        Updater.checkOnOpen(this)
+        // Startup extras must never close the app on a fresh install: a failure here is logged, not fatal.
+        try { showOwnFingerprint() } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
+        try { Updater.checkOnOpen(this) } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
 
         findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
         findViewById<Button>(R.id.whatsNewButton).setOnClickListener { WhatsNew.showAll(this) }
@@ -529,15 +530,17 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.rabtButton).setOnClickListener {
             openLink(if (RABT_URL.isNotEmpty()) RABT_URL else GITHUB_URL)
         }
-        if (!prefs.getBoolean("welcome_shown", false)) {
-            prefs.edit().putBoolean("welcome_shown", true).apply()
-            WhatsNew.markSeen(this)
-            showWelcome()
-        } else {
-            WhatsNew.showWhenReady(this)
-        }
+        try {
+            if (!prefs.getBoolean("welcome_shown", false)) {
+                prefs.edit().putBoolean("welcome_shown", true).apply()
+                WhatsNew.markSeen(this)
+                showWelcome()
+            } else {
+                WhatsNew.showWhenReady(this)
+            }
+        } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
         // Once per install/update: ask which offline translation languages to download (skippable).
-        TransPacks.maybeAsk(this)
+        try { TransPacks.maybeAsk(this) } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
 
         handleIntent(intent)
         lifecycleScope.launch {
@@ -600,7 +603,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         try { PrayerWidget.refreshLocation(this); PrayerWidget.refreshAll(this) } catch (_: Throwable) {}
-        AppLock.onStart(this)
+        try { AppLock.onStart(this) } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
     }
 
     override fun onStop() {
