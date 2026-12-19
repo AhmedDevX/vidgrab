@@ -31,7 +31,9 @@ android {
         // being typed again: the two were bumped by hand and drifted, and a build shipped labelled with the previous
         // version, which also meant its What's new entry could never match.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
-            ?.removePrefix("v") ?: ("1.6." + (code - 10000) + "-test")
+            ?.removePrefix("v")
+            // 1.6.x uses 10600 + x: 10636 is 1.6.36, not 1.6.636.
+            ?: if (code in 10600..10699) "1.6." + (code - 10600) + "-test" else "1.6.36-test"
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.
