@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 
 /**
  * A media stream fetched over several HTTP range connections at once, and a video stream joined with its
@@ -69,9 +70,10 @@ object FastDl {
 
     /**
      * Downloads [part] into [out] using [workers] connections at once. Ranges already on disk with every
-     * byte are kept, so a download that was stopped continues where it stopped. [onBytes] receives each
-     * piece as it lands; [gate] is called before every read (the caller waits there while a download is
-     * paused); [cancelled] ends the download.
+     * byte are kept, so a download that was stopped continues where it stopped. [onBytes] receives each byte of
+     * the file the first time it lands, and nothing for a byte that was already there, so the caller's progress
+     * can never add up to more than the file holds; [gate] is called before every read (the caller waits there
+     * while a download is paused); [cancelled] ends the download.
      */
     /** What the timing file needs to explain a slow transfer from facts: every connection that actually opened,
      *  how many bytes it moved and how long it lived, and how long the whole download waited for its first byte.
@@ -156,7 +158,31 @@ object FastDl {
         // Bytes actually written. The file is pre-sized so positional writes can land anywhere, so its length is not
         // evidence of a finished transfer: a job that wrote nothing would still read as the full size.
         val written = AtomicLong(0)
-        val count: (Long) -> Unit = { n -> written.addAndGet(n); onBytes(n) }
+        // What the file holds, counted once per byte, instead of what crossed the network. A slice that fails part
+        // way is retried from its own start, so traffic counts the same bytes again; the progress line then showed
+        // more downloaded than the file holds (88.3 MB of a 47.7 MB download) and the check at the end of this
+        // function, which exists to refuse a file with a hole in it, could be satisfied by bytes that were written
+        // twice. [coveredEnd] is the highest offset covered in each slice, so [mark] adds only what is new.
+        val slices = ((total + slice - 1) / slice).toInt().coerceAtLeast(1)
+        val coveredEnd = AtomicLongArray(slices)
+        val covered = AtomicLong(0)
+        fun mark(pos: Long, len: Int) {
+            if (len <= 0) return
+            val i = (pos / slice).toInt().coerceIn(0, slices - 1)
+            val base = i.toLong() * slice
+            val end = minOf(pos + len, total, base + slice)
+            if (end <= base) return
+            while (true) {
+                val old = coveredEnd.get(i)
+                if (end <= old) return
+                if (coveredEnd.compareAndSet(i, old, end)) {
+                    val fresh = end - maxOf(old, base)
+                    if (fresh > 0) { covered.addAndGet(fresh); onBytes(fresh) }
+                    return
+                }
+            }
+        }
+        val count: (Long, Int) -> Unit = { pos, len -> written.addAndGet(len.toLong()); mark(pos, len) }
         out.delete()
         val raf = java.io.RandomAccessFile(out, "rw").apply { setLength(total) }
         val ch = raf.channel
@@ -234,7 +260,8 @@ object FastDl {
             out.delete()
             throw if (it is Refused) Refused(it.message ?: "refused") else Fail(it.message ?: it.toString())
         }
-        if (written.get() != total) throw Fail("wrote ${written.get()} of $total bytes")
+        // Coverage, not traffic: a retried slice must not make up for a slice that never arrived whole.
+        if (covered.get() != total) throw Fail("covered ${covered.get()} of $total bytes")
         return out
     }
 
@@ -251,7 +278,7 @@ object FastDl {
     /** One slice, one attempt: ask for exactly this range and write it where it belongs. */
     private fun slice(
         part: Part, from: Long, to: Long, ch: java.nio.channels.FileChannel,
-        onBytes: (Long) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
+        onWrite: (Long, Int) -> Unit, onCode: (Int) -> Unit, gate: () -> Unit, cancelled: () -> Boolean,
         limit: Budget?, stop: java.util.concurrent.atomic.AtomicBoolean?, stats: Stats?,
         onRetry: (String, Long, Int) -> Unit, mode: Mode,
     ) {
@@ -305,7 +332,8 @@ object FastDl {
                         ch.write(java.nio.ByteBuffer.wrap(buf, off, n - off), pos)
                         pos += (n - off)
                         stats?.read(cid, n - off)
-                        onBytes((n - off).toLong())
+                        // The bytes landed at the offset this read started from; pos has already moved past them.
+                        onWrite(pos - (n - off), n - off)
                         limit?.await(n - off)
                     }
                     if (pos > to) break

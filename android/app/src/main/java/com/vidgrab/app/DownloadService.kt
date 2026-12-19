@@ -1463,8 +1463,18 @@ class DownloadService : Service() {
         // lean plain connection. A refusal or a stall moves one step down instead of failing the job or resolving the
         // link again. Their ladder also ends with a googlevideo redirector host; ours stops one rung earlier, and the
         // order and the trigger are theirs.
+        // How many ways of asking have been tried, so a restart can say so instead of looking like a fresh start.
+        var rungs = 0
         fun attempt(mode: FastDl.Mode): Throwable? {
             failure.set(null)
+            // A rung starts the file again: the partial files are deleted before the next attempt, so the count and
+            // the bar go back to zero at that same moment. Without this the count kept climbing across rungs, and
+            // the row read "88.3 MB / 47.7 MB" at 99% for the whole of the second attempt.
+            rungs++
+            done.set(0); lastBytes.set(0); lastSampleAt.set(System.currentTimeMillis())
+            job.doneBytes = 0L; job.percent = 0f; job.pctFloor = 0f
+            job.detail = getString(if (rungs > 1) R.string.fast_dl_restart else R.string.fast_dl_start)
+            publish()
             val t1 = Thread {
                 try {
                     FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
@@ -1502,7 +1512,6 @@ class DownloadService : Service() {
             val mode = FastDl.Mode.values()[rung]
             DlTiming.mark(job, "fastdl mode " + FastDl.Mode.RANGED_HEADER.name + " refused: " +
                 (ladderErr.message ?: "").take(120) + ": trying " + mode.name)
-            job.doneBytes = 0L
             vf.delete(); af.delete()
             ladderErr = attempt(mode)
             rung++

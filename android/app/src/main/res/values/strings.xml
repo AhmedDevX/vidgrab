@@ -293,6 +293,7 @@
     <string name="fastdl_chunk">Smallest range</string>
     <string name="fast_dl_start">Starting the video and the audio together...</string>
     <string name="fast_dl_detail">%1$s / %2$s  \u00b7  %3$s</string>
+    <string name="fast_dl_restart">Starting over: that way of asking did not work</string>
     <string name="fast_dl_join">Joining the video and the audio...</string>
     <string name="sub_fetch_menu">Download subtitles</string>
     <string name="sub_fetch_working">Fetching the subtitles...</string>
@@ -511,6 +512,8 @@
     <string name="wn_1613_3">The merge at the end copies both tracks in one interleaved pass, which takes seconds instead of 13.</string>
     <string name="wn_1613_4">The running row shows the video\'s name from the moment you tap, and the read line counts the seconds instead of sitting still.</string>
     <string name="wn_1613_5">Tap download on a link you already have: WAGHA says which quality is on the phone and offers Open the file, download again, or cancel.</string>
+                                                <string name="wn_1633_1">The progress line now counts the bytes that are actually in the file. A retried piece or a restarted attempt no longer makes a download look bigger than the file: the numbers never pass the total, and the bar goes back to zero when the downloader starts over instead of sitting at 99%.</string>
+                                                <string name="wn_1633_2">The check that refuses an incomplete file uses the same count now, so a file with a gap in it is refused even when retried bytes made the total look complete.</string>
                                                 <string name="wn_1632_1">The backup now covers every setting in the app, not only the playlists: the dhikr reminder, the tasbih count, the widgets and the ad-block exceptions are in it too.</string>
                                                 <string name="wn_1632_2">A restored playlist finds its files again by name and size, so the songs open even when the phone gave them new addresses.</string>
                                                 <string name="wn_1632_3">After a reinstall, WAGHA says once that its files are still in Download/VidGrab and points at Settings > Downloads > Folder.</string>

@@ -25,10 +25,10 @@ android {
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
         versionCode = (project.findProperty("vidgrabVersionCode") as String?)
-            ?.toIntOrNull() ?: 10632
+            ?.toIntOrNull() ?: 10633
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
-            ?.removePrefix("v") ?: "1.6.32-test"
+            ?.removePrefix("v") ?: "1.6.33-test"
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.
