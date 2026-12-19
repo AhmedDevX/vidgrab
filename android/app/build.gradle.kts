@@ -24,11 +24,14 @@ android {
         minSdk = 29
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
-        versionCode = (project.findProperty("vidgrabVersionCode") as String?)
+        val code = (project.findProperty("vidgrabVersionCode") as String?)
             ?.toIntOrNull() ?: 10636
-        // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
+        versionCode = code
+        // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11. The default is derived from the code instead of
+        // being typed again: the two were bumped by hand and drifted, and a build shipped labelled with the previous
+        // version, which also meant its What's new entry could never match.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
-            ?.removePrefix("v") ?: "1.6.35-test"
+            ?.removePrefix("v") ?: ("1.6." + (code - 10000) + "-test")
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.
