@@ -130,4 +130,14 @@ class BackupTest {
         assertNull(Backup.decode("""{"hello":1}"""))
         assertNull(Backup.decode("not json at all"))
     }
+
+    /** The automatic copy is written once a day and not more, so it never costs anything on every launch. */
+    @Test
+    fun theAutomaticBackupIsDueOnceADay() {
+        val now = 1_000_000_000_000L
+        assertTrue("never written means due", Backup.autoDue(0L, now))
+        assertFalse("written an hour ago is not due", Backup.autoDue(now - 60 * 60 * 1000L, now))
+        assertFalse("written 23 hours ago is not due", Backup.autoDue(now - 23 * 60 * 60 * 1000L, now))
+        assertTrue("written 25 hours ago is due", Backup.autoDue(now - 25 * 60 * 60 * 1000L, now))
+    }
 }

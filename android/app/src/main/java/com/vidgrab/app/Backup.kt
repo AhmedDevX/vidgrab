@@ -207,6 +207,63 @@ object Backup {
         return out
     }
 
+    /** The automatic copy lives in the same folder as the downloads, so an uninstall cannot take it. */
+    const val AUTO_NAME = "wagha-backup.json"
+    private const val AUTO_AT = "backup_auto_at"
+    private const val AUTO_EVERY_MS = 24 * 60 * 60 * 1000L
+
+    /** A fresh install: nothing of the user's own has been written yet, so a backup found on the phone is worth
+     *  offering before anything overwrites it. */
+    fun isFresh(ctx: Context): Boolean = try {
+        val s = ctx.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+        s.all.keys.none { it == KEY_FAVS || it == KEY_PLAYLISTS || it == KEY_HIDDEN || it.startsWith(KEY_ORDER) }
+    } catch (_: Throwable) { false }
+
+    /** True when the automatic backup is due: once a day, or on a fresh install where nothing has been written. */
+    fun autoDue(lastAt: Long, now: Long): Boolean = lastAt <= 0L || now - lastAt > AUTO_EVERY_MS
+
+    /** Writes the automatic backup into Download/WAGHA next to the downloads. Returns the item count, or -1. */
+    fun autoWrite(ctx: Context): Int = try {
+        val now = System.currentTimeMillis()
+        val prefs = ctx.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+        if (!autoDue(prefs.getLong(AUTO_AT, 0L), now)) -1 else {
+            val buf = java.io.ByteArrayOutputStream()
+            val n = write(ctx, buf)
+            CrashLog.saveNamed(ctx, AUTO_NAME, buf.toString("UTF-8"))
+            prefs.edit().putLong(AUTO_AT, now).apply()
+            n
+        }
+    } catch (_: Throwable) { -1 }
+
+    /** How many items the automatic backup holds, or -1 when there is none to read. */
+    fun autoRead(ctx: Context): Int = try {
+        val text = autoText(ctx)
+        val d = if (text == null) null else decode(text)
+        if (d == null) -1 else d.stores.values.sumOf { it.size }
+    } catch (_: Throwable) { -1 }
+
+    /** Restores from the automatic backup. Returns the item count, or -1. */
+    fun autoRestore(ctx: Context): Int = try {
+        val text = autoText(ctx)
+        if (text == null) -1 else read(ctx, text.byteInputStream())
+    } catch (_: Throwable) { -1 }
+
+    private fun autoText(ctx: Context): String? = try {
+        val dir = "Download/VidGrab"
+        val cols = arrayOf(MediaStore.MediaColumns._ID)
+        ctx.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, cols,
+            MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND " + MediaStore.MediaColumns.DISPLAY_NAME + " = ?",
+            arrayOf("$dir%", AUTO_NAME), null,
+        )?.use { c ->
+            if (!c.moveToFirst()) null else {
+                val id = c.getLong(0)
+                val uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+        }
+    } catch (_: Throwable) { null }
+
     fun write(ctx: Context, out: OutputStream): Int {
         val stores = storesOf(ctx)
         val encoded = encode(stores, refsFor(ctx, collectUris(stores)))

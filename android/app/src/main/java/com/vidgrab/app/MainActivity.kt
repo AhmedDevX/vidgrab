@@ -265,6 +265,36 @@ class MainActivity : AppCompatActivity() {
         // The files this folder holds are visible from this moment, which is when a list restored before the pick can
         // find its files again.
         Thread { try { Backup.repair(this@MainActivity) } catch (_: Throwable) {} }.start()
+        // His data has to survive a reinstall without him remembering to export it: a copy in the same folder as the
+        // downloads every day, and on a fresh install the copy that is already there is offered before anything is
+        // written over it. allowBackup stays false on purpose (the device identity key and the pairing pins), so this
+        // file is the whole of the safety net.
+        Thread {
+            try {
+                val found = if (Backup.isFresh(this@MainActivity)) Backup.autoRead(this@MainActivity) else -1
+                if (found > 0) {
+                    runOnUiThread {
+                        try {
+                            androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                                .setTitle(getString(R.string.backup_found_title))
+                                .setMessage(getString(R.string.backup_found_body, found))
+                                .setPositiveButton(getString(R.string.backup_found_yes)) { _, _ ->
+                                    Thread {
+                                        val n = Backup.autoRestore(this@MainActivity)
+                                        runOnUiThread {
+                                            toast(if (n >= 0) getString(R.string.restore_done, n) else getString(R.string.restore_bad))
+                                        }
+                                    }.start()
+                                }
+                                .setNegativeButton(getString(R.string.backup_found_no), null)
+                                .show()
+                        } catch (_: Throwable) {}
+                    }
+                } else {
+                    Backup.autoWrite(this@MainActivity)
+                }
+            } catch (_: Throwable) {}
+        }.start()
         dlFolderRefresh?.invoke()
         refreshLibraries()
     }

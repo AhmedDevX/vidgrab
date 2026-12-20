@@ -1337,4 +1337,9 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="wn_1636_2">A link that is not from YouTube is no longer logged as a failed fast read. It says the fast path does not apply, so the timing file tells the truth about what was tried.</string>
     <string name="wn_1637_1">The joining of picture and sound is back to the system merge, which is slower but produces a file that plays to the end. The new fast merge is off until it passes a full-length test: it made his 50-minute video in under four seconds and the video broke partway through. Also, the app no longer re-reads the whole file after downloading it before joining, which cost 22 seconds on a 513 MB video and told nobody anything.</string>
     <string name="wn_1638_1">Joining picture and sound is fast again, and now correct on the kind of video that broke before: the merge keeps the exact display time of every frame, so a video plays to the end instead of stopping partway. On a 50-minute file the join takes about four seconds instead of minutes.</string>
+    <string name="backup_found_title">A backup is on this phone</string>
+    <string name="backup_found_body">WAGHA found a backup of your lists and settings with %1$d items. Restore it?</string>
+    <string name="backup_found_yes">Restore</string>
+    <string name="backup_found_no">Not now</string>
+    <string name="wn_1639_1">Your lists and settings now save themselves: once a day a copy goes into the WAGHA folder next to your downloads, where an uninstall cannot reach it. Install the app again and it offers that copy before anything is written over it, so a reinstall no longer costs you your playlists, favourites, dhikr reminder, tasbih count or widgets.</string>
 </resources>
