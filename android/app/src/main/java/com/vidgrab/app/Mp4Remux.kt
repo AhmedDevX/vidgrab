@@ -102,7 +102,10 @@ object Mp4Remux {
 
     /** One sample as the fragments describe it: where its bytes are in the input, how big it is, how long it lasts and
      *  whether a player can start decoding there. */
-    private class Sample(val offset: Long, val size: Long, val dur: Long, val sync: Boolean)
+    private class Sample(val offset: Long, val size: Long, val dur: Long, val sync: Boolean,
+                         /** Composition offset: how far this sample's presentation time sits from its decode time. A
+                          *  stream with B-frames lives or dies by this, and dropping it is what broke his video. */
+                         val cts: Int = 0)
 
     /** Reads the samples of a fragmented file out of its moof/traf/trun boxes.
      *
@@ -166,13 +169,13 @@ object Mp4Remux {
                     for (i in 0 until count) {
                         val dur = if (perDur) { val v = u32(tr, p); p += 4; v } else runDur
                         val size = if (perSize) { val v = u32(tr, p); p += 4; v } else runSize
-                        if (perCts) p += 4
+                        val cts = if (perCts) { val v = u32(tr, p).toInt(); p += 4; v } else 0
                         val flags = if (perFlags) { val v = u32(tr, p); p += 4; v } else runFlags
                         val effective = if (i == 0 && firstFlags != null) firstFlags else flags
                         // Bit 16 is "sample is not a sync sample"; everything else can be decoded from.
                         val sync = (effective and 0x00010000L) == 0L
                         if (dur <= 0 || size <= 0) throw Fail("fragment states no size or duration")
-                        out.add(Sample(off, size, dur, sync))
+                        out.add(Sample(off, size, dur, sync, cts))
                         off += size
                     }
                 }
@@ -350,6 +353,7 @@ object Mp4Remux {
     private fun buildStbl(inp: Input, samples: List<Sample>, stsd: ByteArray): ByteArray {
         val n = samples.size
         // stts: runs of the same duration.
+        var cttsBox: ByteArray? = null
         val sttsOut = java.io.ByteArrayOutputStream()
         var k = 0
         val pairs = ArrayList<Pair<Long, Long>>()
@@ -371,6 +375,30 @@ object Mp4Remux {
         writeU32(stszOut, n.toLong())
         for (sm in samples) writeU32(stszOut, sm.size)
 
+        // ctts: the composition offsets the fragments carried. A fragmented stream with B-frames keeps presentation
+        // order here, and the merge used to drop it: every count still matched and a player stopped partway through
+        // because the presentation times no longer lined up with the decode times.
+        val ctsRuns = ArrayList<Pair<Long, Int>>()
+        var ci = 0
+        while (ci < n) {
+            val v = samples[ci].cts
+            var cj = ci
+            while (cj < n && samples[cj].cts == v) cj++
+            ctsRuns.add((cj - ci).toLong() to v)
+            ci = cj
+        }
+        if (ctsRuns.size > 1 || (ctsRuns.isNotEmpty() && ctsRuns[0].second != 0)) {
+            val neg = ctsRuns.any { it.second < 0 }
+            val cttsOut = java.io.ByteArrayOutputStream()
+            writeU32(cttsOut, if (neg) 0x01000000 else 0)   // version 1 carries signed offsets
+            writeU32(cttsOut, ctsRuns.size.toLong())
+            for ((c, v) in ctsRuns) {
+                writeU32(cttsOut, c)
+                if (neg) writeI32(cttsOut, v) else writeU32(cttsOut, v.toLong() and 0xffffffffL)
+            }
+            cttsBox = box("ctts", cttsOut.toByteArray())
+        }
+
         // One chunk per sample, so stsc is a single entry and stco lists every sample's offset.
         val stscOut = java.io.ByteArrayOutputStream()
         writeU32(stscOut, 0)
@@ -387,6 +415,7 @@ object Mp4Remux {
         val parts = ArrayList<ByteArray>()
         parts.add(stsd)
         parts.add(box("stts", sttsOut.toByteArray()))
+        cttsBox?.let { parts.add(it) }
         parts.add(box("stsc", stscOut.toByteArray()))
         parts.add(box("stsz", stszOut.toByteArray()))
         val syncIdx = samples.indices.filter { samples[it].sync }
@@ -410,6 +439,13 @@ object Mp4Remux {
             if (old >= sp.bodyStart && old < sp.end) return inp.newStarts[k] + (old - sp.bodyStart)
         }
         throw Fail("sample outside the media data in " + inp.file.name)
+    }
+
+    private fun writeI32(out: java.io.ByteArrayOutputStream, v: Int) {
+        out.write((v ushr 24) and 0xff)
+        out.write((v ushr 16) and 0xff)
+        out.write((v ushr 8) and 0xff)
+        out.write(v and 0xff)
     }
 
     private fun writeU32(out: java.io.ByteArrayOutputStream, v: Long) {

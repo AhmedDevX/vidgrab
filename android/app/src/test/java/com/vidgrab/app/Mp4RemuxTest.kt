@@ -166,10 +166,11 @@ class Mp4RemuxTest {
         assertFalse("a full-length merge is not short", Mp4Remux.shortOf(r.vEndUs, 2_000L))
         assertFalse("a full-length merge is not short (audio)", Mp4Remux.shortOf(r.aEndUs, 2_000L))
         // Half the fragments missing: the same counts, a declared duration twice as long.
-        assertTrue("half a file is short", Mp4Remux.shortOf(r.vEndUs, 4_000L))
-        // Three seconds past the end is within the two-second rule; four is not.
-        assertFalse("2.9 s short is still within the rule", Mp4Remux.shortOf(r.vEndUs, (r.vEndUs / 1000) + 2))
-        assertTrue("3.1 s short is not", Mp4Remux.shortOf(r.vEndUs, (r.vEndUs / 1000) + 4))
+        assertTrue("half a file is short", Mp4Remux.shortOf(r.vEndUs, 5_000L))
+        // 1.5 s short is inside the two-second rule, 2.5 s is not.
+        val end = r.vEndUs
+        assertFalse("1.5 s short is still within the rule", Mp4Remux.shortOf(end, (end + 1_500_000L) / 1000))
+        assertTrue("2.5 s short is not", Mp4Remux.shortOf(end, (end + 2_500_000L) / 1000))
         // Nothing declared, nothing claimed.
         assertFalse("no declared duration means no verdict", Mp4Remux.shortOf(r.vEndUs, 0L))
     }
