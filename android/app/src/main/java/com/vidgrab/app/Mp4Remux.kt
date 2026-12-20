@@ -429,6 +429,21 @@ object Mp4Remux {
         }
     } catch (_: Throwable) { true }
 
+    /** OFF until a full-length decode passes.
+     *
+     *  1.6.36 merged his 513 MB 50-minute download in 3,705 ms and the counts reached the declared end of both tracks,
+     *  and the file still breaks partway through playback: the samples are counted but the data they point at is wrong
+     *  past some point. That is an offset or size error that only a player discovers when it reaches it, so until a
+     *  long fragmented file decodes from start to end in a test, the platform merge does the joining. It is slow (440 s
+     *  on a smaller file) and it is correct, which is the trade that matters for a video someone wants to watch. */
+    const val ENABLED = false
+
+    /** A track that ends more than two seconds before the duration the source declares lost samples on the way here.
+     *  The platform merge applies the same rule to its own counts, so both paths hold a file to one standard. A declared
+     *  duration of zero means the source did not say, and then nothing is claimed. */
+    fun shortOf(endUs: Long, declaredMs: Long): Boolean =
+        declaredMs > 0 && endUs > 0 && endUs < declaredMs * 1000L - 2_000_000L
+
     /** Merge [video] and [audio] into [out]. Throws [Fail] when either file's tables cannot be used. */
     fun merge(video: File, audio: File, out: File): Result {
         val v = open(video)

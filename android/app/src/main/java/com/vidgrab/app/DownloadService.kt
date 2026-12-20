@@ -1578,13 +1578,13 @@ class DownloadService : Service() {
         // the destination's MediaStore descriptor measured 1372 s for 412 MB (about 300 KB/s) on a real phone, while
         // the same 412 MB came off the network and into cache in 212 s: the destination descriptor is not a writer the
         // muxer can drive at speed. The cache file plus one copy is the path that is fast, and the copy is sequential.
-        // Before the merge: where each downloaded file's own track ends. A short file and a bad merge look the same
-        // in the saved file, and this line is what tells them apart.
-        // The container shape decides how the merge has to read the file: a plain MP4 keeps its sample tables in moov,
-        // a fragmented one spreads them over moof boxes. Logged here so the two shapes can be told apart from a log.
-        DlTiming.mark(job, "fastdl files video " + FastDl.trackEnd(vf, "video/") +
+        // Where each downloaded file's own track ends, and whether it is fragmented. This reads every sample of both
+        // files with MediaExtractor: on his 513 MB download that was 22,436 ms, all of it after the bytes had arrived,
+        // and nothing used the answer. It now runs only when both merges have failed, which is the one moment its
+        // answer is worth the cost: it says whether the input file was short or the merge lost the samples.
+        fun inputScan(): String = "fastdl inputs video " + FastDl.trackEnd(vf, "video/") +
             " fragmented=" + AudioFix.fragmented(vf) + " | audio " + FastDl.trackEnd(af, "audio/") +
-            " fragmented=" + AudioFix.fragmented(af))
+            " fragmented=" + AudioFix.fragmented(af)
         // The merge copies the two payloads and rewrites the sample tables, which is seconds on a file that takes the
         // platform muxer minutes: that muxer costs about a millisecond per sample, and a long video is hundreds of
         // thousands of samples. A file whose tables cannot be read (a fragmented one, for now) is refused by Mp4Remux
@@ -1592,12 +1592,23 @@ class DownloadService : Service() {
         val muxReport = FastDl.MuxReport()
         var ok = false
         val remuxAt = System.currentTimeMillis()
-        try {
+        if (!Mp4Remux.ENABLED) DlTiming.mark(job, "fastdl merge: the platform merge (the fast merge is off until a full-length decode passes)")
+        if (Mp4Remux.ENABLED) try {
             val r = Mp4Remux.merge(vf, af, out)
-            ok = true
-            DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
-                " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
-                " samples to " + (r.aEndUs / 1000) + "ms bytes=" + r.bytes)
+            // The remux's own counts are the guard: a file whose last fragments never arrived merges into a short file
+            // that looks fine, because the movie duration is built from the tracks' own ends. Compared with the
+            // duration the source declares, which costs nothing: it is already in the player info.
+            val declaredMs = info.seconds * 1000L
+            if (Mp4Remux.shortOf(r.vEndUs, declaredMs) || Mp4Remux.shortOf(r.aEndUs, declaredMs)) {
+                DlTiming.mark(job, "fastdl remux short: video to " + (r.vEndUs / 1000) + "ms audio to " +
+                    (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared (using the platform merge)")
+                try { out.delete() } catch (_: Throwable) {}
+            } else {
+                ok = true
+                DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
+                    " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
+                    " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes)
+            }
         } catch (e: Throwable) {
             DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(120) + " (using the platform merge)")
         }
@@ -1605,6 +1616,8 @@ class DownloadService : Service() {
             ok = FastDl.mux(vf, af, out, muxReport)
             DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
             if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
+            // Both merges are gone, so now the scan is worth its cost.
+            if (!ok) DlTiming.mark(job, inputScan())
         }
         dir.deleteRecursively()
         if (!ok || out.length() <= 0) {

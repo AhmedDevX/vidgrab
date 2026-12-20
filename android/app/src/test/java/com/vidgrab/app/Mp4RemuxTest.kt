@@ -1,6 +1,7 @@
 package com.vidgrab.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -150,6 +151,49 @@ class Mp4RemuxTest {
             "output ${out.length()} vs parts ${v.length() + a.length()}",
             out.length() >= v.length() + a.length() - 65536,
         )
+    }
+
+    /** The guard that replaced the pre-merge scan: the remux's own counts against the duration the source declares.
+     *  A merge that produces the full length passes; the same counts against a longer declared duration are short, and
+     *  a source that declares nothing is never called short on a guess. */
+    @Test
+    fun theRemuxCountsCatchATrackThatStopsEarly() {
+        val v = fixture("fx_v_frag.mp4")
+        val a = fixture("fx_a_frag.m4a")
+        val r = Mp4Remux.merge(v, a, File.createTempFile("guard-", ".mp4").also { it.deleteOnExit() })
+
+        // Both fixtures are 2 s long, so 2,000 ms is what the source would declare.
+        assertFalse("a full-length merge is not short", Mp4Remux.shortOf(r.vEndUs, 2_000L))
+        assertFalse("a full-length merge is not short (audio)", Mp4Remux.shortOf(r.aEndUs, 2_000L))
+        // Half the fragments missing: the same counts, a declared duration twice as long.
+        assertTrue("half a file is short", Mp4Remux.shortOf(r.vEndUs, 4_000L))
+        // Three seconds past the end is within the two-second rule; four is not.
+        assertFalse("2.9 s short is still within the rule", Mp4Remux.shortOf(r.vEndUs, (r.vEndUs / 1000) + 2))
+        assertTrue("3.1 s short is not", Mp4Remux.shortOf(r.vEndUs, (r.vEndUs / 1000) + 4))
+        // Nothing declared, nothing claimed.
+        assertFalse("no declared duration means no verdict", Mp4Remux.shortOf(r.vEndUs, 0L))
+    }
+
+    /** A fragmented file whose last bytes are gone must never come back claiming the full length: it is refused, or it
+     *  is short, and the guard above is what turns "short" into a fallback. */
+    @Test
+    fun aTruncatedFragmentFileIsRefusedOrShort() {
+        val v = fixture("fx_v_frag.mp4")
+        val a = fixture("fx_a_frag.m4a")
+        val full = Mp4Remux.merge(v, a, File.createTempFile("full-", ".mp4").also { it.deleteOnExit() })
+
+        val bytes = v.readBytes()
+        val cut = File.createTempFile("cut-", ".mp4").also { it.deleteOnExit() }
+        cut.writeBytes(bytes.copyOf(bytes.size - 2048))
+        var short = false
+        var refused = false
+        try {
+            val r = Mp4Remux.merge(cut, a, File.createTempFile("cut-out-", ".mp4").also { it.deleteOnExit() })
+            short = Mp4Remux.shortOf(r.vEndUs, full.vEndUs / 1000) || r.vSamples < full.vSamples
+        } catch (_: Mp4Remux.Fail) {
+            refused = true
+        }
+        assertTrue("a truncated fragment file is refused or comes out short", refused || short)
     }
 
     /** A fragmented pair: samples live in moof boxes, so the merge has to build the tables from the fragment runs.
