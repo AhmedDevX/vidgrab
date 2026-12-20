@@ -1,10 +1,10 @@
 package com.vidgrab.app
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
@@ -40,6 +40,9 @@ object AppLock {
     @Volatile private var flowActive = false
     /** True while a BiometricPrompt is on screen; a second one must never stack on the first. */
     @Volatile private var promptActive = false
+    /** Callback waiting on the system screen-lock activity (the fallback when the fingerprint prompt cannot run). */
+    private var pendingAuth: (() -> Unit)? = null
+    const val REQ_DEVICE_CREDENTIAL = 4242
     /** Number of app screens currently on screen; the app counts as "left" when it reaches 0. */
     private var started = 0
     private val overlays = mutableListOf<View>()
@@ -72,6 +75,9 @@ object AppLock {
 
     fun locked(): Boolean { overlays.removeAll { it.parent == null }; return overlays.isNotEmpty() }
 
+    /** True before the lock screen is even drawn (onCreate runs before onStart adds it): startup dialogs must wait. */
+    fun willLock(c: Context) = enabled(c) && !unlocked
+
     // ---- when to ask: every time the app comes back from the background (no grace time)
 
     /** Call from onStart of every app screen. */
@@ -102,9 +108,16 @@ object AppLock {
      *  does not count as leaving the app. */
     fun phoneAuth(act: AppCompatActivity, title: String, flow: Boolean = false, onOk: () -> Unit) {
         if (promptActive || act.isFinishing || act.isDestroyed) return
-        // The system credential screen stops this activity; that must not count as leaving the app
-        // (it relocked and re-prompted in a loop, and on some phones the app simply exited).
+        // The system credential screen stops this activity; that must not count as leaving the app.
         flowActive = true
+        // Fingerprint/face only here. The old prompt also asked for DEVICE_CREDENTIAL inside
+        // BiometricPrompt, and on Ahmed's phone that combination closed the app the moment the
+        // lock screen appeared (video 2026-12-19: lock screen for a blink, then the launcher).
+        // The screen-lock PIN/pattern now goes through Android's own confirm-credential screen,
+        // which is the path every phone implements.
+        val biometric = BiometricManager.from(act)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
+        if (!biometric) { keyguardAuth(act, title, onOk); return }
         promptActive = true
         try {
             val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
@@ -112,22 +125,55 @@ object AppLock {
                     promptActive = false; flowActive = false; onOk()
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    // Cancel / no credential / lockout: stay on the lock screen, Unlock can be tapped again.
-                    promptActive = false; flowActive = false
+                    promptActive = false
                     try { CrashLog.note(act, "biometric error $errorCode: $errString") } catch (_: Throwable) {}
+                    // Cancel / no match lockout / hardware trouble: fall back to the phone's own
+                    // screen lock instead of leaving him stuck on (or thrown out of) the lock screen.
+                    if (!act.isFinishing && !act.isDestroyed) keyguardAuth(act, title, onOk)
+                    else flowActive = false
                 }
             })
             val info = BiometricPrompt.PromptInfo.Builder()
                 .setTitle(title)
-                .setAllowedAuthenticators(AUTHS)
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .setNegativeButtonText(act.getString(android.R.string.cancel))
                 .build()
             prompt.authenticate(info)
         } catch (t: Throwable) {
             // A prompt that cannot even launch must never take the whole app down with it.
-            promptActive = false; flowActive = false
+            promptActive = false
+            try { CrashLog.write(act, Thread.currentThread(), t) } catch (_: Throwable) {}
+            keyguardAuth(act, title, onOk)
+        }
+    }
+
+    /** Android's own screen-lock confirmation (fingerprint, PIN, pattern or password, as the phone is set up). */
+    private fun keyguardAuth(act: AppCompatActivity, title: String, onOk: () -> Unit) {
+        try {
+            val km = act.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            val intent = km.createConfirmDeviceCredentialIntent(title, null)
+            if (intent == null) {
+                // No screen lock set on the phone at all: there is nothing to confirm against,
+                // so do not lock him out of his own app.
+                flowActive = false; onOk(); return
+            }
+            pendingAuth = onOk
+            @Suppress("DEPRECATION") act.startActivityForResult(intent, REQ_DEVICE_CREDENTIAL)
+        } catch (t: Throwable) {
+            pendingAuth = null; flowActive = false
             try { CrashLog.write(act, Thread.currentThread(), t) } catch (_: Throwable) {}
             try { Toast.makeText(act, t.message ?: t.javaClass.simpleName, Toast.LENGTH_LONG).show() } catch (_: Throwable) {}
         }
+    }
+
+    /** Every app screen forwards onActivityResult here; returns true when it was the screen-lock answer. */
+    fun onAuthResult(requestCode: Int, resultCode: Int): Boolean {
+        if (requestCode != REQ_DEVICE_CREDENTIAL) return false
+        flowActive = false
+        val ok = pendingAuth; pendingAuth = null
+        if (resultCode == Activity.RESULT_OK) ok?.invoke()
+        // Cancelled: stay on the lock screen, Unlock can be tapped again.
+        return true
     }
 
     // ---- PIN dialogs
@@ -277,15 +323,17 @@ object AppLock {
             col.addView(pillButton(act.getString(R.string.lock_unlock), true) { phone() },
                 LinearLayout.LayoutParams(px(260), -2).apply { topMargin = px(26) })
         }
+        // The installed version, on the lock screen itself: every build used to arrive with the
+        // same file name, so this is how he can see the new one really replaced the old one.
+        col.addView(TextView(act).apply {
+            text = "v" + (try { act.packageManager.getPackageInfo(act.packageName, 0).versionName } catch (_: Throwable) { "" })
+            textSize = 13f; setTextColor(Ui.secondaryText(act)); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(16) })
         root.addView(col, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         act.findViewById<ViewGroup>(android.R.id.content).addView(root, ViewGroup.LayoutParams(-1, -1))
         root.tag = act
         overlays.add(root)
-        if (method(act) != "pin") Handler(Looper.getMainLooper()).postDelayed({
-            // Only prompt once the screen is fully resumed; prompting during start/stop is what
-            // made some phones drop straight out of the app.
-            if (root.parent != null && !act.isFinishing && !act.isDestroyed &&
-                act.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) phone()
-        }, 600)
+        // No automatic prompt: it fired while the screen was still starting (and while startup
+        // dialogs were up) and the app closed straight back to the launcher. Unlock is one tap.
     }
 }

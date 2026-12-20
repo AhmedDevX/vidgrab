@@ -530,17 +530,29 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.rabtButton).setOnClickListener {
             openLink(if (RABT_URL.isNotEmpty()) RABT_URL else GITHUB_URL)
         }
-        try {
-            if (!prefs.getBoolean("welcome_shown", false)) {
-                prefs.edit().putBoolean("welcome_shown", true).apply()
-                WhatsNew.markSeen(this)
-                showWelcome()
-            } else {
-                WhatsNew.showWhenReady(this)
+        // Startup dialogs wait until the lock screen is gone: onCreate runs before onStart draws
+        // it, so checking only locked() here let welcome/what's-new/translation dialogs stack on
+        // top of the lock screen while the fingerprint prompt was trying to open.
+        val startupDialogs = {
+            try {
+                if (!prefs.getBoolean("welcome_shown", false)) {
+                    prefs.edit().putBoolean("welcome_shown", true).apply()
+                    WhatsNew.markSeen(this)
+                    showWelcome()
+                } else {
+                    WhatsNew.showWhenReady(this)
+                }
+            } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
+            // Once per install/update: ask which offline translation languages to download (skippable).
+            try { TransPacks.maybeAsk(this) } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
+        }
+        if (AppLock.willLock(this)) {
+            lifecycleScope.launch {
+                while ((AppLock.willLock(this@MainActivity) || AppLock.locked()) && !isFinishing && !isDestroyed)
+                    kotlinx.coroutines.delay(300)
+                if (!isFinishing && !isDestroyed) startupDialogs()
             }
-        } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
-        // Once per install/update: ask which offline translation languages to download (skippable).
-        try { TransPacks.maybeAsk(this) } catch (e: Throwable) { CrashLog.write(this, Thread.currentThread(), e) }
+        } else startupDialogs()
 
         handleIntent(intent)
         lifecycleScope.launch {
@@ -609,6 +621,12 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         AppLock.onStop(this)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AppLock.onAuthResult(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onBackPressed() {

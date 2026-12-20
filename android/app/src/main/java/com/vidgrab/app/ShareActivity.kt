@@ -1,5 +1,6 @@
 package com.vidgrab.app
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -102,5 +103,11 @@ class ShareActivity : AppCompatActivity() {
         bmp
     } catch (e: Exception) {
         null
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AppLock.onAuthResult(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 }

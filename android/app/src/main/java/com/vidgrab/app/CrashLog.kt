@@ -18,9 +18,11 @@ import java.util.Locale
  * phone when the user sends it.
  */
 object CrashLog {
-    private const val NAME = "wagha-crash.txt"
+    // WAGHA 2 writes wagha2-crash.txt: both apps share Download/VidGrab, and one shared name
+    // made it impossible to tell which app a crash file came from.
+    private fun name(ctx: Context) = if (ctx.packageName.endsWith(".twin")) "wagha2-crash.txt" else "wagha-crash.txt"
 
-    fun file(ctx: Context) = File(ctx.filesDir, NAME)
+    fun file(ctx: Context) = File(ctx.filesDir, name(ctx))
 
     fun read(ctx: Context): String? = try { file(ctx).takeIf { it.exists() }?.readText() } catch (_: Throwable) { null }
 
@@ -61,7 +63,8 @@ object CrashLog {
 
     fun saveNamed(ctx: Context, name: String, text: String) = save(ctx, text, name, false)
 
-    private fun save(ctx: Context, text: String, NAME: String = CrashLog.NAME, keepInternal: Boolean = true) {
+    private fun save(ctx: Context, text: String, NAME: String? = null, keepInternal: Boolean = true) {
+        val NAME = NAME ?: name(ctx)
         if (keepInternal) try { file(ctx).writeText(text) } catch (_: Throwable) {}
         // Also in Download/VidGrab so it can be found and sent from the phone's own Files app.
         try {

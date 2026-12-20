@@ -414,4 +414,10 @@ class CleanerActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(-2, -2))
     }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AppLock.onAuthResult(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
 }

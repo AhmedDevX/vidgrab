@@ -188,4 +188,10 @@ class StatusActivity : AppCompatActivity() {
             ui.post { Toast.makeText(this, getString(R.string.wa_saved, ok), Toast.LENGTH_LONG).show() }
         }.start()
     }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AppLock.onAuthResult(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
 }

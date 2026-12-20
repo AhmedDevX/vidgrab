@@ -153,4 +153,10 @@ class VaultActivity : AppCompatActivity() {
             getString(R.string.lib_delete_forever), { f.delete(); refresh() },
             getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check).dialog.show()
     }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AppLock.onAuthResult(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
 }

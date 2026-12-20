@@ -145,6 +145,9 @@ object Updater {
 
     /** Call once from MainActivity.onCreate. Runs once per app process. */
     fun checkOnOpen(act: AppCompatActivity) {
+        // WAGHA 2 (the twin) has its own package: the original app's release must never be
+        // offered inside it, and no update dialog may stack on its lock screen at startup.
+        if (act.packageName.endsWith(".twin")) return
         if (!Notifs.enabled(act, Notifs.KEY_UPDATE)) return   // the user turned the update prompt off
         if (checked) return
         checked = true
