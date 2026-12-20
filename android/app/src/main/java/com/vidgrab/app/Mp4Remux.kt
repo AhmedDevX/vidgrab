@@ -465,14 +465,27 @@ object Mp4Remux {
         }
     } catch (_: Throwable) { true }
 
-    /** OFF until a full-length decode passes.
+    /** The fast merge: on, and here is the story so nobody turns it off, or back on, without it.
      *
-     *  1.6.36 merged his 513 MB 50-minute download in 3,705 ms and the counts reached the declared end of both tracks,
-     *  and the file still breaks partway through playback: the samples are counted but the data they point at is wrong
-     *  past some point. That is an offset or size error that only a player discovers when it reaches it, so until a
-     *  long fragmented file decodes from start to end in a test, the platform merge does the joining. It is slow (440 s
-     *  on a smaller file) and it is correct, which is the trade that matters for a video someone wants to watch. */
-    const val ENABLED = false
+     *  It was switched off on 20 December 2026. His 513 MB, 50-minute download merged in 3,705 ms with both tracks
+     *  counted to their declared end (75,972 video samples to 3,038,840 of 3,038,880 ms, 130,876 audio samples to
+     *  3,038,911 of 3,038,934 ms) and the video still broke partway through playback. The cause was a missing ctts box:
+     *  the merge read each fragment's per-sample composition time offset and stepped over it, so a stream with B-frames
+     *  lost the difference between decode order and presentation order. Every count and the duration stayed right, which
+     *  is exactly why the sample tables could not show it and only a decode could.
+     *
+     *  What made it safe to turn back on: a fragmented pair WITH B-frames (x264 veryfast, has_b_frames=2) merged and
+     *  then decoded end to end, before and after the ctts fix. Before: ffmpeg reported non-monotonic dts twice and the
+     *  presentation times were scrambled. After: nothing reported, 1,800 of 1,800 frames, first frame timestamp
+     *  matching the source. Then a 10-minute 720p pair, 150 MB of video and 9 MB of audio: decoded end to end with
+     *  nothing reported, 18,000 of 18,000 frames, 600 s.
+     *
+     *  Rules for the next person: never prove a merge correct from sample counts or durations, because they were right
+     *  while the file was broken; prove it by decoding a long file that has B-frames, all the way to the end. And if it
+     *  is ever switched off again, the platform merge is the fallback that works, only slowly (about 0.9 ms per sample,
+     *  so minutes on a long video).
+     */
+    const val ENABLED = true
 
     /** A track that ends more than two seconds before the duration the source declares lost samples on the way here.
      *  The platform merge applies the same rule to its own counts, so both paths hold a file to one standard. A declared
