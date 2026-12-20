@@ -112,7 +112,7 @@ object Engine {
     fun version(context: Context): String = try {
         YoutubeDL.getInstance().versionName(context.applicationContext)
             ?: YoutubeDL.getInstance().version(context.applicationContext) ?: "unknown"
-    } catch (e: Exception) { "unknown" }
+    } catch (e: Throwable) { "unknown" }
 
     /** Serializes yt-dlp updates (manual and nightly) against each other and against init.
      *  It cannot by itself keep an update out of a running download: downloads do not hold
@@ -156,9 +156,20 @@ object Engine {
             }
             error = null
             ready = true
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable, not Exception: a broken engine library surfaces as an
+            // Error (NoClassDefFoundError from ZipUtils when R8 ate Commons
+            // Compress, 1.6.17-twin) and must never take the whole app down at
+            // open. The UI stays up, yt-dlp is marked unavailable, FastDl still
+            // works, and init is retried lazily after the gap when a download
+            // actually needs the engine.
             error = e.message ?: e.toString()
             lastInitFailAt = System.currentTimeMillis()
+            try {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                CrashLog.note(context, "yt-dlp engine init failed (app kept open):\n" + sw.toString())
+            } catch (_: Throwable) {}
         }
     }
 }

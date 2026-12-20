@@ -5,6 +5,14 @@
 
 # Download engine (yt-dlp + ffmpeg wrapper): reads JSON into its own classes and starts native code by name.
 -keep class com.yausername.** { *; }
+# youtubedl-common's ZipUtils unzips the bundled Python through Apache Commons
+# Compress, whose ArchiveStreamFactory registers archiver classes reflectively
+# and checks they are concrete. Without this keep, R8 shrinks/renames those
+# classes and init dies at startup with "class x8.a is not a concrete class"
+# (NoClassDefFoundError in ZipUtils.unzip, seen on 1.6.17-twin).
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.apache.commons.io.** { *; }
+-keep class org.apache.commons.lang3.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 -dontwarn com.fasterxml.jackson.**
 
