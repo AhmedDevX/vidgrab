@@ -32,7 +32,7 @@ import com.google.android.material.color.MaterialColors
 
 data class LibItem(
     val uri: Uri, val name: String, val size: Long, val mime: String?, val addedSec: Long,
-    /** True for a file in the folder the user picked (system folder picker) instead of Downloads/VidGrab. */
+    /** True for a file in the folder the user picked (system folder picker) instead of Downloads/SamaGrab. */
     val saf: Boolean = false,
     /** True for a song or video that was already on the phone (not downloaded by the app):
      *  removing it from the list never deletes it from the phone. */
@@ -43,7 +43,7 @@ data class LibItem(
     val path: String? = null,
 ) { val kind: FileKind get() = FileKind.of(name, mime) }
 
-/** Downloads page: files VidGrab saved to Download/VidGrab, filtered by type.
+/** Downloads page: files SamaGrab saved to Download/SamaGrab, filtered by type.
  *  With [hub] = true it is the Player tab instead: the same files organised as Audio, Video, Shorts, Favorites,
  *  Artists, Albums, Playlists and Topics. */
 class LibraryPage(private val context: Context, private val hub: Boolean = false) {
@@ -572,8 +572,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         fun filter(all: List<LibItem>, kind: FileKind?): List<LibItem> =
             if (kind == null) all else all.filter { it.kind == kind }
 
-        private const val LIVE_PATH = "Download/VidGrab/"
-        private const val TRASH_PATH = "Download/.VidGrabTrash/"
+        private const val LIVE_PATH = "Download/SamaGrab/"
+        private const val TRASH_PATH = "Download/.SamaGrabTrash/"
 
         /** Pure sorting helper. TYPE groups videos, then audio, then images, then other, each A to Z. */
         /** Songs first by default, videos first on the second press. */
@@ -642,7 +642,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         }
 
         /** [withDevice] adds the songs and videos the phone's own media index knows about. Only the Player tab
-         *  asks for those: the Downloads page lists what WAGHA downloaded itself, nothing else. */
+         *  asks for those: the Downloads page lists what Sama Grab downloaded itself, nothing else. */
         fun query(context: Context, trash: Boolean = false, withDevice: Boolean = false): List<LibItem> {
             val out = mutableListOf<LibItem>()
             val proj = arrayOf(
@@ -651,8 +651,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 MediaStore.Downloads.DATE_ADDED, MediaStore.MediaColumns.DURATION,
                 MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
                 MediaStore.MediaColumns.RELATIVE_PATH)
-            // Exact folder (and subfolders), not a prefix: "Download/VidGrab%" also
-            // matched a sibling folder like Download/VidGrab2.
+            // Exact folder (and subfolders), not a prefix: "Download/SamaGrab%" also
+            // matched a sibling folder like Download/SamaGrab2.
             val folder = if (trash) TRASH_PATH else LIVE_PATH
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj,
@@ -3076,7 +3076,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     fun refreshNow() { refresh() }
 
-    /** Moves the file between Download/VidGrab and a hidden trash folder by rewriting its MediaStore path.
+    /** Moves the file between Download/SamaGrab and a hidden trash folder by rewriting its MediaStore path.
      *  Works for files this install created; files from an older install may refuse (shown as a message). */
     private fun moveTo(it: LibItem, path: String, doneMsg: Int) {
         try {
@@ -3115,7 +3115,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         } catch (_: Exception) {}
     }
 
-    /** A file WAGHA did not download: Android's delete dialog removes it from the phone for good. */
+    /** A file Sama Grab did not download: Android's delete dialog removes it from the phone for good. */
     private fun deleteOnDevice(list: List<LibItem>) {
         val ask = requestDeviceDelete
         if (ask == null || list.isEmpty()) {
@@ -3144,7 +3144,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val list = selectedItems()
         if (list.isEmpty()) return
         val toPath = if (showTrash) LIVE_PATH else TRASH_PATH
-        // Files WAGHA did not download (or files in a picked folder) have no trash of their own: they are deleted.
+        // Files Sama Grab did not download (or files in a picked folder) have no trash of their own: they are deleted.
         val permanent = list.filter { it.external || it.saf }
         val trashable = list.filter { !it.external && !it.saf }
         val go = {

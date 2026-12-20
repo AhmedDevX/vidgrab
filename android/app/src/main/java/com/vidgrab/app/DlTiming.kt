@@ -4,9 +4,9 @@ import android.content.Context
 
 /** A small timeline of one download's start, kept so a slow start can be explained from facts instead of guesses.
  *  It lists yt-dlp's own lines with the milliseconds since the download was accepted, and is written to
- *  Download/VidGrab/wagha-timing.txt when the download ends. Nothing is uploaded: the file only leaves the phone when the user sends it. */
+ *  Download/SamaGrab/samagrab-timing.txt when the download ends. Nothing is uploaded: the file only leaves the phone when the user sends it. */
 object DlTiming {
-    private const val NAME = "wagha-timing.txt"
+    private const val NAME = "samagrab-timing.txt"
 
     internal fun mark(job: DownloadService.Job, text: String) {
         synchronized(job.timeline) {

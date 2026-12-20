@@ -466,7 +466,7 @@ object Pictures {
             Thread {
                 val uri = try {
                     val full = decode(ctx, pic.uri, 4096) ?: throw IllegalStateException("decode")
-                    saveJpeg(ctx, e.render(full), "WAGHA_" + System.currentTimeMillis() + ".jpg")
+                    saveJpeg(ctx, e.render(full), "Sama Grab_" + System.currentTimeMillis() + ".jpg")
                 } catch (_: Throwable) { null }
                 h.post {
                     saving = false
@@ -499,7 +499,7 @@ object Pictures {
     private fun saveJpeg(c: Context, bmp: Bitmap, name: String): Uri? {
         val cv = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name); put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= 29) { put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/VidGrab"); put(MediaStore.Images.Media.IS_PENDING, 1) }
+            if (Build.VERSION.SDK_INT >= 29) { put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/SamaGrab"); put(MediaStore.Images.Media.IS_PENDING, 1) }
         }
         val uri = c.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: return null
         val ok = c.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) } ?: false

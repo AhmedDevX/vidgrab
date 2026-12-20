@@ -21,7 +21,7 @@ import java.util.concurrent.Executors
 
 /** WhatsApp statuses: shows the status pictures and videos WhatsApp keeps on the phone and saves the ones you pick.
  *  Android does not let an app read another app's files on its own, so the user picks WhatsApp's ".Statuses" folder once
- *  with the system folder picker (VidGrab then keeps read access to just that folder). */
+ *  with the system folder picker (SamaGrab then keeps read access to just that folder). */
 class StatusActivity : AppCompatActivity() {
     private val pool = Executors.newFixedThreadPool(3)
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())

@@ -12,13 +12,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 /**
- * Dhikr and ayah reminders: a heads-up notification every N minutes, also while WAGHA is closed.
+ * Dhikr and ayah reminders: a heads-up notification every N minutes, also while Sama Grab is closed.
  *
  * What Android allows, honestly: a Dynamic Island is an iPhone feature and does not exist here, so the reminder is an
  * ordinary notification that shows on top and then stays in the shade until it is dismissed. A
  * heads-up needs notifications allowed (Android 13+) and a high-importance channel. When the phone sleeps (Doze) or
  * Honor's battery manager holds apps back, an alarm can arrive late; the exact-alarm permission makes it on time, and
- * without it WAGHA still schedules the reminder, just less exactly.
+ * without it Sama Grab still schedules the reminder, just less exactly.
  */
 object DhikrReminder {
     const val PREFS = "dhikr_reminders"
@@ -306,7 +306,7 @@ class DhikrActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == ACTION_NEXT) DhikrReminder.notifyNow(context)
     }
-    companion object { const val ACTION_NEXT = "com.vidgrab.twin.DHIKR_NEXT" }
+    companion object { const val ACTION_NEXT = "com.samagrab.app.DHIKR_NEXT" }
 }
 
 /** Android forgets alarms when the phone restarts; this puts the reminder back if it is switched on. */

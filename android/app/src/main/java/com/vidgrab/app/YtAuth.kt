@@ -17,7 +17,7 @@ import java.security.MessageDigest
 import java.net.URLEncoder
 
 /** The YouTube sign-in used by the personal lists. The user signs in once on Google's own page inside a WebView; the cookies
- *  stay in the app's WebView cookie store. WAGHA never sees the password. The cookies are used only to ask YouTube for the
+ *  stay in the app's WebView cookie store. Sama Grab never sees the password. The cookies are used only to ask YouTube for the
  *  user's own Home, Music Home, subscriptions and channel list. A switch in Settings turns this off. */
 object YtAuth {
     private const val YT = "https://www.youtube.com"

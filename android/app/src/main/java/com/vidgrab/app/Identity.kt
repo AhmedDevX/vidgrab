@@ -115,7 +115,7 @@ class Identity private constructor(
             gen.initialize(java.security.spec.ECGenParameterSpec("secp256r1"), SecureRandom())
             val pair = gen.generateKeyPair()
             val now = System.currentTimeMillis()
-            val subject = X500Name("CN=VidGrab, O=VidGrab")
+            val subject = X500Name("CN=SamaGrab, O=SamaGrab")
             val builder = JcaX509v3CertificateBuilder(
                 subject,
                 BigInteger(160, SecureRandom()),

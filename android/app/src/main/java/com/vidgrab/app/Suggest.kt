@@ -27,7 +27,7 @@ object Suggest {
             val c = (URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=" + URLEncoder.encode(q, "UTF-8"))
                 .openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4000; readTimeout = 4000
-                setRequestProperty("User-Agent", "VidGrab-app")
+                setRequestProperty("User-Agent", "SamaGrab-app")
             }
             if (c.responseCode != 200) emptyList()
             else parse(c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })

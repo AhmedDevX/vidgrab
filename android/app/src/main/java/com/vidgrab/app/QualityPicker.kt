@@ -237,7 +237,16 @@ object QualityPicker {
         // The yt-dlp read below still runs, for the subtitle list; it only fills the sizes when this one came back empty.
         val sizesFromPlayer = java.util.concurrent.atomic.AtomicBoolean(false)
         Thread {
-            val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@Thread
+            val fi = try { YtFast.info(url) } catch (_: Exception) { null }
+            if (fi == null) {
+                act.runOnUiThread {
+                    if (alive && !act.isFinishing) {
+                        opts.values.forEach { it.size.text = "" }
+                        android.widget.Toast.makeText(act, R.string.unsupported_site, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+                return@Thread
+            }
             val texts = try {
                 val fmts = YtFast.fmts(fi)
                 Array(QUALITIES.size) { i -> rowSizeText(act, fmts, QUALITIES[i], fi.seconds, fi.topHeight) }

@@ -534,7 +534,7 @@ class DeenyPage(
             try {
                 val c = java.net.URL(MUSHAF_URL).openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 20000; c.readTimeout = 30000; c.instanceFollowRedirects = true
-                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) WAGHA")
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) Sama Grab")
                 if (c.responseCode !in 200..299) throw java.io.IOException("HTTP " + c.responseCode)
                 val total = c.contentLengthLong
                 var done = 0L; var lastUi = 0L
@@ -765,7 +765,7 @@ class DeenyPage(
         val cache = File(ctx.filesDir, "reciters.json")
         var txt: String? = try {
             val c = java.net.URL("https://www.mp3quran.net/api/v3/reciters?language=ar").openConnection() as java.net.HttpURLConnection
-            c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", "VidGrab/1.0")
+            c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", "SamaGrab/1.0")
             c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.also { cache.writeText(it) }
         } catch (e: Throwable) { null }
         if (txt == null && cache.exists()) txt = cache.readText()

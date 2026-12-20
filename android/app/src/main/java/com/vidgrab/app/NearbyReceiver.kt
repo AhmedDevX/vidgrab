@@ -21,7 +21,7 @@ import org.json.JSONObject
 /**
  * Nearby (Bluetooth + Wi-Fi Direct) receive side.
  *
- * Advertises this phone so nearby VidGrab installs can find it without any
+ * Advertises this phone so nearby SamaGrab installs can find it without any
  * shared Wi-Fi. Every inbound connection shows the API's 4-digit code for
  * visual confirmation, every file offer needs an explicit accept, and the
  * sender is always shown as unverified.

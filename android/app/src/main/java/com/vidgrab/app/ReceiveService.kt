@@ -88,12 +88,12 @@ object ReceiveBus {
 class ReceiveService : Service() {
 
     companion object {
-        const val ACTION_START = "com.vidgrab.twin.RECEIVE_START"
-        const val ACTION_STOP = "com.vidgrab.twin.RECEIVE_STOP"
-        const val ACTION_ACCEPT = "com.vidgrab.twin.OFFER_ACCEPT"
-        const val ACTION_DECLINE = "com.vidgrab.twin.OFFER_DECLINE"
-        const val ACTION_CODE_ACCEPT = "com.vidgrab.twin.CODE_ACCEPT"
-        const val ACTION_CODE_DECLINE = "com.vidgrab.twin.CODE_DECLINE"
+        const val ACTION_START = "com.samagrab.app.RECEIVE_START"
+        const val ACTION_STOP = "com.samagrab.app.RECEIVE_STOP"
+        const val ACTION_ACCEPT = "com.samagrab.app.OFFER_ACCEPT"
+        const val ACTION_DECLINE = "com.samagrab.app.OFFER_DECLINE"
+        const val ACTION_CODE_ACCEPT = "com.samagrab.app.CODE_ACCEPT"
+        const val ACTION_CODE_DECLINE = "com.samagrab.app.CODE_DECLINE"
         private const val NOTIF_ID = 3
         private const val OFFER_NOTIF_ID = 4
         private const val DONE_NOTIF_ID = 5
@@ -175,7 +175,7 @@ class ReceiveService : Service() {
         stopServerOnly()
         try {
             identity = Identity.loadOrCreate(this)
-            val name = "VidGrab-${identity.deviceId}"
+            val name = "SamaGrab-${identity.deviceId}"
             val srv = TransferServer(0, identity, receiveDir(), transferUi,
                 openTarget = { name, _ -> downloadsTarget(name) })
             srv.makeSecure(identity.serverSocketFactory())
@@ -283,7 +283,7 @@ class ReceiveService : Service() {
         nm.cancel(CODE_NOTIF_ID)
     }
 
-    /** Stream uploads straight into a PENDING public Downloads/VidGrab
+    /** Stream uploads straight into a PENDING public Downloads/SamaGrab
      *  entry: invisible until committed, deleted on abort, and no second
      *  copy of the file is ever needed (matters for multi-GB transfers).
      *  Falls back to app-private storage if MediaStore is unavailable. */
@@ -292,7 +292,7 @@ class ReceiveService : Service() {
             val resolver = contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/VidGrab")
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/SamaGrab")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(
@@ -312,7 +312,7 @@ class ReceiveService : Service() {
                         uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME),
                         null, null, null
                     )?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: name
-                    return "Download/VidGrab/$realName"
+                    return "Download/SamaGrab/$realName"
                 }
                 override fun abort() { resolver.delete(uri, null, null) }
             }

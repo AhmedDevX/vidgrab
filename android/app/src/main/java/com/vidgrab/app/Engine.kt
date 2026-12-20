@@ -1,10 +1,9 @@
 package com.vidgrab.app
 
 import android.content.Context
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
 
-/** Lazy one-time init of the embedded yt-dlp + ffmpeg engine. */
+/** Legacy engine facade. Sama Grab is Flow-style only: InnerTube extraction
+ *  (YtFast) + FastDl range downloads. There is no yt-dlp engine to init. */
 object Engine {
     /** The bundled QuickJS runtime (a PIE executable shipped as libqjs.so).
      *  yt-dlp needs a JS runtime for current YouTube extraction; it is not
@@ -96,23 +95,13 @@ object Engine {
     @Volatile
     private var warmed = false
     fun warm(context: Context) {
-        if (warmed) return
-        synchronized(this) { if (warmed) return }
-        try {
-            ensureInit(context)
-            if (!ready) return
-            val req = com.yausername.youtubedl_android.YoutubeDLRequest("--version")
-            com.yausername.youtubedl_android.YoutubeDL.getInstance().execute(req, null, null)
-            warmed = true
-        } catch (_: Throwable) {
-        }
+        // Sama Grab has no yt-dlp engine to warm: extraction is InnerTube
+        // (YtFast) and downloading is FastDl. Nothing starts at app open.
+        warmed = true
     }
 
     /** Installed yt-dlp version (what the app actually runs), or "unknown". */
-    fun version(context: Context): String = try {
-        YoutubeDL.getInstance().versionName(context.applicationContext)
-            ?: YoutubeDL.getInstance().version(context.applicationContext) ?: "unknown"
-    } catch (e: Throwable) { "unknown" }
+    fun version(context: Context): String = "Flow-style (no yt-dlp)"
 
     /** Serializes yt-dlp updates (manual and nightly) against each other and against init.
      *  It cannot by itself keep an update out of a running download: downloads do not hold
@@ -120,16 +109,8 @@ object Engine {
     private val updateLock = Any()
 
     /** Update yt-dlp; returns a human line with real status and version. */
-    fun update(context: Context, nightly: Boolean): String = synchronized(updateLock) {
-        val ch = if (nightly) YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
-        val st = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, ch)
-        val name = if (nightly) "nightly" else "stable"
-        when (st) {
-            YoutubeDL.UpdateStatus.DONE -> "Updated ($name). yt-dlp ${version(context)}"
-            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Already up to date ($name). yt-dlp ${version(context)}"
-            else -> "Update finished ($name). yt-dlp ${version(context)}"
-        }
-    }
+    fun update(context: Context, nightly: Boolean): String =
+        context.getString(R.string.unsupported_site)
 
     @Volatile
     var ready = false
@@ -147,29 +128,10 @@ object Engine {
 
     @Synchronized
     fun ensureInit(context: Context) {
-        if (ready) return
-        if (error != null && System.currentTimeMillis() - lastInitFailAt < INIT_RETRY_GAP_MS) return
-        try {
-            synchronized(updateLock) {
-                YoutubeDL.getInstance().init(context.applicationContext)
-                FFmpeg.getInstance().init(context.applicationContext)
-            }
-            error = null
-            ready = true
-        } catch (e: Throwable) {
-            // Throwable, not Exception: a broken engine library surfaces as an
-            // Error (NoClassDefFoundError from ZipUtils when R8 ate Commons
-            // Compress, 1.6.17-twin) and must never take the whole app down at
-            // open. The UI stays up, yt-dlp is marked unavailable, FastDl still
-            // works, and init is retried lazily after the gap when a download
-            // actually needs the engine.
-            error = e.message ?: e.toString()
-            lastInitFailAt = System.currentTimeMillis()
-            try {
-                val sw = java.io.StringWriter()
-                e.printStackTrace(java.io.PrintWriter(sw))
-                CrashLog.note(context, "yt-dlp engine init failed (app kept open):\n" + sw.toString())
-            } catch (_: Throwable) {}
-        }
+        // Sama Grab never initializes yt-dlp (its bundled-Python unzip is what
+        // crashed the twin at open). Legacy call sites check [ready] and stop
+        // with this clear message instead of silently using yt-dlp.
+        ready = false
+        error = context.getString(R.string.unsupported_site)
     }
 }

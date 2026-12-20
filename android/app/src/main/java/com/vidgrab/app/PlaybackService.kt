@@ -145,10 +145,10 @@ object PlayQueue {
  *  PlayerActivity; this service keeps the process alive and mirrors the shared PlaybackBridge state. */
 class PlaybackService : Service() {
     companion object {
-        const val ACTION_TOGGLE = "com.vidgrab.twin.PLAYBACK_TOGGLE"
-        const val ACTION_STOP = "com.vidgrab.twin.PLAYBACK_STOP"
-        const val ACTION_NEXT = "com.vidgrab.twin.PLAYBACK_NEXT"
-        const val ACTION_PREV = "com.vidgrab.twin.PLAYBACK_PREV"
+        const val ACTION_TOGGLE = "com.samagrab.app.PLAYBACK_TOGGLE"
+        const val ACTION_STOP = "com.samagrab.app.PLAYBACK_STOP"
+        const val ACTION_NEXT = "com.samagrab.app.PLAYBACK_NEXT"
+        const val ACTION_PREV = "com.samagrab.app.PLAYBACK_PREV"
         private const val NOTIF_ID = 4711
     }
 

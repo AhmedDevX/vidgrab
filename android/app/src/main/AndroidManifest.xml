@@ -27,7 +27,7 @@
 
     <!-- Nearby transfer (Google Nearby Connections: Bluetooth finds the
          phone, Wi-Fi Direct / private hotspot moves the bytes). The
-         neverForLocation flags are accurate: VidGrab never derives location
+         neverForLocation flags are accurate: SamaGrab never derives location
          from these scans. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
@@ -54,7 +54,7 @@
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:theme="@style/Theme.VidGrab"
+        android:theme="@style/Theme.SamaGrab"
         android:supportsRtl="true"
         android:allowBackup="false">
         <!-- allowBackup=false: the device identity key and fingerprint pins
@@ -75,14 +75,14 @@
         <receiver android:name=".PrayerWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.vidgrab.twin.PRAYER_REFRESH" />
+                <action android:name="com.samagrab.app.PRAYER_REFRESH" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_prayer_info" />
         </receiver>
         <receiver android:name=".AyahWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.vidgrab.twin.AYAH_NEXT" />
+                <action android:name="com.samagrab.app.AYAH_NEXT" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ayah_info" />
         </receiver>
@@ -248,23 +248,23 @@
             android:name=".PlayerActivity"
             android:exported="false"
             android:supportsPictureInPicture="true"
-            android:theme="@style/Theme.VidGrab.Player"
+            android:theme="@style/Theme.SamaGrab.Player"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
         <activity
             android:name=".VaultActivity"
             android:exported="false"
-            android:theme="@style/Theme.VidGrab" />
+            android:theme="@style/Theme.SamaGrab" />
 
         <activity
             android:name=".CleanerActivity"
             android:exported="false"
-            android:theme="@style/Theme.VidGrab" />
+            android:theme="@style/Theme.SamaGrab" />
 
         <activity
             android:name=".StatusActivity"
             android:exported="false"
-            android:theme="@style/Theme.VidGrab" />
+            android:theme="@style/Theme.SamaGrab" />
 
         <activity
             android:name=".ShareActivity"

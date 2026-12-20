@@ -193,7 +193,7 @@ object WatchPage {
         return web
     }
 
-    /** The same video opened in WAGHA's own YouTube tab, which is a full YouTube page inside the app. */
+    /** The same video opened in Sama Grab's own YouTube tab, which is a full YouTube page inside the app. */
     fun openInApp(ctx: Context, item: FeedItem) {
         try {
             ctx.startActivity(Intent(ctx, MainActivity::class.java)
@@ -391,7 +391,7 @@ object WatchPage {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         var watch: Runnable? = null
         fun webPlay() {
-            // No stream link could be read or played: the video opens in WAGHA's own YouTube tab, where YouTube plays it
+            // No stream link could be read or played: the video opens in Sama Grab's own YouTube tab, where YouTube plays it
             // normally. The embedded player is no longer used here (it answered error 152-4 on the phone).
             try { player?.release() } catch (_: Exception) {}
             player = null; pv.player = null

@@ -182,7 +182,7 @@ object Ringtone {
         }
     }
 
-    /** Blocking: copy the song into Ringtones/VidGrab once (reused later), then make that copy the default ringtone. */
+    /** Blocking: copy the song into Ringtones/SamaGrab once (reused later), then make that copy the default ringtone. */
     private fun apply(ctx: Context, uri: Uri, name: String, mimeHint: String?): Boolean {
         try {
             val res = ctx.contentResolver
@@ -192,7 +192,7 @@ object Ringtone {
                 "ogg", "opus" -> "audio/ogg"; "wav" -> "audio/x-wav"; "flac" -> "audio/flac"
                 "webm" -> "audio/webm"; else -> mimeHint?.takeIf { it.startsWith("audio/") } ?: "audio/mpeg"
             }
-            val dir = android.os.Environment.DIRECTORY_RINGTONES + "/VidGrab"
+            val dir = android.os.Environment.DIRECTORY_RINGTONES + "/SamaGrab"
             val audio = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             var dest: Uri? = null
             res.query(audio, arrayOf(MediaStore.Audio.Media._ID),

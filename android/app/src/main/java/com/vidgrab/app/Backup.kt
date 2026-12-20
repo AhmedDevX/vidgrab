@@ -18,7 +18,7 @@ object Backup {
 
     fun write(ctx: Context, out: OutputStream): Int {
         val root = JSONObject()
-        root.put("app", "WAGHA"); root.put("format", 1)
+        root.put("app", "Sama Grab"); root.put("format", 1)
         var n = 0
         val stores = JSONObject()
         for (name in STORES) {
@@ -45,10 +45,10 @@ object Backup {
         return n
     }
 
-    /** Returns how many entries were restored, or -1 when the file is not a WAGHA backup. */
+    /** Returns how many entries were restored, or -1 when the file is not a Sama Grab backup. */
     fun read(ctx: Context, input: InputStream): Int {
         // Bounded read: a wrong file picked by mistake used to be read whole into memory, which is an OOM on a
-        // large one. Anything past the cap is not a WAGHA backup.
+        // large one. Anything past the cap is not a Sama Grab backup.
         val bytes = try {
             val buf = java.io.ByteArrayOutputStream()
             val b = ByteArray(64 * 1024)
@@ -63,7 +63,7 @@ object Backup {
             buf.toByteArray()
         } catch (_: Exception) { return -1 }
         val root = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (_: Exception) { return -1 }
-        if (root.optString("app") != "WAGHA") return -1
+        if (root.optString("app") != "Sama Grab") return -1
         val stores = root.optJSONObject("stores") ?: return -1
         var n = 0
         for (name in STORES) {

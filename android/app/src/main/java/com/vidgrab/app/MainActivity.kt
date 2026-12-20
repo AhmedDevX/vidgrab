@@ -44,9 +44,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         /** Launcher shortcuts send this action with the tab index in [OPEN_TAB_EXTRA]. */
-        const val OPEN_TAB_ACTION = "com.vidgrab.twin.OPEN_TAB"
+        const val OPEN_TAB_ACTION = "com.samagrab.app.OPEN_TAB"
         /** Open a YouTube page inside the app's own YouTube tab (used when a video cannot play in the player). */
-        const val OPEN_YT_ACTION = "com.vidgrab.twin.OPEN_YT"
+        const val OPEN_YT_ACTION = "com.samagrab.app.OPEN_YT"
         const val OPEN_TAB_EXTRA = "tab"
         const val OPEN_YT_EXTRA = "url"
         /** Links the user shared or copied that already opened the quality sheet, so a dismissed sheet stays dismissed. */
@@ -1214,19 +1214,19 @@ class MainActivity : AppCompatActivity() {
         when (prefs.getString("theme", "dark")) {
             "light" -> {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                setTheme(R.style.Theme_VidGrab)
+                setTheme(R.style.Theme_SamaGrab)
             }
             "glass" -> {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                setTheme(R.style.Theme_VidGrab_Glass)
+                setTheme(R.style.Theme_SamaGrab_Glass)
             }
             "sky" -> {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                setTheme(R.style.Theme_VidGrab_Sky)
+                setTheme(R.style.Theme_SamaGrab_Sky)
             }
             else -> {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                setTheme(R.style.Theme_VidGrab)
+                setTheme(R.style.Theme_SamaGrab)
                 // Custom colour: also try Material's tonal palette from the picked colour (Android 11+, best effort).
                 val accent = Ui.customAccent(this)
                 if (prefs.getString("theme", "dark") == "custom" && accent != null && Build.VERSION.SDK_INT >= 30) {
@@ -1600,7 +1600,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (6 * dp).toInt(), 0, 0)
         })
         for ((label, act) in listOf<Pair<Int, () -> Unit>>(
-            R.string.backup_btn to { backupSave.launch("WAGHA-backup.json") },
+            R.string.backup_btn to { backupSave.launch("Sama Grab-backup.json") },
             R.string.restore_btn to { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) })) {
             inner.addView(com.google.android.material.button.MaterialButton(
                 this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
@@ -1784,7 +1784,7 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val report = withContext(Dispatchers.IO) { SpeedTest.run(this@MainActivity, u) }
                     val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("VidGrab speed report", report))
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SamaGrab speed report", report))
                     isEnabled = true
                     val parts = GlassDialog.build(this@MainActivity, getString(R.string.speedtest_btn), null,
                         getString(android.R.string.ok), null, null, null, positiveIcon = R.drawable.ic_check)
@@ -1862,7 +1862,7 @@ class MainActivity : AppCompatActivity() {
                     val src = java.io.File(applicationInfo.sourceDir)
                     val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
                     val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
-                    val out = java.io.File(dir, "VidGrab-" + ver.replace(Regex("[^A-Za-z0-9._-]"), "") + ".apk")
+                    val out = java.io.File(dir, "SamaGrab-" + ver.replace(Regex("[^A-Za-z0-9._-]"), "") + ".apk")
                     if (!out.exists() || out.length() != src.length()) src.copyTo(out, overwrite = true)
                     androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", out)
                 } catch (_: Exception) { null }
@@ -1871,7 +1871,7 @@ class MainActivity : AppCompatActivity() {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "application/vnd.android.package-archive"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = ClipData.newRawUri("VidGrab", uri)
+                clipData = ClipData.newRawUri("SamaGrab", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             try { startActivity(Intent.createChooser(send, getString(R.string.share_app))) }
@@ -2264,7 +2264,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun copyText(t: String) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("VidGrab", t))
+        cm.setPrimaryClip(ClipData.newPlainText("SamaGrab", t))
         toast(getString(R.string.support_copied, t))
     }
 
@@ -2544,7 +2544,7 @@ class MainActivity : AppCompatActivity() {
             var dnsFailed = false
             val result = withContext(Dispatchers.IO) {
                 Engine.ensureInit(this@MainActivity)
-                if (!Engine.ready) return@withContext "Engine failed to start: ${Engine.error}"
+                if (!Engine.ready) return@withContext (Engine.error ?: getString(R.string.unsupported_site))
                 try {
                     // Read the link once and keep yt-dlp's JSON: the sizes, the subtitle list and the download all use it.
                     fun readInfo(fast: Boolean, ipv4: Boolean = false): String {
@@ -2626,10 +2626,10 @@ class MainActivity : AppCompatActivity() {
             // The sheet can now be asked for without a tap (a shared or copied link), so he may have left the screen
             // while the link was being read: never show a dialog over an activity that is going away.
             if (isFinishing || isDestroyed || my != infoSeq) return@launch
-            val ok = !result.startsWith("Could not") && !result.startsWith("Engine failed")
+            val ok = !result.startsWith("Could not") && result != getString(R.string.unsupported_site)
             // A sheet already open on the fast read's title must not have that title replaced by an error about a
             // read he no longer needs.
-            if (ok || !sheetOpened.get()) infoText.text = result
+            if (ok || !sizesApplied.get()) infoText.text = result
             if (ok) lastReadTitle = result.substringBefore(" - ").trim()
             if (!ok) {
                 // A name lookup failure is not the end of it: the download asks again on its own, with the IPv4 lookup
@@ -2973,7 +2973,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val msg = withContext(Dispatchers.IO) {
                 Engine.ensureInit(this@MainActivity)
-                if (!Engine.ready) return@withContext "Engine failed to start: ${Engine.error}"
+                if (!Engine.ready) return@withContext (Engine.error ?: getString(R.string.unsupported_site))
                 try {
                     Engine.update(applicationContext, nightly = false)
                 } catch (e: Exception) {
@@ -3016,7 +3016,7 @@ class MainActivity : AppCompatActivity() {
             this, getString(R.string.dl_failed_title), (if (reason != null) reason + "\n\n" else "") + getString(R.string.dl_failed_msg),
             getString(R.string.dl_copy_details), {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("VidGrab details", err))
+                cm.setPrimaryClip(ClipData.newPlainText("SamaGrab details", err))
                 toast(getString(R.string.dl_details_copied))
             },
             getString(R.string.dl_close), null,
@@ -3127,7 +3127,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (nearbySender == null) {
-            nearbySender = NearbySender(this, "VidGrab-${ownDeviceId()}").apply {
+            nearbySender = NearbySender(this, "SamaGrab-${ownDeviceId()}").apply {
                 onPeers = { list ->
                     nearbyPeers = list.filter { it.deviceId != ownDeviceId() }
                     runOnUiThread { renderDevices() }
@@ -3250,7 +3250,7 @@ class MainActivity : AppCompatActivity() {
                     for (h in device.host.split(',')) {
                         val c = SendClient(
                             h, device.port,
-                            senderName = "VidGrab-${ownDeviceId()}",
+                            senderName = "SamaGrab-${ownDeviceId()}",
                             pins = pinStore, deviceId = device.deviceId,
                         )
                         try { c.connect(); connected = c; break }
@@ -3372,7 +3372,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Copy picked audio files into the download folder so they appear in the library. Originals stay in place.
-     *  A .vgpl/.zip file is treated as a VidGrab playlist bundle: its songs are imported and the playlist is recreated. */
+     *  A .vgpl/.zip file is treated as a SamaGrab playlist bundle: its songs are imported and the playlist is recreated. */
     private fun importAudioFiles(uris: List<Uri>) {
         if (!beginOp()) return
         val post = progressPoster()
@@ -3577,7 +3577,7 @@ class MainActivity : AppCompatActivity() {
             packageManager.getPackageInfo(packageName, 0).versionName ?: ""
         } catch (e: Exception) { "" }.replace(Regex("[^A-Za-z0-9._-]"), "")
         val abi = if (android.os.Process.is64Bit()) "64bit" else "32bit"
-        return "WAGHA-" + (if (ver.isEmpty()) "" else "$ver-") + abi + ".apk"
+        return "Sama Grab-" + (if (ver.isEmpty()) "" else "$ver-") + abi + ".apk"
     }
 
     private fun displayName(uri: Uri): String {

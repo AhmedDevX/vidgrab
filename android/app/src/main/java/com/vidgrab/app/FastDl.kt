@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * What it does not do: it does not sign or refresh an expired link, it does not read a playlist, and the
  * join needs an MP4/H.264 video track with AAC audio (YtFast keeps only those). Every failure is a [Fail],
- * and the caller falls back to yt-dlp with the reason written to wagha-timing.txt.
+ * and the caller falls back to yt-dlp with the reason written to samagrab-timing.txt.
  */
 object FastDl {
 

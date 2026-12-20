@@ -14,7 +14,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 /**
- * WAGHA's own video controls, drawn over the player in the glass style: a gold round play button with two glass
+ * Sama Grab's own video controls, drawn over the player in the glass style: a gold round play button with two glass
  * circles for 10 seconds back and forward, and a translucent pill under them with the times and a thin seek bar.
  * It replaces ExoPlayer's own controller (the player is created with useController = false), so the look is ours.
  * It polls the player four times a second instead of holding listeners, so it works with whichever player is set.

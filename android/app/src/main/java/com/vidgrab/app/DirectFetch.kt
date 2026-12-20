@@ -24,7 +24,7 @@ object DirectFetch {
                 connectTimeout = 15_000
                 readTimeout = 15_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "VidGrab/1.0")
+                setRequestProperty("User-Agent", "SamaGrab/1.0")
             }
             val ctype = (conn.contentType ?: "").substringBefore(';').trim().lowercase()
             if (conn.responseCode !in 200..299 || ctype.isEmpty() || ctype.startsWith("text/html")) {
@@ -60,7 +60,7 @@ object DirectFetch {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", userAgent ?: "VidGrab/1.0")
+                setRequestProperty("User-Agent", userAgent ?: "SamaGrab/1.0")
                 val sameHost = android.net.Uri.parse(cur).host == origHost
                 // The session cookie only travels while the request is still on https: an https to http hop on the
                 // same host would otherwise put it on the wire in clear.

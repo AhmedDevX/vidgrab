@@ -3,7 +3,7 @@ package com.vidgrab.app
 import android.content.Context
 import java.io.File
 
-/** Protected vault: files moved here are removed from Downloads and kept in VidGrab's own private storage
+/** Protected vault: files moved here are removed from Downloads and kept in SamaGrab's own private storage
  *  (no other app and no gallery can see them). Opening the vault needs the app lock (see VaultActivity). */
 object Vault {
     fun dir(c: Context): File = File(c.filesDir, "vault").apply { mkdirs() }

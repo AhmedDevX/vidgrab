@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Downloads with the embedded yt-dlp engine (several at once, up to the limit set in Settings > Downloads),
- * then saves each result into the chosen folder (default Downloads/VidGrab).
+ * then saves each result into the chosen folder (default Downloads/SamaGrab).
  */
 class DownloadService : Service() {
 
@@ -47,11 +47,11 @@ class DownloadService : Service() {
         /** The picker started the download before its own read finished: the subtitles are chosen here, from the
          *  read the download needs anyway, instead of holding the download back until the sheet knows. */
         const val EXTRA_SUBS_AUTO = "subsAuto"
-        const val ACTION_CANCEL = "com.vidgrab.twin.CANCEL_DOWNLOAD"
+        const val ACTION_CANCEL = "com.samagrab.app.CANCEL_DOWNLOAD"
         /** Cancels one download (EXTRA_JOB_ID) and deletes its partial files. */
-        const val ACTION_CANCEL_ONE = "com.vidgrab.twin.CANCEL_ONE_DOWNLOAD"
+        const val ACTION_CANCEL_ONE = "com.samagrab.app.CANCEL_ONE_DOWNLOAD"
         /** Pauses a running download, or resumes a paused one (EXTRA_JOB_ID). The partial files are kept. */
-        const val ACTION_TOGGLE_PAUSE = "com.vidgrab.twin.TOGGLE_PAUSE_DOWNLOAD"
+        const val ACTION_TOGGLE_PAUSE = "com.samagrab.app.TOGGLE_PAUSE_DOWNLOAD"
         const val EXTRA_JOB_ID = "jobId"
         private const val NOTIF_ID = 1
         /** Raised by Cancel: every job started before it counts as cancelled. */
@@ -245,7 +245,7 @@ class DownloadService : Service() {
         synchronized(lock) { pending.addAll(jobs) }
         if (!fgStarted) {
             Notifs.ensureChannel(this)
-            startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("WAGHA downloading").build())
+            startForeground(NOTIF_ID, Notifs.progressBuilder(this).setContentTitle("Sama Grab downloading").build())
             fgStarted = true
         }
         if (wakeLock?.isHeld != true) acquireWakeLock()
@@ -482,12 +482,11 @@ class DownloadService : Service() {
         if (job.subsFor != null) { fetchSubs(job); return }
         val urls = job.urls
         try {
-            Engine.ensureInit(this)
-            if (!Engine.ready) throw IllegalStateException("Engine failed: ${Engine.error}")
+            // Sama Grab: Flow-style only. No yt-dlp engine is started here.
             job.nightlyTried = false
             // Started before the picker's read finished: the subtitle choice is made here, from the same read the
             // download needs anyway, so nothing waits on the sheet.
-            val autoSubs = if (job.subsAuto && job.subs == null && !job.audioOnly) {
+            val autoSubs = if (false && job.subsAuto && job.subs == null && !job.audioOnly) {
                 job.detail = getString(R.string.dl_detail_reading)
                 publish()
                 resolveAutoSubs(job.url)
@@ -527,7 +526,7 @@ class DownloadService : Service() {
                 ProgressBus.post(ProgressBus.State(false, 0f, "Download cancelled"))
             } else {
                 val raw = e.message ?: e.toString()
-                val msg = "[yt-dlp ${Engine.version(this)}] phase=${job.curPhase} " + raw
+                val msg = "[Sama Grab] phase=${job.curPhase} " + raw
                 val kept = job.tmpPath?.listFiles()?.isNotEmpty() == true
                 val reason = getString(failReason(job.curPhase, raw)) +
                     if (kept) " " + getString(R.string.fail_kept) else ""
@@ -613,6 +612,9 @@ class DownloadService : Service() {
 
     private fun downloadOneInner(job: Job, url: String, subs: SubSel? = null): String {
             val format = job.format; val audioOnly = job.audioOnly; val audioFmt = job.audioFmt
+            // Flow-style only: YouTube via InnerTube (YtFast) + FastDl. Any other
+            // site gets a clear message, never a silent yt-dlp fallback.
+            if (!fastEligible(url)) throw IllegalStateException(getString(R.string.unsupported_site))
             job.subsNote = ""
             job.soundNote = ""
             job.qualityNote = ""
@@ -905,7 +907,7 @@ class DownloadService : Service() {
                 DlPrefs.fastDl(this) -> "used, fast mode on"
                 else -> "skipped, fast mode off and no streams known"
             })
-            if (subs == null && !audioOnly && (knownStreams || DlPrefs.fastDl(this)) && fastEligible(url)) {
+            if (fastEligible(url)) {
                 try {
                     fastFile = tryFast(job, url, tmpDir)
                 } catch (t: Throwable) {
@@ -925,35 +927,9 @@ class DownloadService : Service() {
                     }
                 }
             }
-            if (fastFile == null) try {
-                runWithFormatFallback()
-            } catch (first: Exception) {
-                if (job.cancelled()) throw first
-                // One retry on the nightly yt-dlp channel (YouTube changes fast), at most once every few hours for
-                // the whole app: a refused link must not download yt-dlp again for every song of a list.
-                if (job.nightlyTried || !Engine.mayTryNightly(this)) throw first
-                val raw0 = first.message ?: first.toString()
-                // A dropped connection, a full phone or a refused stream (403) is not fixed by a new yt-dlp: do not
-                // spend time and data on it.
-                val why = failReason(job.curPhase, raw0)
-                if (why == R.string.fail_r_network || why == R.string.fail_r_space || why == R.string.fail_r_merge ||
-                    raw0.contains("403")) throw first
-                job.nightlyTried = true
-                Engine.markNightlyTried(this)
-                job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
-                job.detail = getString(R.string.dl_detail_update)
-                publish()
-                // A new yt-dlp must not be swapped in under a download that is already running: if anything else is
-                // active or queued, skip the update for this attempt and fail as before. The nightly mark is already
-                // set, so it is not retried in a loop; the next download that needs it tries again.
-                val othersBusy = synchronized(lock) { activeJobs.size > 1 || pending.isNotEmpty() }
-                if (othersBusy) throw first
-                try {
-                    Engine.update(this, nightly = true)
-                } catch (_: Exception) {
-                    throw first
-                }
-                runWithFormatFallback()
+            if (fastFile == null) {
+                // No yt-dlp fallback in Sama Grab: say so plainly.
+                throw IllegalStateException(getString(R.string.unsupported_site))
             }
 
             var produced0 = fastFile ?: (tmpDir.listFiles()?.filter {
@@ -1106,101 +1082,32 @@ class DownloadService : Service() {
     /** The multi-connection path: the video and the audio streams the player read already knows are fetched over
      *  several range connections at once and joined into one MP4. Returns the finished file, or null when anything
      *  does not fit (an expired link, a refused range, a join the phone cannot do): the caller then runs yt-dlp and
-     *  the reason is written to wagha-timing.txt. */
+     *  the reason is written to samagrab-timing.txt. */
     /** The same multi-connection download, on the URLs the extractor itself chose: used when the player read is
      *  missing or tops out below the picked height. The extractor's user agent goes on every range request, the sizes
      *  it reports are the totals the progress bar and the smoothed speed use, and any refusal falls back to yt-dlp
      *  with a line in the timing file that says so. */
     private fun extractorFast(job: Job, url: String, tmpDir: File): File? {
-        val chosen = try { DirectParts.read(this, url, job.format, job.audioOnly) } catch (_: Throwable) { null }
-        if (chosen == null) {
-            DlTiming.mark(job, "extractor fast: no direct url")
-            return null
-        }
-        DlTiming.mark(job, "extractor fast start " + chosen.note)
-        val total = chosen.video.size + chosen.audio.size
-        val conns = DlPrefs.fastConns(this)
-        val chunk = FastDl.chunkBytes(DlPrefs.fastChunk(this))
-        val dir = File(tmpDir, "fast").apply { mkdirs() }
-        val done = java.util.concurrent.atomic.AtomicLong(0)
-        val lastUi = java.util.concurrent.atomic.AtomicLong(0)
-        val lastAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
-        val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
-        job.path = "range"
-        job.curPhase = 1; job.percent = 0f; job.pctFloor = 0f
-        job.totalBytes = total
-        job.detail = getString(R.string.fast_dl_start)
-        publish()
-        val onBytes: (Long) -> Unit = { n ->
-            val d = done.addAndGet(n)
-            if (job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
-            val now = System.currentTimeMillis()
-            val prev = lastUi.get()
-            if (now - prev >= 250 && lastUi.compareAndSet(prev, now)) {
-                val dt = (now - lastAt.getAndSet(now)).coerceAtLeast(50)
-                val bps = (d - lastBytes.getAndSet(d)) * 1000.0 / dt
-                job.percent = (d * 100.0 / total).toFloat().coerceIn(0f, 99.9f)
-                job.doneBytes = d
-                job.detail = getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(total), speedText(bps))
-                publish(); notifyProgress(job, job.percent.toInt(), false)
-            }
-        }
-        val stats = FastDl.Stats()
-        val retry = { msg: String, wait: Long, attempt: Int -> DlTiming.mark(job, "extractor fast retry after=$msg wait=${wait}ms attempt=$attempt") }
-        val gate = { while (job.paused) { if (job.cancelled()) throw FastDl.Fail("cancelled"); Thread.sleep(200) } }
-        val cancelled = { job.cancelled() }
-        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
-        val started = System.currentTimeMillis()
-        val vf = File(dir, "v." + chosen.video.ext.ifBlank { "mp4" })
-        val af = File(dir, "a." + chosen.audio.ext.ifBlank { "m4a" })
-        val fail = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
-        val t1 = Thread { try {
-            FastDl.fetch(chosen.video, vf, conns, chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, stats = stats, onRetry = retry)
-        } catch (t: Throwable) { fail.compareAndSet(null, t) } }
-        val t2 = Thread { try {
-            FastDl.fetch(chosen.audio, af, (conns / 2).coerceIn(1, 4), chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, startDelayMs = 200, stats = stats, onRetry = retry)
-        } catch (t: Throwable) { fail.compareAndSet(null, t) } }
-        t1.start(); t2.start()
-        try { t1.join(); t2.join() } catch (_: InterruptedException) {}
-        job.vStatsNote = stats.summary(started)
-        DlTiming.mark(job, "extractor fast " + job.vStatsNote)
-        val bad = fail.get()
-        if (bad != null) {
-            dir.deleteRecursively()
-            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
-            if (job.cancelled()) throw FastDl.Fail("cancelled")
-            DlTiming.mark(job, "extractor fast fell back: " + (bad.message ?: bad.toString()).take(140))
-            return null
-        }
-        job.curPhase = 2; job.percent = 100f
-        job.detail = getString(R.string.fast_dl_join); publish()
-        val title = chosen.title.ifBlank { "video" }.replace(Regex("[\\\\/:*?\"<>|\n\r\t]"), " ").trim().take(64).ifBlank { "video" }
-        val out = File(tmpDir, title + ".mp4")
-        val ok = FastDl.mux(vf, af, out)
-        dir.deleteRecursively()
-        if (!ok || out.length() <= 0) {
-            out.delete()
-            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; job.detail = ""
-            DlTiming.mark(job, "extractor fast fell back: join failed")
-            return null
-        }
-        DlTiming.mark(job, "extractor fast done " + out.length() + "B in " + (System.currentTimeMillis() - started) + "ms")
-        job.detail = ""
-        return out
+        // Disabled in Sama Grab: this path extracted stream URLs with yt-dlp.
+        DlTiming.mark(job, "extractor fast disabled (no yt-dlp)")
+        return null
     }
 
     private fun tryFast(job: Job, url: String, tmpDir: File): File? {
         val info = try { YtFast.cached(url) ?: YtFast.info(url) } catch (_: Exception) { null }
         if (info == null) {
             DlTiming.mark(job, "fastdl no-read")
-            return extractorFast(job, url, tmpDir)
+            return null
         }
         if (fastTooLow(info, job.format, job.audioOnly)) {
             DlTiming.mark(job, "fastdl skipped: any=" + info.topHeight + "p asked=" + (SizeEstimate.maxHeightOf(job.format) ?: 0) + "p")
             // The player read cannot reach the height he picked, but the extractor can: take its own URLs and let the
             // range downloader move the bytes instead of handing the whole file to one yt-dlp connection.
-            return extractorFast(job, url, tmpDir)
+            // Player read tops out below the picked height; Sama Grab still
+            // downloads the best H.264 it has instead of falling back to yt-dlp.
+            DlTiming.mark(job, "fastdl using best available height")
         }
+        if (job.audioOnly) return tryFastAudio(job, info, tmpDir)
         val pair = pickStreams(info, job.format)
         if (pair == null) {
             DlTiming.mark(job, "fastdl no-stream -f=" + job.format)
@@ -1338,6 +1245,52 @@ class DownloadService : Service() {
         DlTiming.mark(job, "fastdl done " + out.length() + "B in " + (System.currentTimeMillis() - started) + "ms")
         job.detail = ""
         return out
+    }
+
+
+    /** Audio-only Flow-style download: the best audio stream from the player
+     *  read, fetched with FastDl range chunks and saved as .m4a. */
+    private fun tryFastAudio(job: Job, info: YtFast.Info, tmpDir: File): File? {
+        val pair = pickStreams(info, job.format)
+        val a = pair?.second ?: info.streams.filter { it.height <= 0 && it.size > 0 }
+            .maxByOrNull { it.bitrateKbps } ?: return null
+        val conns = DlPrefs.fastConns(this)
+        val chunk = FastDl.chunkBytes(DlPrefs.fastChunk(this))
+        val dir = File(tmpDir, "fast").apply { mkdirs() }
+        val done = java.util.concurrent.atomic.AtomicLong(0)
+        val lastUi = java.util.concurrent.atomic.AtomicLong(0)
+        job.path = "range"; job.curPhase = 1; job.percent = 0f; job.pctFloor = 0f
+        job.totalBytes = a.size
+        job.detail = getString(R.string.fast_dl_start); publish()
+        val onBytes: (Long) -> Unit = { n ->
+            val d = done.addAndGet(n)
+            if (job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
+            val now = System.currentTimeMillis(); val prev = lastUi.get()
+            if (now - prev >= 250 && lastUi.compareAndSet(prev, now)) {
+                job.percent = (d * 100.0 / a.size).toFloat().coerceIn(0f, 99.9f)
+                job.doneBytes = d
+                job.detail = getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(a.size), "")
+                publish(); notifyProgress(job, job.percent.toInt(), false)
+            }
+        }
+        val gate: () -> Unit = { while (job.paused) { if (job.cancelled()) throw FastDl.Fail("cancelled"); Thread.sleep(200) } }
+        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
+        val af = File(dir, "a." + a.ext.ifBlank { "m4a" })
+        try {
+            FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, conns, chunk, onBytes,
+                gate = gate, cancelled = { job.cancelled() }, budget = budget)
+        } catch (t: Throwable) {
+            dir.deleteRecursively()
+            if (job.cancelled()) throw FastDl.Fail("cancelled")
+            DlTiming.mark(job, "fastdl audio fell back: " + (t.message ?: t.toString()).take(140))
+            return null
+        }
+        val title = info.title.ifBlank { info.id }.replace(Regex("[\\/:*?\"<>|\n\r\t]"), " ").trim().take(64).ifBlank { info.id }
+        val out = File(tmpDir, title + ".m4a")
+        af.copyTo(out, overwrite = true)
+        dir.deleteRecursively()
+        job.percent = 100f; job.detail = ""
+        return if (out.length() > 0) out else null
     }
 
     /** Subtitles for a video that is already on the phone: one small yt-dlp run that writes only the .srt files,

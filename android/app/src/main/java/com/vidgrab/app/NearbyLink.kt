@@ -13,7 +13,7 @@ import com.google.android.gms.nearby.connection.ConnectionsClient
  * finds the other phone over Bluetooth/BLE, then moves the bytes over
  * Wi-Fi Direct or a private hotspot, fully offline. Everything is free and
  * there is no server. The service ID is namespaced to this app, so only
- * VidGrab instances see each other.
+ * SamaGrab instances see each other.
  */
 object NearbyLink {
 

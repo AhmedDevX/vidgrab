@@ -26,7 +26,7 @@ class PrayerWidget : AppWidgetProvider() {
 
     companion object {
         const val PREFS = "wagha_prayer"
-        const val ACT_REFRESH = "com.vidgrab.twin.PRAYER_REFRESH"
+        const val ACT_REFRESH = "com.samagrab.app.PRAYER_REFRESH"
         private val NAMES = intArrayOf(R.string.pr_fajr, R.string.pr_dhuhr, R.string.pr_asr, R.string.pr_maghrib, R.string.pr_isha)
         private val IDX = intArrayOf(0, 2, 3, 4, 5)   // Fajr, Dhuhr, Asr, Maghrib, Isha in PrayerTimes order
 

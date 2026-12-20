@@ -20,15 +20,15 @@ android {
     buildToolsVersion = "34.0.0"
 
     defaultConfig {
-        applicationId = "com.vidgrab.twin"
+        applicationId = "com.samagrab.app"
         minSdk = 29
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
         versionCode = (project.findProperty("vidgrabVersionCode") as String?)
-            ?.toIntOrNull() ?: 10618
+            ?.toIntOrNull() ?: 10000
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
-            ?.removePrefix("v") ?: "1.6.18-twin"
+            ?.removePrefix("v") ?: "1.0.0"
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.
@@ -138,11 +138,10 @@ dependencies {
     implementation("com.google.android.material:material:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
-    // Download engine: yt-dlp + ffmpeg packaged for Android (GPL-3.0).
-    // JunkFood02's maintained fork on Maven Central (used by Seal and YTDLnis):
-    // bundles Python 3.12 + ffmpeg 7.1.1 + QuickJS, so yt-dlp can stay current.
-    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    // Sama Grab downloads Flow-style only (InnerTube extraction + FastDl range
+    // chunks). No yt-dlp / Python / ffmpeg engine is bundled; the small stub
+    // classes under com.yausername keep legacy call sites compiling and throw
+    // a clear unsupported-site message if ever reached.
 
     // Embedded HTTP server for the file-sharing feature (BSD-3-Clause).
     // In-app player (Apache-2.0).

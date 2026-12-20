@@ -23,7 +23,7 @@ import android.widget.TextView
 
 /**
  * YouTube tab: the normal m.youtube.com site inside a WebView, so the user signs in
- * the usual way and sees their own Home and Subscriptions. VidGrab never sees the
+ * the usual way and sees their own Home and Subscriptions. SamaGrab never sees the
  * password; cookies stay in this app's WebView storage on the phone.
  *
  * Downloading: (1) a floating Download button shows on a video page; (2) a small
@@ -78,12 +78,12 @@ class YouTubePage(
     t=t.parentElement;
    }
   }catch(err){}
-  try{VidGrabYT.hs(m);}catch(err){}
+  try{SamaGrabYT.hs(m);}catch(err){}
  },{passive:true,capture:true});
 })();
 """
 
-        /** Adds a round download button on video thumbnails; calls VidGrabYT.download(id). */
+        /** Adds a round download button on video thumbnails; calls SamaGrabYT.download(id). */
         private val SCRIPT = """
 (function(){
  if(window.__vg) return; window.__vg=1;
@@ -110,7 +110,7 @@ class YouTubePage(
   if(!t) return;
   e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
   var now=Date.now(); if(now-last<700) return; last=now;
-  try{ VidGrabYT.download(t.getAttribute('data-id')); }catch(x){}
+  try{ SamaGrabYT.download(t.getAttribute('data-id')); }catch(x){}
  }
  document.addEventListener('click',hit,true);
  document.addEventListener('touchend',hit,true);
@@ -245,7 +245,7 @@ class YouTubePage(
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
         }
-        web.addJavascriptInterface(Bridge(), "VidGrabYT")
+        web.addJavascriptInterface(Bridge(), "SamaGrabYT")
         web.setOnTouchListener { _, ev ->
             if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) swipeMask = 0
             // A sideways swipe the page does not use moves between Home and Subscriptions.

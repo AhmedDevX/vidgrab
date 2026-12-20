@@ -36,7 +36,7 @@ object Lrclib {
         if (q.length < 2) null else {
             val c = (URL("https://lrclib.net/api/search?q=" + URLEncoder.encode(q, "UTF-8")).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000; readTimeout = 10000
-                setRequestProperty("User-Agent", "VidGrab-app (https://github.com/AhmedDevX/vidgrab)")
+                setRequestProperty("User-Agent", "SamaGrab-app (https://github.com/AhmedDevX/vidgrab)")
             }
             if (c.responseCode != 200) null else {
                 val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })

@@ -13,14 +13,14 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Writes any crash to a small text file, both inside the app and in Download/VidGrab/wagha-crash.txt, so a phone
+ * Writes any crash to a small text file, both inside the app and in Download/SamaGrab/samagrab-crash.txt, so a phone
  * that closes the moment the app opens can still say why. Nothing is uploaded anywhere: the file only leaves the
  * phone when the user sends it.
  */
 object CrashLog {
-    // WAGHA 2 writes wagha2-crash.txt: both apps share Download/VidGrab, and one shared name
+    // Sama Grab writes samagrab-crash.txt: both apps share Download/SamaGrab, and one shared name
     // made it impossible to tell which app a crash file came from.
-    private fun name(ctx: Context) = if (ctx.packageName.endsWith(".twin")) "wagha2-crash.txt" else "wagha-crash.txt"
+    private fun name(ctx: Context) = "samagrab-crash.txt"
 
     fun file(ctx: Context) = File(ctx.filesDir, name(ctx))
 
@@ -66,10 +66,10 @@ object CrashLog {
     private fun save(ctx: Context, text: String, NAME: String? = null, keepInternal: Boolean = true) {
         val NAME = NAME ?: name(ctx)
         if (keepInternal) try { file(ctx).writeText(text) } catch (_: Throwable) {}
-        // Also in Download/VidGrab so it can be found and sent from the phone's own Files app.
+        // Also in Download/SamaGrab so it can be found and sent from the phone's own Files app.
         try {
             val res = ctx.contentResolver
-            val dir = "Download/VidGrab"
+            val dir = "Download/SamaGrab"
             res.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID),
                 MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND " + MediaStore.MediaColumns.DISPLAY_NAME + " = ?",

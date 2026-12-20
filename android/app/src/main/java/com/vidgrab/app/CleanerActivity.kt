@@ -26,7 +26,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
-/** Settings > Cleaner: biggest files, duplicate files and a phone boost (WAGHA's own cache).
+/** Settings > Cleaner: biggest files, duplicate files and a phone boost (Sama Grab's own cache).
  *  Scans run on a background thread through MediaStore; deleting always asks first and goes through the system delete
  *  request on Android 11 and newer, so files that belong to other apps can be removed only after the system confirms. */
 class CleanerActivity : AppCompatActivity() {

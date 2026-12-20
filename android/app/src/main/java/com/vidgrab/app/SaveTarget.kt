@@ -8,7 +8,7 @@ import android.provider.MediaStore
 import java.io.OutputStream
 
 /** Where a finished download is written: the folder the user picked in Settings (system folder picker, kept as a
- *  persisted permission), or Downloads/VidGrab when none is set or the permission was lost. */
+ *  persisted permission), or Downloads/SamaGrab when none is set or the permission was lost. */
 object SaveTarget {
     class Out(val uri: Uri, val stream: OutputStream, val saf: Boolean, private val ctx: Context, private val values: ContentValues?) {
         /** Make the file visible (MediaStore) once every byte is written. */
@@ -42,7 +42,7 @@ object SaveTarget {
                 val doc = DocumentsContract.createDocument(ctx.contentResolver, treeRoot(tree), mime, name)
                 val os = if (doc != null) ctx.contentResolver.openOutputStream(doc) else null
                 if (doc != null && os != null) return Out(doc, os, true, ctx, null)
-            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/VidGrab, and say so */ }
+            } catch (_: Exception) { /* permission lost or folder gone: fall back to Downloads/SamaGrab, and say so */ }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 try { android.widget.Toast.makeText(ctx.applicationContext, R.string.dlset_folder_gone, android.widget.Toast.LENGTH_LONG).show() } catch (_: Exception) {}
             }
@@ -50,7 +50,7 @@ object SaveTarget {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/VidGrab")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/SamaGrab")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

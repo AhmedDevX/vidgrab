@@ -44,7 +44,7 @@ object SubFiles {
             ctx.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME),
                 "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
-                arrayOf("Download/VidGrab%", "%.srt"), null)?.use { c ->
+                arrayOf("Download/SamaGrab%", "%.srt"), null)?.use { c ->
                 while (c.moveToNext()) {
                     val nm = c.getString(1) ?: continue
                     if (belongs(videoName, nm)) out += Found(

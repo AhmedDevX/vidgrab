@@ -6,8 +6,8 @@
         android:icon="@drawable/sc_download"
         android:shortcutShortLabel="@string/sc_download">
         <intent
-            android:action="com.vidgrab.twin.OPEN_TAB"
-            android:targetPackage="com.vidgrab.twin"
+            android:action="com.samagrab.app.OPEN_TAB"
+            android:targetPackage="com.samagrab.app"
             android:targetClass="com.vidgrab.app.MainActivity">
             <extra android:name="tab" android:value="0" />
         </intent>
@@ -18,8 +18,8 @@
         android:icon="@drawable/sc_play"
         android:shortcutShortLabel="@string/sc_player">
         <intent
-            android:action="com.vidgrab.twin.OPEN_TAB"
-            android:targetPackage="com.vidgrab.twin"
+            android:action="com.samagrab.app.OPEN_TAB"
+            android:targetPackage="com.samagrab.app"
             android:targetClass="com.vidgrab.app.MainActivity">
             <extra android:name="tab" android:value="2" />
         </intent>
@@ -30,8 +30,8 @@
         android:icon="@drawable/sc_deeny"
         android:shortcutShortLabel="@string/sc_deeny">
         <intent
-            android:action="com.vidgrab.twin.OPEN_TAB"
-            android:targetPackage="com.vidgrab.twin"
+            android:action="com.samagrab.app.OPEN_TAB"
+            android:targetPackage="com.samagrab.app"
             android:targetClass="com.vidgrab.app.MainActivity">
             <extra android:name="tab" android:value="3" />
         </intent>
@@ -42,8 +42,8 @@
         android:icon="@drawable/sc_edu"
         android:shortcutShortLabel="@string/sc_edu">
         <intent
-            android:action="com.vidgrab.twin.OPEN_TAB"
-            android:targetPackage="com.vidgrab.twin"
+            android:action="com.samagrab.app.OPEN_TAB"
+            android:targetPackage="com.samagrab.app"
             android:targetClass="com.vidgrab.app.MainActivity">
             <extra android:name="tab" android:value="4" />
         </intent>

@@ -212,10 +212,10 @@ object PlaylistPage {
         // Stops the page's own player (inline or the web view) before anything else takes the screen, so no sound
         // keeps playing under a hidden box when the video opens in its own tab.
         lateinit var stopPagePlayer: () -> Unit
-        // Tapping a video opens it in WAGHA's own YouTube tab, the way YouTube opens inside the app. The embedded
+        // Tapping a video opens it in Sama Grab's own YouTube tab, the way YouTube opens inside the app. The embedded
         // player is not used for this any more: YouTube refuses it with error 152-4 on the phone.
         val rows = VideoRows(ctx, onOpen = { item ->
-            // Tapping a video: stop this page's player, close the page, then open WAGHA's own YouTube tab. Back
+            // Tapping a video: stop this page's player, close the page, then open Sama Grab's own YouTube tab. Back
             // from the tab lands on the playlist page again instead of a page still playing the old video.
             try { stopPagePlayer() } catch (_: Exception) {}
             try { dlg.dismiss() } catch (_: Exception) {}
@@ -227,7 +227,7 @@ object PlaylistPage {
         // ---- the page's own player
         val pv = PlayerView(ctx).apply { useController = false; setBackgroundColor(android.graphics.Color.BLACK) }
         val spin = ProgressBar(ctx).apply { visibility = View.GONE }
-        // Videos open in WAGHA's own YouTube tab now, so the page has no player of its own to show: the box stays
+        // Videos open in Sama Grab's own YouTube tab now, so the page has no player of its own to show: the box stays
         // hidden instead of sitting there black with dead controls.
         val playerBox = FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK); visibility = View.GONE }
         var webView: android.webkit.WebView? = null
@@ -381,7 +381,7 @@ object PlaylistPage {
                     GlassMenu.Entry(R.drawable.ic_link, ctx.getString(R.string.pl_copy_link)) {
                         try {
                             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("WAGHA", url))
+                            cm.setPrimaryClip(ClipData.newPlainText("Sama Grab", url))
                             android.widget.Toast.makeText(ctx, R.string.support_copied, android.widget.Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {}
                     },

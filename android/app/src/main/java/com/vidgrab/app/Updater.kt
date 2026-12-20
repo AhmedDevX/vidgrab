@@ -68,8 +68,8 @@ object Updater {
     const val ERR_RATE = 2
     const val ERR_OTHER = 3
 
-    // WAGHA 2 is a separate app with no release channel of its own yet: never offer the original
-    // WAGHA release here, it is a different package and would not update this app.
+    // Sama Grab is a separate app with no release channel of its own yet: never offer the original
+    // Sama Grab release here, it is a different package and would not update this app.
     private fun fetchLatest(): Fetch = Fetch(null, ERR_OTHER)
 
     @Suppress("unused")
@@ -77,7 +77,7 @@ object Updater {
         val c = (URL(API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000; readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "VidGrab-app")
+            setRequestProperty("User-Agent", "SamaGrab-app")
         }
         val code = c.responseCode
         if (code == 403 || code == 429) Fetch(null, ERR_RATE)
@@ -145,9 +145,9 @@ object Updater {
 
     /** Call once from MainActivity.onCreate. Runs once per app process. */
     fun checkOnOpen(act: AppCompatActivity) {
-        // WAGHA 2 (the twin) has its own package: the original app's release must never be
+        // Sama Grab (the twin) has its own package: the original app's release must never be
         // offered inside it, and no update dialog may stack on its lock screen at startup.
-        if (act.packageName.endsWith(".twin")) return
+        if (act.packageName != "com.vidgrab.app") return
         if (!Notifs.enabled(act, Notifs.KEY_UPDATE)) return   // the user turned the update prompt off
         if (checked) return
         checked = true
@@ -170,7 +170,7 @@ object Updater {
         }
         val dir = File(act.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { if (!it.name.endsWith(rel.tag + ".apk")) it.delete() }
-        val file = File(dir, "VidGrab-${rel.tag}.apk")
+        val file = File(dir, "SamaGrab-${rel.tag}.apk")
 
         val bar = GlowProgress(act)
         val dp = act.resources.displayMetrics.density
@@ -263,7 +263,7 @@ object Updater {
         return try {
             val c = (URL(side.first).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10000; readTimeout = 10000
-                setRequestProperty("User-Agent", "VidGrab-app")
+                setRequestProperty("User-Agent", "SamaGrab-app")
                 instanceFollowRedirects = true
             }
             if (c.responseCode != 200) null else {
@@ -348,7 +348,7 @@ object Updater {
     private fun CoroutineScope.fetchTo(url: String, tmp: File, expected: Long, onPct: (Int) -> Unit): Boolean {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000; readTimeout = 20000
-            setRequestProperty("User-Agent", "VidGrab-app")
+            setRequestProperty("User-Agent", "SamaGrab-app")
             instanceFollowRedirects = true
         }
         if (c.responseCode != 200) return false
