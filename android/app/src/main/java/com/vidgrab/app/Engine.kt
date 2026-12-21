@@ -34,11 +34,42 @@ object Engine {
     /** Player clients tried, in order, when the default one is refused (an HTTP 403 on the stream links): the
      *  default client's links are bound to it, so asking again with another client is the only way to get links
      *  that work. Which of them works today is a hypothesis: YouTube changes this often. */
-    val FALLBACK_CLIENTS = listOf("ios", "tv", "mweb", "web")
+    /** The clients that answer without solving a JS challenge first are tried before the ones that do: on his phone
+     *  "tv" spent 55 seconds and "mweb" 78 seconds inside quickjs before they were abandoned, and the download had
+     *  already been waiting a minute by then. Order only; which client works still changes with YouTube. */
+    val FALLBACK_CLIENTS = listOf("ios", "web", "tv", "mweb")
 
     /** True when a run failed because a name could not be looked up inside the bundled Python runtime:
      *  "[Errno 7] No address associated with hostname", "[Errno -2] Name or service not known",
      *  "getaddrinfo failed", "Temporary failure in name resolution". */
+    /** Hosts whose name lookup needed the IPv4-only question. Kept per host, so the next job to that site starts
+     *  there instead of paying for the same failed lookup again. */
+    private fun hostKey(url: String): String = try {
+        (java.net.URI(url).host ?: "").lowercase()
+    } catch (_: Throwable) { "" }
+
+    fun needsIpv4(context: Context, url: String): Boolean {
+        val h = hostKey(url)
+        if (h.isEmpty()) return false
+        return try {
+            context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getStringSet("ipv4_hosts", emptySet())?.contains(h) == true
+        } catch (_: Throwable) { false }
+    }
+
+    fun rememberNeedsIpv4(context: Context, url: String) {
+        val h = hostKey(url)
+        if (h.isEmpty()) return
+        try {
+            val p = context.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
+            val set = (p.getStringSet("ipv4_hosts", emptySet()) ?: emptySet()).toMutableSet()
+            if (set.add(h)) {
+                // Bounded: a phone that has needed this for dozens of sites does not need to remember all of them.
+                val trimmed = if (set.size > 20) set.toList().takeLast(20).toSet() else set
+                p.edit().putStringSet("ipv4_hosts", HashSet(trimmed)).apply()
+            }
+        } catch (_: Throwable) {}
+    }
+
     fun isDnsFailure(msg: String?): Boolean {
         val t = (msg ?: return false).lowercase()
         return "no address associated with hostname" in t || "name or service not known" in t ||

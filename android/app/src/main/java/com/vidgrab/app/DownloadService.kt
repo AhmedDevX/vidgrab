@@ -809,7 +809,14 @@ class DownloadService : Service() {
                 // selector makes their extractor fail on every attempt: six attempts and 110 seconds before the default
                 // finally ran and downloaded at once. On a host that is not YouTube the default goes first.
                 val nonYouTube = !fastEligible(url)
-                val selectors = if (nonYouTube) listOf(null, format, "best*") else listOf(format, null, "best*")
+                // An audio job gets one selector and no fallbacks: "no format" and "best*" both mean "best video plus
+                // audio", which is how an audio-only download ended up fetching format 18 (360p video) and extracting
+                // its sound. If no audio-only stream exists the job fails and says so, instead of downloading video.
+                val selectors = when {
+                    audioOnly -> listOf(format)
+                    nonYouTube -> listOf(null, format, "best*")
+                    else -> listOf(format, null, "best*")
+                }
                 var last: Exception? = null
                 for (sel in selectors) {
                     var formatMissing = false
@@ -836,7 +843,9 @@ class DownloadService : Service() {
                         req.addOption("--fragment-retries", "3")
                         req.addOption("--extractor-retries", "2")
                         req.addOption("--socket-timeout", "20")
-                        if (dnsRetry) req.addOption("--force-ipv4")
+                        // IPv4 from the first attempt for a host that already needed it once: asking again the same
+                        // question that failed spent a hundred seconds of his run before the retry could help.
+                        if (dnsRetry || Engine.needsIpv4(this, url)) req.addOption("--force-ipv4")
                         DlPrefs.rateArg(job.perKbps)?.let { req.addOption("--limit-rate", it) }
                         infoFile?.let { req.addOption("--load-info-json", it.absolutePath) }
                         if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client")
@@ -924,6 +933,7 @@ class DownloadService : Service() {
                             }
                             if (Engine.isDnsFailure(e.message) && !dnsRetry && room) {
                                 dnsRetry = true
+                                Engine.rememberNeedsIpv4(this, url)
                                 DlTiming.mark(job, "name lookup failed; retrying with --force-ipv4; phone resolver=" + Engine.probeHost(url))
                                 continue
                             }
