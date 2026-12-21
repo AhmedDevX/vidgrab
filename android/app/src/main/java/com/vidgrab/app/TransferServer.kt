@@ -109,6 +109,9 @@ class TransferServer(
     val deviceId: String get() = identity.deviceId
 
     override fun serve(session: IHTTPSession): Response {
+        // The server listens on every interface, so it is only for the local network: a phone on mobile data can be
+        // addressed from the internet, and nothing here should answer that.
+        if (!LanPeers.isLan(session.remoteIpAddress)) return json(403, JSONObject().put("error", "local network only"))
         val parts = session.uri.trim('/').split('/').filter { it.isNotEmpty() }
         return when {
             session.method == Method.GET && parts == listOf("v1", "info") -> json(200, JSONObject()

@@ -1343,4 +1343,5 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="backup_found_no">Not now</string>
     <string name="wn_1639_1">Your lists and settings now save themselves: once a day a copy goes into the WAGHA folder next to your downloads, where an uninstall cannot reach it. Install the app again and it offers that copy before anything is written over it, so a reinstall no longer costs you your playlists, favourites, dhikr reminder, tasbih count or widgets.</string>
     <string name="wn_1640_1">The words you saved for a song now travel in the backup too. They were the one thing a reinstall still took, because they are stored as files next to the song rather than as a setting.</string>
+    <string name="wn_1641_1">The file-sharing servers now answer only your own network. The phone listens on every interface, which is what lets a friend reach it at whatever address the Wi-Fi gives, but that also meant a phone on mobile data could be reached from the internet. Requests from anywhere else are refused before they reach anything.</string>
 </resources>

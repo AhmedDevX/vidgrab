@@ -62,8 +62,10 @@ jobs:
             echo "VIDGRAB_KEY_PASSWORD=${{ secrets.VIDGRAB_KEY_PASSWORD }}" >> "$GITHUB_ENV"
             echo "Release signing key found."
           else
-            echo "variant=Debug" >> "$GITHUB_OUTPUT"
-            echo "No signing secrets; building a debug-signed APK."
+            # A published APK must carry the release key: a debug-signed one installs over the real app as an update
+            # for anyone holding the public debug key. Fail here rather than build something we must not ship.
+            echo "::error::Release signing secrets are missing (VIDGRAB_KEYSTORE_BASE64 and friends). Refusing to build a debug-signed APK for publication."
+            exit 1
           fi
 
       # The project caps its build JVM at 900 MB (fine on a laptop, too
@@ -152,7 +154,7 @@ jobs:
           chmod +x android/gradlew
           cd android
           # x86_64 is built for the emulator launch test only; it is not named or uploaded with the release APKs.
-          ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a,x86_64"
+          ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a,x86_64 -PvidgrabRequireReleaseKey=true"
           if [ -n "$CERT_SHA" ]; then ARGS="$ARGS -PvidgrabCertSha256=$CERT_SHA"; fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             # versionCode has to climb with every release or a phone refuses the update.

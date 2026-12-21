@@ -87,6 +87,8 @@ class ShareServer(
     private val byId = entries.associateBy { it.id }
 
     override fun serve(session: IHTTPSession): Response {
+        // Same rule as the receiver: the LAN, the hotspot, or the phone itself, and nothing from the internet.
+        if (!LanPeers.isLan(session.remoteIpAddress)) return notFound()
         if (System.currentTimeMillis() >= expiresAtMillis) return notFound()
         val parts = session.uri.trimStart('/').split('/')
         if (parts.isEmpty() || parts[0] != token) return notFound()

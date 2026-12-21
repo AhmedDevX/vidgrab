@@ -25,7 +25,7 @@ android {
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
         val code = (project.findProperty("vidgrabVersionCode") as String?)
-            ?.toIntOrNull() ?: 10640
+            ?.toIntOrNull() ?: 10641
         versionCode = code
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11. The default is derived from the code instead of
         // being typed again: the two were bumped by hand and drifted, and a build shipped labelled with the previous
@@ -33,7 +33,7 @@ android {
         versionName = (project.findProperty("vidgrabVersionName") as String?)
             ?.removePrefix("v")
             // 1.6.x uses 10600 + x: 10636 is 1.6.36, not 1.6.636.
-            ?: if (code in 10600..10699) "1.6." + (code - 10600) + "-test" else "1.6.40-test"
+            ?: if (code in 10600..10699) "1.6." + (code - 10600) + "-test" else "1.6.41-test"
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.
@@ -118,11 +118,19 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Signed with the project key when the secrets exist, otherwise
-            // with the debug key so the APK still installs.
+            // Signed with the project key when the secrets exist. Without them a local build still produces an
+            // installable debug-signed APK, but a build that is going to be published must not: a debug-signed APK
+            // installs over the real one as an update for anyone holding the debug key, which is public. CI passes
+            // -PvidgrabRequireReleaseKey=true, so a missing secret stops the build instead of shipping one.
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("releaseKey")
             } else {
+                if ((project.findProperty("vidgrabRequireReleaseKey") as String?)?.toBoolean() == true) {
+                    throw GradleException(
+                        "Release signing key missing: this build was asked for a release-signed APK " +
+                        "(vidgrabRequireReleaseKey=true) but no keystore was provided. Refusing to fall back to the " +
+                        "debug key, because such an APK installs over the real app as an update.")
+                }
                 signingConfigs.getByName("debug")
             }
         }
