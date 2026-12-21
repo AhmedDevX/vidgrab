@@ -799,6 +799,8 @@ class DownloadService : Service() {
             // A name the bundled Python could not look up is asked once more with the IPv4 lookup only, before the
             // normal fallbacks: the same question to the same resolver a third time only spends attempts.
             var dnsRetry = false
+            // Set once when a failure that says nothing about the read was answered by retrying on the same read.
+            var readRetried = false
             // Set when a host refused the range requests: the run is repeated once without --http-chunk-size.
             var noChunk = false
             job.detail = getString(R.string.dl_detail_reading)
@@ -937,12 +939,30 @@ class DownloadService : Service() {
                                 DlTiming.mark(job, "name lookup failed; retrying with --force-ipv4; phone resolver=" + Engine.probeHost(url))
                                 continue
                             }
+                            // Whether this failure indicts the read itself. A read that was refused, that has expired,
+                            // or that simply has no such format cannot help the next attempt; a timeout, a dropped
+                            // connection or a busy host says nothing about it, and paying for a fresh extraction to
+                            // answer those is what turned his 1.6.43 log into 192 seconds and zero bytes.
+                            val readGuilty = low.contains("403") || low.contains("forbidden") ||
+                                low.contains("410") || low.contains("expired") ||
+                                low.contains("unavailable") || low.contains("requested format") ||
+                                low.contains("format not available") || low.contains("signature") ||
+                                low.contains("nsig") || low.contains("no video formats")
+                            if (infoFile != null && room && !readGuilty && !readRetried) {
+                                // One retry on the same read. A second failure of the same kind means the read is not
+                                // the transient part, and the ladder below takes over.
+                                readRetried = true
+                                DlTiming.mark(job, "failure does not name the read; retrying on it instead of re-reading")
+                                job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; publish()
+                                continue
+                            }
                             // The saved info or the fast client may not work for this link (expired stream links,
                             // missing formats): fall back to the normal full read and retry the same selector.
                             if (infoFile != null && room) {
                                 // A direct link that was refused or has expired is dropped so it is never handed out again.
                                 if (playerFile != null) { YtFast.forget(url); playerFile = null }
                                 infoFile = null; InfoCache.drop(this, url)
+                                readRetried = false
                                 job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; publish()
                                 continue
                             }
