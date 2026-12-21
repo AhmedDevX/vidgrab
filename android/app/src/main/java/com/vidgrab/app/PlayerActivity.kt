@@ -306,13 +306,25 @@ class PlayerActivity : AppCompatActivity() {
         setStroke(px(1), Ui.strokeMid(this@PlayerActivity))
     }
 
+    /** The name the content provider reports for [uri], or null. Never throws: a foreign provider can refuse. */
+    private fun displayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (_: Throwable) { null }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PlaybackBridge.screenOpen = true
         PlaybackBridge.screenOwner = this
         getSharedPreferences("vidgrab_settings", MODE_PRIVATE).edit().putInt("boost_step", 0).putInt("fade_ms", 0).apply()
         val uri: Uri = intent.data ?: run { finish(); return }
-        val kind = FileKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "VIDEO")
+        // Opened from inside the app the kind is passed explicitly. Opened by ANOTHER app (a file manager, a gallery,
+        // "open with") there is no extra at all, so the kind comes from what the intent says the file is; without
+        // this the screen would treat a song or a picture as a video.
+        val kind = intent.getStringExtra(EXTRA_KIND)
+            ?.let { runCatching { FileKind.valueOf(it) }.getOrNull() }
+            ?: FileKind.of(uri.lastPathSegment ?: uri.toString(), intent.type)
         // Reopen from the mini-player of the same track: keep the playing instance, so the song never
         // pauses or re-buffers. Anything else replaces what is playing, as before.
         val reuse = kind != FileKind.IMAGE && intent.hasExtra(EXTRA_SEEK_MS) &&
@@ -331,7 +343,12 @@ class PlayerActivity : AppCompatActivity() {
             PlaybackBridge.screenListeners.clear()
             stopService(Intent(this, PlaybackService::class.java))
         }
-        val name = intent.getStringExtra(EXTRA_NAME) ?: ""
+        // A file handed over by another app has no name extra: take the one the provider reports, or the last
+        // path segment, so the title and the queue are not blank.
+        val name = intent.getStringExtra(EXTRA_NAME)
+            ?: displayName(uri)?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: ""
         val mime = intent.getStringExtra(EXTRA_MIME)
         title = name
         val root = FrameLayout(this).apply { background = Ui.background(this@PlayerActivity) }

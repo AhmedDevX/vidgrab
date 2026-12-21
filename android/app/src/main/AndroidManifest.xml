@@ -265,10 +265,26 @@
 
         <activity
             android:name=".PlayerActivity"
-            android:exported="false"
+            android:exported="true"
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.VidGrab.Player"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            <!-- WAGHA as the phone's player: another app that opens a song, a video or a picture can hand it here.
+                 Without this the app never appears in an "open with" list, which is the whole of being a main player.
+                 The screen reads the kind from the intent's type when no kind extra is set, so a file from a gallery
+                 or a file manager plays as what it is. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="video/*" />
+                <data android:scheme="content" android:mimeType="audio/*" />
+                <data android:scheme="content" android:mimeType="image/*" />
+                <data android:scheme="file" android:mimeType="video/*" />
+                <data android:scheme="file" android:mimeType="audio/*" />
+                <data android:scheme="file" android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".VaultActivity"
