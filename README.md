@@ -38,7 +38,7 @@ Latest changes are in [CHANGELOG.md](CHANGELOG.md).
 2. Open the file and allow installing from this source when Android asks. Android 10 or newer is required.
 3. Share any video link to VidGrab, or open the app and paste one.
 
-The APKs are signed with the debug key unless the repository has release keystore secrets (see below). Updates install over the old version only when both were signed with the same key.
+The APKs are signed with the release keystore, and a build that is going to be published refuses to run without it (see below). Updates install over the old version only when both were signed with the same key, which is why a debug-signed APK is never published: the debug key is public, so anyone could sign a modified build that installs over the real one as an update.
 
 ## Honest scope (read this)
 
@@ -120,7 +120,7 @@ git push origin v1.4.6
 
 Assets: `VidGrab-<tag>-phone-64bit.apk`, `VidGrab-<tag>-phone-32bit.apk`, `VidGrab-<tag>-windows.zip`, license notices and the ffmpeg source archives. You can also run **Actions > Build binaries > Run workflow** by hand.
 
-**Release signing.** With four repository secrets (`VIDGRAB_KEYSTORE_BASE64`, `VIDGRAB_KEYSTORE_PASSWORD`, `VIDGRAB_KEY_ALIAS`, `VIDGRAB_KEY_PASSWORD`) the APKs are signed with your own key, so new versions install over old ones. Without them the build falls back to the debug key and still succeeds. Keep your `.jks` backed up and never commit it. Create one with `keytool -genkeypair -v -keystore vidgrab-release.jks -alias vidgrab -keyalg RSA -keysize 4096 -validity 10000`.
+**Release signing.** With four repository secrets (`VIDGRAB_KEYSTORE_BASE64`, `VIDGRAB_KEYSTORE_PASSWORD`, `VIDGRAB_KEY_ALIAS`, `VIDGRAB_KEY_PASSWORD`) the APKs are signed with your own key, so new versions install over old ones. Without them CI stops with an error rather than publishing a debug-signed APK, and a local build still falls back to the debug key for testing (a build asked for a release-signed APK with `-PvidgrabRequireReleaseKey=true` fails instead, which is what CI passes). Keep your `.jks` backed up and never commit it. Create one with `keytool -genkeypair -v -keystore vidgrab-release.jks -alias vidgrab -keyalg RSA -keysize 4096 -validity 10000`.
 
 ## Roadmap (not built yet)
 
