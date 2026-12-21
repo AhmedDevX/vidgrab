@@ -58,3 +58,42 @@ name it in one line; that log is the next thing to ask for.
 
 Nothing here has been built. The order depends on which of (1) or (2) the log shows, and the fix
 stays separate from the security pass and the share work.
+
+## Re-tested 21 Dec, 2:47 PM, with the app's exact flags
+
+Same engine as the app (yt-dlp 2025.11.12), same options `MainActivity.fetchInfo` and
+`DownloadService` pass: `--no-playlist --dump-json --socket-timeout 20 --retries 2
+--extractor-retries 2 --extractor-args youtube:player_client=android_vr` for the read, then
+`-f "bv*+ba[format_note*=original]/bv*+ba/b" -S proto,res --fragment-retries 3` for the download.
+
+- Read, `/file/d/<id>/view?usp=sharing`: exit 0, `GoogleDrive`, `Big Buck Bunny.mp4`, 45.069 s,
+  9 formats (`140,134,18,59,136,22,137,37,source`).
+- Read, `uc?export=download&id=<id>`: identical.
+- Download with the Best-quality selector: `[GoogleDrive] Requesting source file`, format `37`,
+  **18,397,173 bytes on disk**. The bytes move.
+
+So the extractor, the read and the download all work on the shipped engine. The failure is in WAGHA's
+own path, and there are exactly two of them:
+
+1. **The in-app browser.** Drive's page download button lands in `BrowserPage.setDownloadListener`,
+   which calls `MainActivity.startFileDownload` with `EXTRA_DIRECT`: the app's own HTTP saver
+   (`DirectFetch.openFollowing`), not yt-dlp. Measured today with the app's own user agent:
+   `HEAD uc?export=download&id=<id>` -> 303 -> `drive.usercontent.google.com/download?...` -> 200
+   `text/html`; `GET` of the same link -> **2,456 bytes of HTML**, the "Virus scan warning" page. That
+   path therefore saves a web page or fails: "it did not download".
+2. **The link field.** `MainActivity.fetchInfo` runs yt-dlp first and only falls back to
+   `DirectFetch.probe` on an exception. yt-dlp succeeds for both forms, so this path should work; if it
+   failed for him too, the app's own record names the branch in one line, and that line is still the
+   one thing missing.
+
+Also found while testing: the Drive title already carries the extension (`Big Buck Bunny.mp4`), so the
+app's output template `%(title).120s.%(ext)s` writes `Big Buck Bunny.mp4.mp4`.
+
+## Fix, and its size
+
+A Drive normaliser: `drive.google.com/file/d/<id>/...`, `open?id=`, `uc?id=`, `docs.google.com/...` ->
+`https://drive.usercontent.google.com/download?id=<id>&export=download&confirm=t`. Used in two places:
+the browser's download listener (so the page's own download button works) and the link classifier (so a
+Drive link goes straight to the engine, which already works). Plus the double-extension strip in the
+output name. One new helper, two call sites, unit tests for the ID extraction and the URL it builds:
+half a day, and nothing in it touches the security pass or the share work.
