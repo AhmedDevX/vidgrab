@@ -58,4 +58,10 @@ nothing knows the resolver will fail until it does.
   32-bit 69,919,412 B sha256 `4e5dcd98…4aa0a1`, versionName 1.6.43-test, versionCode 10643, cert
   `fe09aadf…f37888`, CI green including the emulator cold launch (1,394 ms). Tag run cancelled,
   `releases/latest` still v1.6.13.
-- 1.6.44, `68760ae`, fixes item 1 and corrects the 1.6.43 note in both languages.
+- 1.6.44, `b22b4c0`, release 490791565, pre-release: fixes item 1 and corrects the 1.6.43 note in both
+  languages. 64-bit 77,358,175 B sha256 `dd36206e…33bf8`; 32-bit 69,920,843 B sha256
+  `3aee4968…9f5d5`; versionName 1.6.44-test, versionCode 10644, cert `fe09aadf…f37888`. CI green
+  including the emulator cold launch (2s181ms, alive 25 s after launch). Tag run 50743182770 cancelled,
+  `releases/latest` still v1.6.13.
+- The first 1.6.44 build (`68760ae`, run 50741706031) failed in the unit-test step on my own missing comma
+  in `WhatsNew.kt`; the APKs come from `b22b4c0`, which is the same code plus that comma and this doc.
