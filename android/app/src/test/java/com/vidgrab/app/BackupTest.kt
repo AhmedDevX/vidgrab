@@ -140,4 +140,24 @@ class BackupTest {
         assertFalse("written 23 hours ago is not due", Backup.autoDue(now - 23 * 60 * 60 * 1000L, now))
         assertTrue("written 25 hours ago is due", Backup.autoDue(now - 25 * 60 * 60 * 1000L, now))
     }
+
+    /** The saved words travel with the backup: they are files, not preferences, and a reinstall used to take them. */
+    @Test
+    fun savedWordsTravelWithTheBackup() {
+        val words = mapOf("Song One" to "[0:12] first line\nsecond line", "أغنية" to "كلمات")
+        val enc = Backup.encode(stores(), emptyList(), words)
+        val back = Backup.decode(enc.json)
+        assertEquals("both sets of words come back", 2, back!!.lyrics.size)
+        assertEquals("the text is exact", words["Song One"], back.lyrics["Song One"])
+        assertEquals("a non-latin name survives", "كلمات", back.lyrics["أغنية"])
+    }
+
+    /** A backup written before the words were included must still restore everything it did carry. */
+    @Test
+    fun anOlderBackupWithoutWordsStillRestores() {
+        val enc = Backup.encode(stores(), emptyList())
+        val back = Backup.decode(enc.json)
+        assertTrue("no words is not a failure", back!!.lyrics.isEmpty())
+        assertTrue("the stores are still there", back.stores.isNotEmpty())
+    }
 }

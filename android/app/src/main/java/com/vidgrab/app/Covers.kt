@@ -33,11 +33,48 @@ object Covers {
     fun coverFile(ctx: Context, name: String) = File(dir(ctx, "covers"), key(name) + ".jpg")
     fun lyricsFile(ctx: Context, name: String) = File(dir(ctx, "lyrics"), key(name) + ".txt")
 
+    /** The song name beside its keyed lyrics file. The file name is a hash, so without this the words cannot be
+     *  matched back to a song by anything that walks the folder: that is why they were missing from the backup. */
+    private fun lyricsName(ctx: Context, name: String) = File(dir(ctx, "lyrics"), key(name) + ".name")
+
+    /** Saves the words for [name], and the name itself, so a backup can carry them. Never throws. */
+    fun saveLyrics(ctx: Context, name: String, text: String) {
+        try {
+            if (text.isBlank()) { deleteLyrics(ctx, name); return }
+            lyricsFile(ctx, name).writeText(text)
+            lyricsName(ctx, name).writeText(name)
+        } catch (_: Exception) {}
+    }
+
+    fun deleteLyrics(ctx: Context, name: String) {
+        try { lyricsFile(ctx, name).delete(); lyricsName(ctx, name).delete() } catch (_: Exception) {}
+    }
+
+    /** Every saved set of words, by song name, for the backup. Songs with no name beside them are skipped rather
+     *  than guessed at. Never throws. */
+    fun allLyrics(ctx: Context): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        try {
+            val dir = dir(ctx, "lyrics")
+            dir.listFiles { f -> f.name.endsWith(".name") }?.forEach { side ->
+                try {
+                    val name = side.readText().trim()
+                    if (name.isEmpty()) return@forEach
+                    val txt = File(dir, side.name.removeSuffix(".name") + ".txt")
+                    if (txt.isFile && txt.length() > 0) out[name] = txt.readText()
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
     /** After a rename: the saved cover and lyrics follow the new name. Never throws. */
     fun moveKeyed(ctx: Context, oldName: String, newName: String) {
         try {
             val a = coverFile(ctx, oldName); if (a.exists()) a.renameTo(coverFile(ctx, newName))
-            val b = lyricsFile(ctx, oldName); if (b.exists()) b.renameTo(lyricsFile(ctx, newName))
+            val words = try { if (lyricsFile(ctx, oldName).exists()) lyricsFile(ctx, oldName).readText() else null } catch (_: Exception) { null }
+            if (words != null) saveLyrics(ctx, newName, words)
+            deleteLyrics(ctx, oldName)
         } catch (_: Exception) {}
     }
 
@@ -51,7 +88,7 @@ object Covers {
                 if (bmp != null) { coverFile(ctx, savedName).outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, o) }; forget(savedName) }
             }
             files.firstOrNull { it.extension.lowercase() == "lrc" }?.let {
-                it.copyTo(lyricsFile(ctx, savedName), overwrite = true)
+                saveLyrics(ctx, savedName, it.readText())
             }
         } catch (_: Exception) {}
     }

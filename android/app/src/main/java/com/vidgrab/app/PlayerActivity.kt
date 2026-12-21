@@ -1687,7 +1687,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (curName() != name) return@runOnUiThread   // the song changed meanwhile
                 val f = Covers.lyricsFile(this, name)
                 if (f.exists() && f.readText().isNotBlank()) return@runOnUiThread   // the user added words meanwhile
-                try { f.writeText(found) } catch (_: Exception) { return@runOnUiThread }
+                Covers.saveLyrics(this, name, found)
                 showTrack(if (uri.isNotEmpty()) Uri.parse(uri) else null, name)
                 Toast.makeText(this, R.string.lyrics_online_found, Toast.LENGTH_SHORT).show()
             }
@@ -1699,7 +1699,7 @@ class PlayerActivity : AppCompatActivity() {
         val uri = curUri(); val name = lyricsKeyName()
         val parts = GlassDialog.build(this, getString(R.string.lyrics_delete), getString(R.string.lyrics_delete_msg),
             getString(android.R.string.ok), {
-                try { val f = Covers.lyricsFile(this, name); if (f.exists()) f.delete() } catch (_: Exception) {}
+                Covers.deleteLyrics(this, name)
                 val still = try { uri.isNotEmpty() && Covers.lyricsText(this, Uri.parse(uri), name) != null } catch (_: Exception) { false }
                 Toast.makeText(this, if (still) R.string.lyrics_embedded else R.string.lyrics_deleted, Toast.LENGTH_SHORT).show()
                 showTrack(if (uri.isNotEmpty()) Uri.parse(uri) else null, curName())

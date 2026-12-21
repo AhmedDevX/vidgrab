@@ -2474,12 +2474,12 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val parts = GlassDialog.build(context, context.getString(R.string.lyrics_edit), context.getString(R.string.lyrics_msg),
             context.getString(android.R.string.ok), {
                 val t = field.text.toString().trim()
-                val f = Covers.lyricsFile(context, item.name)
                 try {
                     if (t.isEmpty()) {
-                        if (f.exists() && f.delete()) Toast.makeText(context, R.string.lyrics_deleted, Toast.LENGTH_SHORT).show()
+                        Covers.deleteLyrics(context, item.name)
+                        Toast.makeText(context, R.string.lyrics_deleted, Toast.LENGTH_SHORT).show()
                     } else {
-                        f.writeText(t)
+                        Covers.saveLyrics(context, item.name, t)
                         Toast.makeText(context, R.string.lyrics_saved, Toast.LENGTH_SHORT).show()
                     }
                 } catch (_: Exception) { }

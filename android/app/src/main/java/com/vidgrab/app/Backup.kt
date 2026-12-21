@@ -52,7 +52,8 @@ object Backup {
     class FileRef(val uri: String, val name: String, val size: Long)
 
     class Encoded(val json: String, val count: Int)
-    class Decoded(val stores: Map<String, Map<String, Any?>>, val files: List<FileRef>)
+    class Decoded(val stores: Map<String, Map<String, Any?>>, val files: List<FileRef>,
+                  val lyrics: Map<String, String> = emptyMap())
 
     private fun skip(key: String) = key == INDEX_KEY || SKIP.any { key.contains(it, ignoreCase = true) }
 
@@ -125,7 +126,8 @@ object Backup {
 
     // ---- the file
 
-    fun encode(stores: Map<String, Map<String, Any?>>, files: List<FileRef>): Encoded {
+    fun encode(stores: Map<String, Map<String, Any?>>, files: List<FileRef>,
+               lyrics: Map<String, String> = emptyMap()): Encoded {
         val root = JSONObject()
         root.put("app", "WAGHA"); root.put("format", FORMAT)
         var n = 0
@@ -149,6 +151,13 @@ object Backup {
         }
         root.put("stores", all)
         root.put("files", filesJson(files))
+        // The saved words are files, not preferences, and they were the one thing a reinstall still took.
+        if (lyrics.isNotEmpty()) {
+            val l = JSONObject()
+            for ((name, text) in lyrics) if (text.isNotBlank()) l.put(name, text)
+            root.put("lyrics", l)
+            n += l.length()
+        }
         return Encoded(root.toString(), n)
     }
 
@@ -178,7 +187,14 @@ object Backup {
             }
             stores[name] = m
         }
-        return Decoded(stores, filesFrom(root.optJSONArray("files")))
+        val lyrics = LinkedHashMap<String, String>()
+        root.optJSONObject("lyrics")?.let { l ->
+            for (k in l.keys()) {
+                val t = l.optString(k)
+                if (t.isNotBlank()) lyrics[k] = t
+            }
+        }
+        return Decoded(stores, filesFrom(root.optJSONArray("files")), lyrics)
     }
 
     private fun filesJson(files: List<FileRef>): JSONArray {
@@ -266,7 +282,7 @@ object Backup {
 
     fun write(ctx: Context, out: OutputStream): Int {
         val stores = storesOf(ctx)
-        val encoded = encode(stores, refsFor(ctx, collectUris(stores)))
+        val encoded = encode(stores, refsFor(ctx, collectUris(stores)), Covers.allLyrics(ctx))
         out.write(encoded.json.toByteArray(Charsets.UTF_8))
         out.flush()
         return encoded.count
@@ -313,6 +329,11 @@ object Backup {
                 n++
             }
             ed.apply()
+        }
+        // The saved words come back with the songs they belong to.
+        for ((name, text) in decoded.lyrics) {
+            Covers.saveLyrics(ctx, name, text)
+            n++
         }
         // Keep the index, so the addresses can be repaired again later: the files may only become visible when a
         // folder is picked, which is after this restore.
