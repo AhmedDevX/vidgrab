@@ -15,6 +15,18 @@ object Ui {
     fun themeName(ctx: Context): String =
         ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getString("theme", "dark") ?: "dark"
 
+    /** One colour that stands for the page behind everything, per theme. The page is a gradient in most themes, so
+     *  this is the mid-point of it: it exists so a check can ask "what is this text sitting on" without a bitmap, and
+     *  so the light theme is measured against its real light page instead of a dark fallback. */
+    fun pageFill(ctx: Context): Int = when (themeName(ctx)) {
+        "black" -> Color.BLACK
+        "sky" -> 0xFF08090D.toInt()
+        "light" -> 0xFFF4EDE1.toInt()          // between #FAF6EF and #EDE3D3
+        "glass" -> 0xFF2A1F22.toInt()          // between #1A1315 and #3A2B2E
+        "custom" -> customAccent(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.82f) } ?: 0xFF1D1815.toInt()
+        else -> 0xFF1D1815.toInt()             // between #14110F and #271F1A
+    }
+
     fun background(ctx: Context): Drawable {
         val t = themeName(ctx)
         if (t == "black") return android.graphics.drawable.ColorDrawable(Color.BLACK)   // AMOLED: true #000, no glow

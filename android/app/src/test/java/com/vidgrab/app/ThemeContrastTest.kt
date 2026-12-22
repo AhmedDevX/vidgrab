@@ -53,10 +53,7 @@ class ThemeContrastTest {
             mix(Color.blue(fill), Color.blue(behind)))
     }
 
-    private fun pageColour(ctx: Context): Int {
-        val d = Ui.background(ctx)
-        return if (d is ColorDrawable) d.color else Ui.deepBg(ctx)
-    }
+    private fun pageColour(ctx: Context): Int = Ui.pageFill(ctx)
 
     @Test
     fun everyTextColourReadsOnEverySurfaceInEveryTheme() {
