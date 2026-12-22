@@ -79,6 +79,10 @@ class DownloadService : Service() {
         @Volatile var soundNote = ""
         /** Set when the saved picture is smaller than the quality that was picked: said with the finished download. */
         @Volatile var qualityNote = ""
+        /** When yt-dlp last printed a line: the per-attempt watchdog measures silence from here, not elapsed time. */
+        @Volatile var lastLineAt = 0L
+        /** Set when the watchdog killed an attempt for silence. A killed attempt is a failed client, never a cancel. */
+        @Volatile var budgetKilled = false
         @Volatile var curPhase = 0
         @Volatile var percent = 0f
         /** Highest percentage shown in the current yt-dlp file pass: an estimated HLS total must not walk the bar back. */
@@ -692,6 +696,9 @@ class DownloadService : Service() {
             // a format problem, and retrying it pays for the whole extraction again (46 s of QuickJS in his log).
             val gotFormat = java.util.concurrent.atomic.AtomicBoolean(false)
             val onProg: (Float, Long, String) -> Unit = { progress, _, line ->
+                // Any line at all means the attempt is alive: the watchdog below kills on silence, so a slow but
+                // working extraction is never touched and a JS challenge that prints nothing is cut short.
+                job.lastLineAt = System.currentTimeMillis()
                 // The bundled reader only recognises a percentage on a line that carries a real ETA ("ETA 00:12").
                 // An HLS download prints "ETA Unknown" instead, so it reports -1 for the whole run and the bar would
                 // sit at 0.0% while the bytes arrive. Fall back to our own parse of the same line.
@@ -795,6 +802,20 @@ class DownloadService : Service() {
             // clients in FALLBACK_CLIENTS come after it, and the default set is the last resort.
             var client: String? = Engine.CHALLENGE_FREE_CLIENT
             var clientIdx = 0
+            // Every client this job has already asked with, so none is asked twice: on his 1.6.44 log android_vr ran
+            // twice in a row and the second run came back with the muxed 360p stream only, which is how a 720p ask
+            // ended as a 360p file.
+            val triedClients = mutableSetOf<String?>(Engine.CHALLENGE_FREE_CLIENT)
+            /** Move to the next client that has not been tried. False when the whole list has been walked. */
+            fun advanceClient(): Boolean {
+                while (clientIdx < Engine.FALLBACK_CLIENTS.size) {
+                    val c = Engine.FALLBACK_CLIENTS[clientIdx]
+                    clientIdx++
+                    if (!triedClients.contains(c)) { triedClients.add(c); client = c; return true }
+                }
+                if (!triedClients.contains(null)) { triedClients.add(null); client = null; return true }
+                return false
+            }
             var attempts = 0
             // A name the bundled Python could not look up is asked once more with the IPv4 lookup only, before the
             // normal fallbacks: the same question to the same resolver a third time only spends attempts.
@@ -884,10 +905,42 @@ class DownloadService : Service() {
                         }
                         try {
                             awaitResume(job)
-                            YoutubeDL.getInstance().execute(req, job.procId, onProg)
+                            // A hard budget on one attempt. The JS challenge runs inside yt-dlp with no interrupt hook,
+                            // so the process is the only thing that can be stopped: on his 1.6.44 log the tv client sat
+                            // in quickjs from +60.5 s to +228 s without printing a line, 167 seconds of a 353 second
+                            // download. Silence is the trigger, so a slow extraction that keeps printing is never cut.
+                            job.lastLineAt = System.currentTimeMillis()
+                            job.budgetKilled = false
+                            val attemptOver = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val watchdog = Thread {
+                                while (!attemptOver.get() && !job.cancelled()) {
+                                    try { Thread.sleep(1000) } catch (_: InterruptedException) { return@Thread }
+                                    val silent = System.currentTimeMillis() - job.lastLineAt
+                                    if (silent >= ATTEMPT_SILENCE_MS) {
+                                        job.budgetKilled = true
+                                        DlTiming.mark(job, "attempt silent for " + (silent / 1000) + "s: killing client=" +
+                                            (client ?: "default"))
+                                        try { YoutubeDL.getInstance().destroyProcessById(job.procId) } catch (_: Throwable) {}
+                                        return@Thread
+                                    }
+                                }
+                            }
+                            watchdog.isDaemon = true
+                            watchdog.start()
+                            try {
+                                YoutubeDL.getInstance().execute(req, job.procId, onProg)
+                            } finally {
+                                attemptOver.set(true)
+                            }
                             // A stopped yt-dlp can return normally; never treat that as a finished download.
                             if (job.cancelled()) throw IllegalStateException("cancelled")
                             if (job.pauseKill) { job.pauseKill = false; continue }
+                            if (job.budgetKilled) {
+                                // Killed for silence: the client failed, the job did not. Fall through to the catch so
+                                // the ladder moves to the next client instead of losing the download.
+                                job.budgetKilled = false
+                                throw IllegalStateException("attempt killed: no output for " + (ATTEMPT_SILENCE_MS / 1000) + "s")
+                            }
                             job.paused = false
                             return
                         } catch (e: Exception) {
@@ -963,6 +1016,9 @@ class DownloadService : Service() {
                                 if (playerFile != null) { YtFast.forget(url); playerFile = null }
                                 infoFile = null; InfoCache.drop(this, url)
                                 readRetried = false
+                                // The read is gone, so this attempt's client name describes nothing any more: move on
+                                // to the next client now rather than asking the same one a second time.
+                                advanceClient()
                                 job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f; publish()
                                 continue
                             }
@@ -970,11 +1026,9 @@ class DownloadService : Service() {
                                 fast = false
                                 continue
                             }
-                            // The other clients in turn (ios, tv, mweb, web), then the default set once: each client's
+                            // The other clients in turn, each at most once, then the default set once: each client's
                             // links only work with that client, so the list is walked instead of guessed at.
-                            if (clientIdx <= Engine.FALLBACK_CLIENTS.size && room) {
-                                client = if (clientIdx < Engine.FALLBACK_CLIENTS.size) Engine.FALLBACK_CLIENTS[clientIdx] else null
-                                clientIdx++
+                            if (room && advanceClient()) {
                                 fast = false
                                 job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
                                 job.detail = getString(R.string.dl_detail_client, client ?: "default")
@@ -1207,6 +1261,10 @@ class DownloadService : Service() {
 
     /** Which streams a quality choice means in the fast read: the itags when the selector names them, else the
      *  best video up to the selector's height limit, with the best audio. Null when nothing fits. */
+    /** How long one yt-dlp attempt may print nothing before it is killed. The JS challenge is the thing that sits
+     *  silent: 167 s on his 1.6.44 log, while a working extraction prints every second or two. */
+    private val ATTEMPT_SILENCE_MS = 45_000L
+
     /** The fast downloader reads its streams from YouTube's player answer, so it only ever runs on a YouTube link.
      *  A link from anywhere else (Pinterest, Instagram, X, Facebook) goes to yt-dlp from the first byte: those sites
      *  refuse a direct range request with 403, and yt-dlp is the only thing that knows how to ask them. */
@@ -1424,7 +1482,10 @@ class DownloadService : Service() {
         val v = pair.first
         val a = pair.second
         val total = v.size + a.size
-        val conns = DlPrefs.fastConns(this)
+        // The same ceiling the extractor path has: sixteen connections from one phone address is what a host answers
+        // with 403, and his 1.6.44 log shows the cost of asking anyway (6 video and 4 audio connections, only two of
+        // which ever moved a byte).
+        val conns = DlPrefs.fastConns(this).coerceAtMost(8)
         val chunkName = DlPrefs.fastChunk(this)
         val chunk = FastDl.chunkBytes(chunkName)
         val aConns = (conns / 2).coerceIn(2, conns)
@@ -1507,6 +1568,8 @@ class DownloadService : Service() {
         // order and the trigger are theirs.
         // How many ways of asking have been tried, so a restart can say so instead of looking like a fresh start.
         var rungs = 0
+        // Counted down by the first video slice, waited on by the audio pool.
+        val vFirstSlice = java.util.concurrent.CountDownLatch(1)
         fun attempt(mode: FastDl.Mode): Throwable? {
             failure.set(null)
             // A rung starts the file again: the partial files are deleted before the next attempt, so the count and
@@ -1520,6 +1583,7 @@ class DownloadService : Service() {
             val t1 = Thread {
                 try {
                     FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
+                        vFirstSlice.countDown()
                         if (i % 10 == 0) DlTiming.mark(job, "fastdl v slice$i ms=$ms")
                     }, stats = vStats, onRetry = onRetry, mode = mode)
                 } catch (t: Throwable) {
@@ -1527,6 +1591,11 @@ class DownloadService : Service() {
                 }
             }
             val t2 = Thread {
+                // The audio pool waits until the video pool has actually fetched a slice. In his 1.6.44 log the four
+                // audio connections all came back with no first byte while the video pool was still being refused, so
+                // they were pure noise; a refused link now costs one pool, not two.
+                val proved = try { vFirstSlice.await(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { false }
+                DlTiming.mark(job, "fastdl a start video_proved=" + proved)
                 try {
                     FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
                         if (i % 10 == 0) DlTiming.mark(job, "fastdl a slice$i ms=$ms")
