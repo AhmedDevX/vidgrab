@@ -1,4 +1,4 @@
-# Status, 21 December 2026, 02:15
+# Status, 22 December 2026, 15:25
 
 Reports to main have been failing on the outbound side since 07:05 on 20 December ("recipient
 agent could not be loaded"). Main reads this record directly, so the state is written here.
@@ -23,6 +23,13 @@ account even while usage stays inside the free allowance. Alternatives: Metered'
 only), or a self-hosted coturn VPS at about 5-6 EUR/month. Nothing has been spent or switched on.
 
 ## 2. Published
+
+- 1.6.49-test (219e211, release 492848735): the button label is measured against the button instead of chosen by a
+  fixed rule. Found by the palette check, not by eye: a custom theme's label was white on #6A97EB, 2.90:1.
+- 1.6.48-test (e82b673, release 492784938): the same fault in the sky theme at 2.23:1.
+- 1.6.47-test (0d5de4d): the selection panel, two actions per line, header names the selected item.
+- 1.6.46-test (668fbc0): the Drive link normaliser and DriveTest, panel colours taken from the theme.
+- 1.6.45-test (1e01092): no client twice, the 45 s silence watchdog, 8 connections, audio waits for video.
 
 - 1.6.39-test (4b3f18a, release 490533941): his data saves itself. A copy goes into
   Download/VidGrab/wagha-backup.json once a day, where an uninstall cannot reach it, and a fresh
@@ -68,10 +75,36 @@ not survive a reinstall, while everything else now does. The fix is small and is
 do here: write the name into the sidecar (or keep a name-to-hash index), then include the lyrics in
 the backup file the same way the preference stores are.
 
-## 4. Next
+## 4. His 6:37 log, item by item
 
-- Lyrics and covers in the backup, so a reinstall keeps the words too.
-- Then the share-over-internet work, once the card-on-file decision comes back.
+Each of these is in the published tree; where it is checked by a test, the test is named. What is not claimed is a
+device screenshot: these are read in code and in the gate, not seen on his phone.
 
-The fast merge stays exactly as published. If a video breaks again, what is wanted is the log and
-the timestamp where the picture stops, not another change to the merge.
+- **Ladder time**: every step is timed by `DlTiming.mark` (the quickjs read, the client walk, the fast path, the
+  extractor fallback), so the next log says where the seconds went instead of only how many.
+- **Dead connections**: 1.6.45. A 45 s silence watchdog drops a connection that has stopped producing, 8 connections
+  instead of 4, and the audio pool waits for video instead of racing it. No test; it is a runtime behaviour.
+- **Silent 360p downgrade**: `DownloadService.qualityNoteFor` measures the height of the file that was actually saved
+  and, when it is below the height that was picked, appends `dl_lower_quality` ("saved at 360P instead of 720P") to
+  the finished-download summary and to the notification (`DownloadService:555-565, 1186, 1945-1951`). No test asserts
+  it, and it has not been seen on a device.
+- **Selection panel clipping**: 1.6.47, two actions per line. `PageBuildTest.selectionPanelFitsAndReadsInEveryTheme`
+  checks in the gate that no visible button label is wider than its button, in all six themes.
+- **No visible Cancel**: the panel's header row carries a Cancel at the right, outlined in the theme colour with
+  `strongText` on it (`LibraryPage:951-965`), so it is not a label on a surface of the same colour. The fit check
+  covers it; no check asserts its colour against the panel.
+- **White on white**: the panel became a surface (`Ui.deepBg`) with a theme stroke instead of an accent fill (1.6.46),
+  and the header's contrast against that surface is asserted at 3:1 or better in every theme.
+- **Legible on every theme**: `ThemeContrastTest` measures the palette itself, every theme, in the gate. It found two
+  real defects, both fixed: the sky theme's button label at 2.23:1 (1.6.48) and a custom theme's at 2.90:1 (1.6.49).
+
+## 5. Next
+
+- The share-over-internet work, once the TURN credential question comes back: where the secret lives, in the APK or in
+  a free Worker that signs. Nothing signed up, nothing spent.
+- Lyrics and covers in the backup: **done**, this section used to list it as next. `Covers.saveLyrics` now writes the
+  song name beside the keyed file, `Covers.allLyrics` reads them back by name, and `Backup` carries them out and
+  restores them (`Backup:130-197, 285, 334-335`). Covers are still not carried; only the words are.
+
+The fast merge stays exactly as published. If a video breaks again, what is wanted is the log and the timestamp where
+the picture stops, not another change to the merge.
