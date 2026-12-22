@@ -94,7 +94,7 @@ object NetShareUi {
     }
 
     /** The first screen: which side of the transfer this phone is. */
-    fun open(activity: Activity, onSend: () -> Unit) {
+    fun open(activity: androidx.activity.ComponentActivity, onSend: () -> Unit) {
         val col = card(activity)
         col.addView(title(activity, activity.getString(R.string.net_title)))
         col.addView(body(activity, activity.getString(R.string.net_hint)))

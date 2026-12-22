@@ -52,7 +52,7 @@ class Rtc(private val ctx: Context) {
     var onProgress: ((Progress) -> Unit)? = null
 
     /** The receiving side's bytes, in the order they arrived. Set before [acceptOffer]. */
-    var onFile: ((name: String, size: Long) -> OutputStream)? = null
+    var onFile: ((name: String, size: Long) -> OutputStream?)? = null
 
     /** Called once the last byte of a file has been written. */
     var onFileDone: ((name: String) -> Unit)? = null
