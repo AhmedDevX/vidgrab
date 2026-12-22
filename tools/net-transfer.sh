@@ -87,6 +87,55 @@ for m in re.finditer(r'<node[^>]*>', xml):
 PYTEXT
 }
 
+# Exact match, for labels that also appear inside a longer line: the role dialog is titled "Send a file to another phone"
+# and its button says "Send a file", so a substring match can tap the title instead of the button.
+find_exact() {
+  local want="$1" attempt xy
+  for attempt in 1 2 3; do
+    dump_ui
+    xy="$(python3 - "$want" <<'PYEXACT'
+import re, sys
+want = sys.argv[1]
+try:
+    xml = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
+except Exception:
+    sys.exit(0)
+best = None
+for m in re.finditer(r'<node[^>]*>', xml):
+    tag = m.group(0)
+    hit = False
+    for attr in ('text', 'content-desc'):
+        r = re.search(attr + r'="([^"]*)"', tag)
+        if r and r.group(1).strip() == want:
+            hit = True
+    if not hit:
+        continue
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+    if not b:
+        continue
+    x1, y1, x2, y2 = map(int, b.groups())
+    area = max(1, (x2 - x1) * (y2 - y1))
+    if best is None or area < best[0]:
+        best = (area, (x1 + x2) // 2, (y1 + y2) // 2)
+if best:
+    print(best[1], best[2])
+PYEXACT
+)"
+    if [ -n "$xy" ]; then echo "$xy"; return 0; fi
+    sleep 2
+  done
+  return 0
+}
+
+tap_exact() {
+  local xy
+  xy="$(find_exact "$1")"
+  if [ -z "$xy" ]; then say "  could not find an exact \"$1\""; return 1; fi
+  say "  tapping \"$1\" at $xy"
+  tap "$xy"
+  return 0
+}
+
 list_labels() {
   dump_ui
   python3 - <<'PYLIST' 2>/dev/null | head -20 | tee -a "$OUT"
@@ -199,11 +248,11 @@ tap_label "Share" || true
 sleep 2
 tap_label "Send a file to another phone" || fail "the internet row is not on the Share page"
 sleep 2
-tap_label "Send a file" || fail "the send role did not open"
+tap_exact "Send a file" || fail "the send role did not open"
 # The role button opens the system file picker; the app only makes its code once a file has been chosen.
 sleep 5
 if [ -z "$(find_label 'send-me.mp4')" ]; then
-  tap_label "Downloads" || true
+  tap_exact "Downloads" || true
   sleep 2
 fi
 if tap_label "send-me.mp4"; then
