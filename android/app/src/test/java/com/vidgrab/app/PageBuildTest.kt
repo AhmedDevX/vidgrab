@@ -118,4 +118,96 @@ class PageBuildTest {
         assertFalse("the Running pill is still built: $texts", texts.contains(activity.getString(R.string.dl_running)))
         assertFalse("the Completed pill is still built: $texts", texts.contains(activity.getString(R.string.dl_completed)))
     }
+
+    // ---- The selection panel: the defect Ahmed reported, turned into something a build can fail on. ----
+
+    private fun setSelecting(page: LibraryPage, uri: String) {
+        LibraryPage::class.java.getDeclaredField("selecting").apply { isAccessible = true }.setBoolean(page, true)
+        @Suppress("UNCHECKED_CAST")
+        val sel = LibraryPage::class.java.getDeclaredField("selected").apply { isAccessible = true }.get(page) as MutableSet<String>
+        sel.add(uri)
+        LibraryPage::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(page)
+    }
+
+    private fun selBar(page: LibraryPage): View =
+        LibraryPage::class.java.getDeclaredField("selBar").apply { isAccessible = true }.get(page) as View
+
+    private fun relayout() {
+        val decor = activity.window.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+        )
+        decor.layout(0, 0, 1080, 1920)
+    }
+
+    private fun views(v: View, out: MutableList<View>) {
+        out.add(v)
+        if (v is ViewGroup) for (i in 0 until v.childCount) views(v.getChildAt(i), out)
+    }
+
+    /** WCAG relative luminance, 0 for black and 1 for white. */
+    private fun lum(c: Int): Double {
+        fun ch(v: Int): Double {
+            val s = v / 255.0
+            return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * ch(android.graphics.Color.red(c)) + 0.7152 * ch(android.graphics.Color.green(c)) +
+            0.0722 * ch(android.graphics.Color.blue(c))
+    }
+
+    private fun contrast(a: Int, b: Int): Double {
+        val la = lum(a); val lb = lum(b)
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+    }
+
+    /**
+     * The panel has to fit the page and read in every theme. This is the check for the two things he reported: a
+     * label running past the card, and text that could not be read because the panel and its labels were the same
+     * near-white. It runs in the gate, on every theme the app offers, without needing a rendered bitmap.
+     */
+    @Test
+    fun selectionPanelFitsAndReadsInEveryTheme() {
+        val themes = listOf("dark", "light", "glass", "black", "sky", "custom")
+        for (theme in themes) {
+            app().getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
+                .putString("theme", theme).putInt("accent_color", 0xFFE0B15A.toInt()).commit()
+            val page = built(hub = false)
+            page.setItems(listOf(LibItem(android.net.Uri.parse("content://x/1"), "clip.mp4", 1024, "video/mp4", 1_795_000_000)))
+            setSelecting(page, "content://x/1")
+            relayout()
+
+            val bar = selBar(page)
+            assertEquals("the panel is hidden in the $theme theme", View.VISIBLE, bar.visibility)
+
+            // 1. It fits the page it is drawn on.
+            assertTrue("the panel is wider than the page in $theme: ${bar.width} > 1080", bar.width <= 1080)
+
+            // 2. Every label fits inside its button: the clipped "Add to favorite" in his screenshot.
+            val all = ArrayList<View>().also { views(bar, it) }
+            for (v in all) {
+                if (v !is android.widget.Button || v.visibility != View.VISIBLE) continue
+                val label = v.text?.toString() ?: continue
+                val avail = v.width - v.paddingLeft - v.paddingRight
+                assertTrue("in $theme the label \"$label\" needs ${v.paint.measureText(label)}px but the button gives it " +
+                    "${avail}px", v.paint.measureText(label) <= avail + 1f)
+            }
+
+            // 3. It reads: the panel is a dark surface and its text is light on it, which is the pair that broke.
+            val surface = Ui.deepBg(app())
+            assertTrue("the panel surface is not a surface in $theme: luminance ${lum(surface)}", lum(surface) < 0.2)
+            for (v in all) {
+                if (v !is TextView || v.visibility != View.VISIBLE) continue
+                // The header sits straight on the panel; a button carries its own fill, checked by its own rule.
+                if (v is android.widget.Button) continue
+                val ratio = contrast(v.currentTextColor, surface)
+                assertTrue("in $theme the header text \"${v.text}\" contrasts ${"%.2f".format(ratio)}:1 with the panel",
+                    ratio >= 3.0)
+            }
+
+            // 4. It says which item it acts on.
+            val header = all.filterIsInstance<TextView>().firstOrNull { it.text?.contains("clip") == true }
+            assertTrue("in $theme the panel does not name the selected item", header != null)
+        }
+    }
 }
