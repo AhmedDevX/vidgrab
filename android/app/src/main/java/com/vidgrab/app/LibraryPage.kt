@@ -964,13 +964,29 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selTop.addView(selCount, LinearLayout.LayoutParams(0, -2, 1f))
         selTop.addView(btnCancel, LinearLayout.LayoutParams(-2, -2))
         selBar.addView(selTop, LinearLayout.LayoutParams(-1, -2))
-        val selActions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        for (b in listOf(btnAll, selShare, selRestoreOrTrash, selDeleteForever, selExport))
-            selActions.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+        // Two actions to a line. Five buttons across a phone left every label fighting for the same pixels and the
+        // last one running past the card, which is the clipped "Add to favorite" in his screenshot. A pair per line
+        // gives each label twice the width, and the same code lays out whichever actions are visible in this state.
+        fun actionRow(buttons: List<Button>) = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for ((i, b) in buttons.withIndex()) {
+                addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (i < buttons.size - 1) marginEnd = (8 * dp).toInt()
+                })
+            }
+        }
+        val selActions = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(actionRow(listOf(btnAll, selShare)))
+            // selExport is GONE except in export mode, and a GONE child takes no space in the row.
+            addView(actionRow(listOf(selRestoreOrTrash, selDeleteForever, selExport)))
+        }
         selBar.addView(selActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() })
-        selMore = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        for (b in listOf(selQueue, selAddPl, selFav))
-            selMore.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (6 * dp).toInt() })
+        selMore = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(actionRow(listOf(selQueue, selAddPl)))
+            addView(actionRow(listOf(selFav)))
+        }
         selBar.addView(selMore, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
         selHide = selBtn(R.string.lib_hide) { hideSelected() }.apply { visibility = View.GONE }
         selBar.addView(selHide, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
