@@ -136,6 +136,7 @@ object NetShareUi {
                         return@launch
                     }
                     status.text = activity.getString(R.string.net_sending)
+                    NetShareService.start(activity, activity.getString(R.string.net_sending))
                     val resolver = activity.contentResolver
                     val name = nameOf(activity, uri)
                     val size = sizeOf(activity, uri)
@@ -143,6 +144,7 @@ object NetShareUi {
                         rtc.send(name, size, input)
                     }
                     status.text = activity.getString(R.string.net_done)
+                    NetShareService.stop(activity)
                 } catch (e: Signal.Bad) {
                     status.text = e.message
                 } catch (e: Exception) {
@@ -204,6 +206,7 @@ object NetShareUi {
                     mine.visibility = View.VISIBLE
                     copy.visibility = View.VISIBLE
                     status.text = activity.getString(R.string.net_give_answer)
+                    NetShareService.start(activity, activity.getString(R.string.net_receiving))
                     if (rtc.awaitOpen()) status.text = activity.getString(R.string.net_receiving)
                     else status.text = activity.getString(R.string.net_failed)
                 } catch (e: Signal.Bad) {
@@ -227,6 +230,7 @@ object NetShareUi {
         }
         rtc.onFileDone = { name ->
             status.post { status.text = activity.getString(R.string.net_saved, name) }
+            NetShareService.stop(activity)
         }
         rtc.onError = { message ->
             status.post { status.text = message }
