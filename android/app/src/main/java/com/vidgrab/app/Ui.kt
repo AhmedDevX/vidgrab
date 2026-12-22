@@ -95,12 +95,14 @@ object Ui {
     private fun lifted(c: Int): Int = c
     /** Text and icon colour on a gold button: the original dark brown, or white if a custom button colour is dark. */
     fun ink(ctx: Context): Int {
-        // Sky's buttons are a light blue (#34B1EB at the top of the gradient), so white on them measured 2.23:1: the
-        // label was there but hard to read, which is the same complaint as the panel. The luminance rule below decides
-        // it now, exactly as it does for a custom accent.
-        if (sky(ctx)) return 0xFF0B1220.toInt()
-        val c = custom(ctx) ?: return 0xFF2A1F14.toInt()
-        return if (androidx.core.graphics.ColorUtils.calculateLuminance(c) > 0.4) 0xFF1B1B1B.toInt() else Color.WHITE
+        // The label on a filled button is whichever of dark and light actually contrasts with that button. A fixed
+        // rule failed twice: white on the sky theme's light blue measured 2.23:1, and white on a custom theme's
+        // derived #6A97EB measured 2.90:1. Both were found by the palette check in the test suite, not by eye.
+        val bg = if (sky(ctx)) goldTop(ctx) else custom(ctx) ?: return 0xFF2A1F14.toInt()
+        val dark = 0xFF1B1B1B.toInt()
+        val light = 0xFFFFFFFF.toInt()
+        return if (androidx.core.graphics.ColorUtils.calculateContrast(dark, bg) >=
+            androidx.core.graphics.ColorUtils.calculateContrast(light, bg)) dark else light
     }
     /** The colour of the picked theme itself (blue for a blue theme), for things that should match the screen, like the volume overlay. */
     fun themeAccent(ctx: Context): Int {
