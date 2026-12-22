@@ -211,8 +211,43 @@ class PageBuildTest {
         }
     }
 
-    // The whole-page contrast walk was tried here and pulled: it reported the Downloads title and the row names at
+    // The whole-page CONTRAST walk was tried here and pulled: it reported the Downloads title and the row names at
     // 1.22:1 in every theme, while his own screenshot shows those same labels clearly readable, so its surface
-    // resolver was wrong, not the page. The panel check above is kept because its surface is one known colour; a
-    // whole-page version needs a resolver that can read a GradientDrawable fill, and that is the open item.
+    // resolver was wrong, not the page. The colour question is answered at the palette level in ThemeContrastTest
+    // instead. The geometry half needs no surface resolver at all, so it lives here.
+
+    /**
+     * Nothing on the page may be wider than the view that holds it, and no visible button label may be wider than its
+     * button - in every theme. That is the clipped "Add to favorite" from his screenshot, generalised to the page.
+     */
+    @Test
+    fun wholePageFitsInEveryTheme() {
+        val problems = ArrayList<String>()
+        for (theme in listOf("dark", "light", "glass", "black", "sky", "custom")) {
+            app().getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
+                .putString("theme", theme).putInt("accent_color", 0xFFE0B15A.toInt()).commit()
+            val page = built(hub = false)
+            page.setItems(listOf(
+                LibItem(android.net.Uri.parse("content://x/1"), "clip.mp4", 1024, "video/mp4", 1_795_000_000),
+                LibItem(android.net.Uri.parse("content://x/2"), "song.mp3", 2048, "audio/mpeg", 1_795_000_100),
+            ))
+            relayout()
+            val all = ArrayList<View>().also { views(page.root, it) }
+            for (v in all) {
+                if (v.visibility != View.VISIBLE || v.width <= 0) continue
+                val parentW = (v.parent as? View)?.width ?: 0
+                if (parentW > 0 && v.width > parentW + 1) {
+                    problems += "$theme: ${v.javaClass.simpleName} is ${v.width}px inside a ${parentW}px parent"
+                }
+                if (v is android.widget.Button) {
+                    val label = v.text?.toString() ?: ""
+                    val avail = v.width - v.paddingLeft - v.paddingRight
+                    if (label.isNotEmpty() && v.paint.measureText(label) > avail + 1f) {
+                        problems += "$theme: label \"$label\" needs ${v.paint.measureText(label).toInt()}px in ${avail}px"
+                    }
+                }
+            }
+        }
+        assertTrue("views that do not fit:\n" + problems.joinToString("\n"), problems.isEmpty())
+    }
 }
