@@ -112,3 +112,27 @@ deny-all firewall, and the relay's own code is open source (github.com/batonlabs
 Recommendation: start on Baton's free plan. It is the only one of the four that is free, needs no card, and has an
 allowance that a file share cannot exhaust in a month. Cloudflare stays the fallback if Baton's free plan is ever
 withdrawn or the relay quality disappoints, at $0.05/GB with a 1 TB monthly allowance.
+
+## Built so far (22 December, evening)
+
+The relay is configuration, not code. `Relay.kt` reads the TURN address, username and credential from the app's settings at
+runtime, so one APK works against a coturn on a home network, Baton, Cloudflare or anything else, and switching is a
+settings change. The rules it enforces, and that `RelayTest` checks in the gate:
+
+- STUN first, relay second, so a direct path is tried before a relay carries anything.
+- A relay with an address but no credential is refused at the settings screen. That is the mistake that otherwise looks
+  fine and fails at the moment a file is picked.
+- The credential never appears in a description or a log; the address and the username do.
+- No TURN settings at all means direct connections only, which is honest: it works on one network and fails behind
+  carrier NAT.
+
+The server side is proven as far as the credential handshake. coturn 4.6.2 is built from source in the task container
+(libevent and OpenSSL 3.0.13 built first, because coturn's configure requires libevent_openssl and there is no root for
+packages). It runs on 3478 with a user and realm, and a real TURN client reached it and got past Allocate to ChannelBind,
+which coturn refused with 403 Forbidden IP under its loopback peer policy. A wrong credential fails at Allocate with 401,
+so the handshake is what worked and the peer policy is what blocked the datagram.
+
+Still to do: a completed relayed datagram through coturn (a coturn configuration detail, not an app bug), then the
+transport itself - the WebRTC library, the DataChannel, chunked send with resume and cancel, the foreground service, and
+the offer/answer exchange. With no signalling account, the offer and answer have to be moved by hand (text or QR); that is
+the only account-free route, and it needs a decision before the UI is built.
