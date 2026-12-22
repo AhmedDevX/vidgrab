@@ -201,10 +201,12 @@ say "installing $APK"
 adb install -r "$APK" 2>&1 | tee -a "$OUT" | tail -2
 
 # A file to send, recorded on the device so it is a real file the picker can see.
-adb shell mkdir -p /sdcard/Download/VidGrab >/dev/null 2>&1 || true
-adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/send-me.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
-adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/VidGrab/send-me.mp4 >/dev/null 2>&1 || true
-EXPECTED=$(adb shell stat -c %s /sdcard/Download/VidGrab/send-me.mp4 2>/dev/null | tr -d '\r')
+adb shell mkdir -p /sdcard/Download >/dev/null 2>&1 || true
+# Straight into Download/, not a subfolder: the picker's Downloads entry lists that directory itself, so a file inside
+# Download/VidGrab would show up only as a folder and the tap would never reach the file.
+adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/send-me.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
+adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/send-me.mp4 >/dev/null 2>&1 || true
+EXPECTED=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
 say "the file to send is $EXPECTED bytes"
 
 say "opening the app"
@@ -250,11 +252,19 @@ tap_label "Send a file to another phone" || fail "the internet row is not on the
 sleep 2
 tap_exact "Send a file" || fail "the send role did not open"
 # The role button opens the system file picker; the app only makes its code once a file has been chosen.
-sleep 5
-if [ -z "$(find_label 'send-me.mp4')" ]; then
-  tap_exact "Downloads" || true
-  sleep 2
-fi
+# DocumentsUI lands on Recent first, and the file is only under Downloads, so go there and look again.
+picked=""
+for attempt in 1 2 3; do
+  sleep 4
+  if [ -n "$(find_label 'send-me.mp4')" ]; then picked=1; break; fi
+  tap_exact "Downloads" || tap_label "Downloads" || true
+  sleep 3
+  if [ -n "$(find_label 'send-me.mp4')" ]; then picked=1; break; fi
+  # A VidGrab folder can still be on top if an older run left files there.
+  if [ -n "$(find_label 'VidGrab')" ]; then tap_label "VidGrab" || true; sleep 3; fi
+  if [ -n "$(find_label 'send-me.mp4')" ]; then picked=1; break; fi
+  say "  picker attempt $attempt did not show the file"
+done
 if tap_label "send-me.mp4"; then
   say "  picked the file"
 else
