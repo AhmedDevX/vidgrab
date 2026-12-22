@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -15,7 +17,7 @@ val releaseKeyPass: String? = System.getenv("VIDGRAB_KEY_PASSWORD")
 // empty value must never be mistaken for a real release key.
 val hasReleaseKey = !releaseKeystore.isNullOrBlank() && !releaseStorePass.isNullOrEmpty() &&
     !releaseAlias.isNullOrBlank() && !releaseKeyPass.isNullOrEmpty() &&
-    java.io.File(releaseKeystore).isFile
+    File(releaseKeystore).isFile
 
 android {
     namespace = "com.vidgrab.app"
