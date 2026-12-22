@@ -221,6 +221,12 @@ done
 say "setting the relay in Settings"
 tap_label "More" || true
 tap_label "Settings" || true
+# The relay has its own row in Settings; older builds hid it inside the Downloads page, so fall back to that.
+if [ -n "$(find_label 'Transfer over the internet')" ]; then
+  tap_label "Transfer over the internet" || true
+else
+  tap_label "Downloads" || true
+fi
 # The relay card sits below the Downloads card, so the page has to be scrolled to reach it.
 for _ in 1 2 3 4 5 6 7 8; do
   [ -n "$(find_label 'Set the relay')" ] && break
@@ -255,48 +261,41 @@ sleep 2
 tap_label "Send a file to another phone" || fail "the internet row is not on the Share page"
 sleep 2
 tap_exact "Send a file" || fail "the send role did not open"
-# The role button opens the system file picker; the app only makes its code once a file has been chosen.
-# DocumentsUI lands on Recent first, and the file is only under Downloads, so go there and look again.
-picked=""
-for attempt in 1 2 3; do
-  sleep 4
-  if [ -n "$(find_label 'send-me.mp4')" ]; then picked=1; break; fi
-  tap_exact "Downloads" || tap_label "Downloads" || true
-  sleep 3
-  if [ -n "$(find_label 'send-me.mp4')" ]; then picked=1; break; fi
-  # A VidGrab folder can still be on top if an older run left files there.
-  if [ -n "$(find_label 'VidGrab')" ]; then tap_label "VidGrab" || true; sleep 3; fi
-  if [ -n "$(find_label 'send-me.mp4')" ]; then picked=1; break; fi
-  say "  picker attempt $attempt did not show the file"
-done
-if tap_label "send-me.mp4"; then
-  say "  picked the file"
-else
-  say "  the picker did not show the file; listing what it shows"
-  list_labels
-fi
-sleep 8
-
-say "reading the app's code"
-# A single tap on a file row can select it without confirming the pick, in which case the picker stays up and the app is
-# never told a file was chosen. Watch for that, press the confirming button if the picker offers one, and keep looking.
+# The role button opens the system file picker; the app only makes its code once a file has been chosen. DocumentsUI lands on
+# Recent first, and a scripted tap inside it does not always activate the row, so try three ways in and check after each.
+code_ready() { [ -n "$(text_starting_with 'WAGHA1:')" ]; }
 OFFER=""
-for attempt in 1 2 3 4 5 6; do
-  OFFER="$(text_starting_with 'WAGHA1:')"
-  [ -n "$OFFER" ] && break
-  if [ -n "$(find_label 'send-me.mp4')" ]; then
-    say "  the picker is still up on attempt $attempt; opening the row and confirming"
-    tap_label "send-me.mp4" || true
-    sleep 1
-    for btn in Open Select "OPEN" "SELECT"; do tap_exact "$btn" && break; done
+for attempt in 1 2 3; do
+  code_ready && break
+  if [ -z "$(find_label 'send-me.mp4')" ]; then
+    tap_exact "Downloads" || tap_label "Downloads" || true
+    sleep 3
   fi
-  sleep 3
+  if [ -n "$(find_label 'send-me.mp4')" ]; then
+    say "  picker attempt $attempt: the file is listed"
+    case $attempt in
+      1) tap_label 'Preview the file send-me.mp4' || tap_label 'send-me.mp4' || true ;;
+      2) tap_label 'send-me.mp4' || true; sleep 1; adb shell input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1 || true ;;
+      3) adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
+         adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
+         adb shell input keyevent KEYCODE_ENTER >/dev/null 2>&1 || true ;;
+    esac
+    sleep 4
+  else
+    say "  picker attempt $attempt: the file is not listed"
+  fi
+  say "  focus now: $(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | sed 's/^ *//')"
 done
+say "reading the app's code"
+OFFER="$(text_starting_with 'WAGHA1:')"
 if [ -z "$OFFER" ]; then
   say "  the app showed no code; what is on screen:"
   list_labels
-  say "  the app's own log, last 40 lines:"
-  adb logcat -d -t 600 2>/dev/null | grep -iE "vidgrab|AndroidRuntime|wagha" | tail -40 | tee -a "$OUT" || true
+  say "  the window that has focus: $(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | sed 's/^ *//')"
+  say "  the resumed activity: $(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' | sed 's/^ *//')"
+  PID="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+  say "  the app process: ${PID:-gone}"
+  if [ -n "$PID" ]; then adb logcat -d --pid="$PID" -t 200 2>/dev/null | tail -40 | tee -a "$OUT" || true; fi
   fail "the app showed no code"
 fi
 say "  the app's code is ${#OFFER} characters"

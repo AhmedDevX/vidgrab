@@ -1375,6 +1375,7 @@
     <string name="relay_title">السيرفر الوسيط للنقل عبر الإنترنت</string>
     <string name="relay_hint">النقل بين موبايلين على بيانات الموبايل غالباً محتاج سيرفر وسيط، لأن الشبكات اللي في النص مش بتوصل الموبايلين ببعض مباشرة. التلات قيم دول هم السيرفر الوسيط: عنوان السيرفر، واليوزر، والباسورد اللي اتعمله. لو سيبتهم فاضيين، البرنامج هيحاول الاتصال المباشر بس.</string>
     <string name="relay_set">اظبط السيرفر الوسيط</string>
+    <string name="relay_setting_title">النقل عبر الإنترنت</string>
     <string name="relay_url">عنوان السيرفر، مثلاً turn:relay.example.com:3478</string>
     <string name="relay_user">اليوزر</string>
     <string name="relay_cred">الباسورد</string>

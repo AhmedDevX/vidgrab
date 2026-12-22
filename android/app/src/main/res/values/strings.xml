@@ -1375,6 +1375,7 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="relay_title">Relay for a transfer over the internet</string>
     <string name="relay_hint">A transfer between two phones on mobile data usually needs a relay, because the networks in between cannot connect the two directly. These three values are the relay: the server address, the username and the credential it was given. Leave them empty and the app only tries a direct connection.</string>
     <string name="relay_set">Set the relay</string>
+    <string name="relay_setting_title">Transfer over the internet</string>
     <string name="relay_url">Server address, for example turn:relay.example.com:3478</string>
     <string name="relay_user">Username</string>
     <string name="relay_cred">Credential</string>

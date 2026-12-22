@@ -49,6 +49,13 @@ class MainActivity : AppCompatActivity() {
         const val OPEN_YT_ACTION = "com.vidgrab.app.OPEN_YT"
         const val OPEN_TAB_EXTRA = "tab"
         const val OPEN_YT_EXTRA = "url"
+        /**
+         * Debug builds only: open the send half of a transfer over the internet with this file, skipping the system file
+         * picker. It exists so the transfer can be tested end to end on an emulator, where a scripted tap inside the picker
+         * does not reliably return a file. A release build ignores it.
+         */
+        const val NET_TEST_ACTION = "com.vidgrab.app.NET_TEST_SEND"
+        const val NET_TEST_EXTRA = "file"
         /** Links the user shared or copied that already opened the quality sheet, so a dismissed sheet stays dismissed. */
         private val autoOpened = java.util.LinkedHashSet<String>()
 
@@ -2008,7 +2015,7 @@ class MainActivity : AppCompatActivity() {
         val cardTitles = mapOf(2 to R.string.theme, 3 to R.string.language, 4 to R.string.autopaste_title, 5 to R.string.personal_feeds_title,
             6 to R.string.player_title, 7 to R.string.center_title, 8 to R.string.more_title, 9 to R.string.notif_title,
             10 to R.string.subs_title, 11 to R.string.speed_title, 12 to R.string.lock_title, 13 to R.string.dlset_title,
-            14 to R.string.topic_words_title, 15 to R.string.support_title)
+            14 to R.string.relay_setting_title, 15 to R.string.topic_words_title)
         val labels = HashMap<Int, TextView>()
         for (c in cardTitles.keys) {
             val lab = TextView(this).apply {
@@ -2023,7 +2030,8 @@ class MainActivity : AppCompatActivity() {
                 Row(listOf(8), R.string.more_title, R.drawable.ic_gear, R.drawable.tile_blue),
                 Row(listOf(15), R.string.support_title, R.drawable.ic_heart, R.drawable.tile_pink)),
             listOf(Row(listOf(2, 3), R.string.settings_look, R.drawable.ic_palette, R.drawable.tile_pink),
-                Row(listOf(13, 4, 5, 10, 11, 14), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+                Row(listOf(13, 4, 5, 10, 11), R.string.dlset_title, R.drawable.ic_download, R.drawable.tile_blue),
+                Row(listOf(14), R.string.relay_setting_title, R.drawable.ic_share, R.drawable.tile_green),
                 Row(listOf(6, 9), R.string.settings_player_notif, R.drawable.ic_play, R.drawable.tile_orange),
                 Row(listOf(12), R.string.lock_title, R.drawable.ic_lock, R.drawable.tile_blue),
                 Row(emptyList(), R.string.clean_title, R.drawable.ic_trash, R.drawable.tile_orange) {
@@ -2509,6 +2517,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 h.postDelayed(open, 250L)
             }
+            return
+        }
+        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (debuggable && intent?.action == NET_TEST_ACTION) {
+            val path = intent.getStringExtra(NET_TEST_EXTRA) ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { NetShareUi.send(this, Uri.fromFile(java.io.File(path))) } catch (_: Throwable) { }
+            }, 800L)
             return
         }
         if (intent?.action == OPEN_TAB_ACTION) {
