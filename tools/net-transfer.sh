@@ -222,11 +222,15 @@ say "setting the relay in Settings"
 tap_label "More" || true
 tap_label "Settings" || true
 # The relay card sits below the Downloads card, so the page has to be scrolled to reach it.
-for _ in 1 2 3 4 5; do
+for _ in 1 2 3 4 5 6 7 8; do
   [ -n "$(find_label 'Set the relay')" ] && break
-  adb shell input swipe 160 500 160 180 300 >/dev/null 2>&1 || true
+  adb shell input swipe 160 520 160 200 400 >/dev/null 2>&1 || true
   sleep 2
 done
+if [ -z "$(find_label 'Set the relay')" ]; then
+  say "  the relay card is not on screen; what Settings shows:"
+  list_labels
+fi
 if tap_label "Set the relay"; then
   sleep 2
   url_xy="$(find_label 'turn:relay.example.com')"
@@ -274,8 +278,27 @@ fi
 sleep 8
 
 say "reading the app's code"
-OFFER="$(text_starting_with 'WAGHA1:')"
-[ -n "$OFFER" ] || fail "the app showed no code"
+# A single tap on a file row can select it without confirming the pick, in which case the picker stays up and the app is
+# never told a file was chosen. Watch for that, press the confirming button if the picker offers one, and keep looking.
+OFFER=""
+for attempt in 1 2 3 4 5 6; do
+  OFFER="$(text_starting_with 'WAGHA1:')"
+  [ -n "$OFFER" ] && break
+  if [ -n "$(find_label 'send-me.mp4')" ]; then
+    say "  the picker is still up on attempt $attempt; opening the row and confirming"
+    tap_label "send-me.mp4" || true
+    sleep 1
+    for btn in Open Select "OPEN" "SELECT"; do tap_exact "$btn" && break; done
+  fi
+  sleep 3
+done
+if [ -z "$OFFER" ]; then
+  say "  the app showed no code; what is on screen:"
+  list_labels
+  say "  the app's own log, last 40 lines:"
+  adb logcat -d -t 600 2>/dev/null | grep -iE "vidgrab|AndroidRuntime|wagha" | tail -40 | tee -a "$OUT" || true
+  fail "the app showed no code"
+fi
 say "  the app's code is ${#OFFER} characters"
 
 say "answering it from the runner"
