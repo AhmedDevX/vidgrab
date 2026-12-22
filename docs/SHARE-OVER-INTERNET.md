@@ -87,3 +87,28 @@ alternatives are Metered's 20 GB free (fine for testing, small for real use) or 
 - The relay sees that a transfer happened and how many bytes, not the contents.
 - If the code leaks, someone else could join the room before the receiver does; the code is
   single-use and expires, and the sender sees who joined before sending anything.
+
+## Relay options, verified from the providers on 22 Dec 2026
+
+Every figure below was read from the provider's own page today. Nothing has been signed up for or paid.
+
+| Option | Free allowance | Card needed | What happens at the limit | Source |
+|---|---|---|---|---|
+| Baton | **100 GB a month, 20 concurrent relayed sessions** | **No** | the relay pauses until the 1st of the next month (UTC); nothing is deleted, and picking a paid plan restores it at once | https://www.getbaton.io/docs/limits |
+| Cloudflare Realtime TURN | 1,000 GB a month (shared with SFU) | Yes, self-serve needs a card | charges $0.05/GB of egress after the allowance | https://developers.cloudflare.com/realtime/sfu/platform/pricing/ and https://developers.cloudflare.com/realtime/turn/faq/ |
+| Metered TURN | **500 MB trial** on the TURN plan | No | next plan is $99/mo for 150 GB, overage $0.40/GB | https://www.metered.ca/pricing |
+| Own coturn VPS | none | Yes (hosting) | from EUR 5.49-5.99 a month excl. VAT at Hetzner, plus VAT | https://www.hetzner.com/cloud/ |
+
+Correction to what this document said before: it listed Metered's free tier as 20 GB. Metered's own Open Relay page still advertises
+"20 GB of free TURN Usage every month" (https://www.metered.ca/tools/openrelay/), while its TURN pricing page sells a 500 MB
+trial. Two pages of the same company disagree, so the 20 GB cannot be planned on; the pricing page is the one that governs
+an account.
+
+Baton's free plan covers this use: a relayed 135 MB file is 0.135 GB of relayed data, so 100 GB carries roughly 740 such
+files a month, and 20 sessions at once is more than two phones need. Its quickstart lists TURN over TLS on 443
+(`turns:...:443?transport=tcp`) as one of the four URLs every region serves, which is the one that survives a
+deny-all firewall, and the relay's own code is open source (github.com/batonlabs/turn).
+
+Recommendation: start on Baton's free plan. It is the only one of the four that is free, needs no card, and has an
+allowance that a file share cannot exhaust in a month. Cloudflare stays the fallback if Baton's free plan is ever
+withdrawn or the relay quality disappoints, at $0.05/GB with a 1 TB monthly allowance.
