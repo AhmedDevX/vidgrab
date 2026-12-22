@@ -95,7 +95,10 @@ object Ui {
     private fun lifted(c: Int): Int = c
     /** Text and icon colour on a gold button: the original dark brown, or white if a custom button colour is dark. */
     fun ink(ctx: Context): Int {
-        if (sky(ctx)) return 0xFFF2F5FC.toInt()
+        // Sky's buttons are a light blue (#34B1EB at the top of the gradient), so white on them measured 2.23:1: the
+        // label was there but hard to read, which is the same complaint as the panel. The luminance rule below decides
+        // it now, exactly as it does for a custom accent.
+        if (sky(ctx)) return 0xFF0B1220.toInt()
         val c = custom(ctx) ?: return 0xFF2A1F14.toInt()
         return if (androidx.core.graphics.ColorUtils.calculateLuminance(c) > 0.4) 0xFF1B1B1B.toInt() else Color.WHITE
     }

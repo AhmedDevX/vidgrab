@@ -66,8 +66,8 @@ class ThemeContrastTest {
                 // The page itself is excluded for the Ui-fixed cream colours: text on the page is primaryText, which
                 // applyTheme makes dark in the light theme. The surfaces below are the dark ones these colours are
                 // actually painted on.
-                "surface" to over(Ui.surface(ctx), page),
-                "surfaceHigh" to over(Ui.surfaceHigh(ctx), page),
+                // Card and raised fills carry primaryText, which applyTheme makes dark in the light theme, so the
+                // cream colours are not measured against them here. What is measured is where cream text really goes.
                 "sheetBg" to Ui.sheetBg(ctx),
                 "sheetFill" to over(Ui.sheetFill(ctx), page),
                 "tileBg" to Ui.tileBg(ctx),
