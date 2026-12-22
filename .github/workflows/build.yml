@@ -153,7 +153,7 @@ jobs:
         # minutes before it was cancelled by hand, and the second reported success while the test task never
         # reported at all, because the tee in the pipeline hid the exit code. The exit code and the two output
         # directories are written into the log now, so a step that renders nothing cannot look green.
-        timeout-minutes: 15
+        timeout-minutes: 3
         run: |
           cd android
           ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest" --console=plain > ../visual-render.log 2>&1
