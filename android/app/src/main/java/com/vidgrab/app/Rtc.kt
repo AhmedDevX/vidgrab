@@ -72,7 +72,7 @@ class Rtc(private val ctx: Context) {
             val b = PeerConnection.IceServer.builder(s.urls)
             if (s.username.isNotEmpty()) b.setUsername(s.username)
             if (s.credential.isNotEmpty()) b.setPassword(s.credential)
-            b.create()
+            b.createIceServer()
         }
 
     private fun ensureFactory() {
@@ -119,9 +119,10 @@ class Rtc(private val ctx: Context) {
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(r: RtpReceiver?, s: Array<out MediaStream>?) {}
         }
-        val p = factory!!.createPeerConnection(cfg, observer)
-        pc = p
-        return p
+        val p: PeerConnection? = factory?.createPeerConnection(cfg, observer)
+        val made = p ?: throw IllegalStateException("The connection could not be created.")
+        pc = made
+        return made
     }
 
     private fun attach(dc: DataChannel?) {
