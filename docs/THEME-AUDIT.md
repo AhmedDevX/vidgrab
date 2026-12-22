@@ -42,3 +42,22 @@ green was vacuous. Its failures mix two different things, and that is why it is 
 1. Make the test build the page under the app theme so `R.color.text_primary` resolves as the phone would.
 2. Follow the light-theme text colours to their call sites and confirm or dismiss the 1.09-1.37:1 readings.
 3. Only then put the palette check in the gate, and fix whatever survives as a real defect.
+
+## The light-theme reading, resolved (22 Dec, 1:58 PM)
+
+Dismissed as an artefact, with the code that settles it:
+
+- `MainActivity.applyTheme()` switches the framework night mode with the app's own theme setting: "light" sets
+  `MODE_NIGHT_NO`, and every other theme sets `MODE_NIGHT_YES`.
+- `R.color.text_primary` is `#2B221B` in `values/` and `#F6EFE6` in `values-night/`. So in the light theme
+  `primaryText` is dark text, which is correct on the light page, and in the dark themes it is cream, which is correct
+  there.
+- The cream colours that measured 1.09-1.37:1 (`strongText`, `labelText`, `bodyText`, `subText`, `hintText`) are used
+  on the dark surfaces - the selection panel, the menu sheets, the dialogs - which stay dark in every theme.
+
+The test measured them against the light page because a plain Robolectric application context never went through
+`applyTheme()`, so the night-mode switch never happened and `R.color.text_primary` came back as the default (dark)
+value in every theme. That is the same artefact for every theme, not a defect in the app.
+
+So: **no shipped defect, nothing to fix in the palette.** Before ThemeContrastTest can gate, it has to reproduce
+`applyTheme()` - set the night mode per theme before reading any colour - and then its numbers mean what they say.
