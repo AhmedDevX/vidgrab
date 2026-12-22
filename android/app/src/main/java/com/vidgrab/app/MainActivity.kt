@@ -2464,7 +2464,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun currentUrl(): String? =
-        urlRegex.find(urlInput.text.toString())?.value.also {
+        // A Drive share link is turned into the link that serves the file before anything reads it: the viewer page
+        // and the uc form both answer with an HTML page, and the confirm link is the one the engine and the app's own
+        // saver can actually download.
+        urlRegex.find(urlInput.text.toString())?.value?.let { Drive.normalise(it) }.also {
             if (it == null) toast(getString(R.string.url_hint))
         }
 

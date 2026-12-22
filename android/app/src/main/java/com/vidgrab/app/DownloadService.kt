@@ -224,7 +224,7 @@ class DownloadService : Service() {
             pump()
             return START_STICKY
         }
-        val url = intent?.getStringExtra(EXTRA_URL)
+        val url = intent?.getStringExtra(EXTRA_URL)?.let { Drive.normalise(it) }
         val urls = intent?.getStringArrayExtra(EXTRA_URLS)?.toList()?.takeIf { it.isNotEmpty() }
             ?: listOfNotNull(url)
         val format = intent?.getStringExtra(EXTRA_FORMAT) ?: "bv*+ba/b"

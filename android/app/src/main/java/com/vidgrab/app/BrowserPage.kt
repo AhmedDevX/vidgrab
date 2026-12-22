@@ -302,12 +302,15 @@ class BrowserPage(
                 android.widget.Toast.makeText(context, R.string.download_unsupported,
                     android.widget.Toast.LENGTH_LONG).show()
             } else {
-                val name = URLUtil.guessFileName(url, null, null)
+                // The browser hands over whatever URL the page asked for. A Drive download link has to become the
+                // confirm link first, or the saver writes the 2,456-byte virus-scan page to disk.
+                val target = Drive.normalise(url)
+                val cookie = if (Drive.hostChanged(url, target)) null else CookieManager.getInstance().getCookie(url)
+                val name = URLUtil.guessFileName(target, null, null)
                 GlassDialog.build(context, context.getString(R.string.file_download_title),
                     context.getString(R.string.file_download_msg, name, host(url) ?: ""),
                     context.getString(R.string.download), {
-                        onFileDownload(FileRequest(
-                            url, ua, CookieManager.getInstance().getCookie(url), web.url))
+                        onFileDownload(FileRequest(target, ua, cookie, web.url))
                     }, context.getString(android.R.string.cancel), null).dialog.show()
             }
         }
