@@ -1,0 +1,44 @@
+# Theme audit: what is measured, what is not, and what the first real run said
+
+Ahmed's requirement: every surface readable in every theme, checked by looking, not assumed. This is where that
+stands on 22 Dec 2026.
+
+## What runs in the gate
+
+1. `PageBuildTest.selectionPanelFitsAndReadsInEveryTheme` (commit 5144523): for dark, light, glass, black, sky and
+   custom, the selection panel is no wider than the page, every button label fits inside its button, the panel surface
+   is dark (luminance below 0.2) with header contrast at least 3:1, and the header names the selected item. Green.
+2. `PageBuildTest.wholePageFitsInEveryTheme` (commit 6e504cc): no view on the Downloads page wider than its parent,
+   no visible button label wider than its button, per theme. Green.
+
+## What does not run, and why
+
+- **The bitmap renderer.** `VisualRenderTest` (Robolectric native graphics, real pages to PNGs) cannot complete on the
+  GitHub runner: the full class at 15 minutes, the full class with the android-all runtime cached, and a single
+  existing test at 12 minutes all sat inside `:app:testDebugUnitTest` until killed and wrote no image. `PageBuildTest`,
+  which is Robolectric without native graphics, passes in the same job. The step is out of the workflow (commit
+  b3660d6). So: **no theme screenshot exists, and none will come from CI.**
+- **The palette check is not in the gate yet.** `ThemeContrastTest` (commit 9d5c6d3) compares the app's own colour
+  functions against each other per theme, with translucent fills blended over what is behind them, and
+  `Ui.pageFill` (commit 9ddd2be) gives each theme's real page colour - the light theme's page is #FAF6EF to #EDE3D3,
+  which the first version of the test had been measuring as if it were dark.
+
+## What the first real run of it reported (run 51041028226)
+
+It ran for the first time only after being added to the workflow's fixed class list (commit e27a6dc) - before that its
+green was vacuous. Its failures mix two different things, and that is why it is not gating the build yet:
+
+- **Artefacts.** `primaryText` is `R.color.text_primary`, a resource; in a Robolectric test built on a plain context it
+  resolves to the default theme's value, not the value the running theme would paint. Every `primaryText` line in the
+  report is therefore suspect until the test builds the page under the app theme.
+- **A real risk worth chasing.** In the light theme, `strongText` (cream #F1E3CC), `labelText` (#E9DDD0), `bodyText`
+  (#D9CDBF), `subText` and `hintText` are all measured against that light page at 1.09-1.37:1. Those colours are the
+  same in every non-sky theme, so if any of them is painted straight onto the light page, the light theme is
+  unreadable in exactly the way he described. That has to be confirmed by following where each colour is used, not by
+  this number alone.
+
+## Next
+
+1. Make the test build the page under the app theme so `R.color.text_primary` resolves as the phone would.
+2. Follow the light-theme text colours to their call sites and confirm or dismiss the 1.09-1.37:1 readings.
+3. Only then put the palette check in the gate, and fix whatever survives as a real defect.
