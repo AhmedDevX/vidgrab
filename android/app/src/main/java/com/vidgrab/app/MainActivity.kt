@@ -1729,6 +1729,61 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Settings > Topics: the keywords that group downloads into topic folders. The user can edit all of them. */
+    /**
+     * The relay for a transfer over the internet: address, username and credential, read at runtime so the same build
+     * works against any TURN server. It sits in Settings rather than in the transfer screen because it is set once and
+     * then forgotten, and because a wrong value has to be fixable without starting a transfer.
+     */
+    private fun buildRelayCard(col: LinearLayout): View {
+        val dp = resources.displayMetrics.density
+        val (card, inner) = newOptionsCard(col)
+        val summary = TextView(this).apply {
+            text = Relay.describe(this@MainActivity); textSize = 12.5f
+            setTextColor(Ui.secondaryText(this@MainActivity)); setPadding(0, (4 * dp).toInt(), 0, (8 * dp).toInt())
+        }
+        val btn = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            isAllCaps = false; text = getString(R.string.relay_set)
+            setOnClickListener {
+                val box = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), 0)
+                }
+                fun field(hint: Int, value: String, secret: Boolean = false) = EditText(this@MainActivity).apply {
+                    this.hint = getString(hint); setText(value); textSize = 14f
+                    inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    else android.text.InputType.TYPE_CLASS_TEXT
+                    setTextColor(Ui.primaryText(this@MainActivity)); setHintTextColor(Ui.secondaryText(this@MainActivity))
+                }
+                val url = field(R.string.relay_url, Relay.turnUrl(this@MainActivity))
+                val user = field(R.string.relay_user, Relay.turnUser(this@MainActivity))
+                val cred = field(R.string.relay_cred, Relay.turnCredential(this@MainActivity), secret = true)
+                box.addView(url, LinearLayout.LayoutParams(-1, -2))
+                box.addView(user, LinearLayout.LayoutParams(-1, -2))
+                box.addView(cred, LinearLayout.LayoutParams(-1, -2))
+                val parts = GlassDialog.build(
+                    this@MainActivity, getString(R.string.relay_title), getString(R.string.relay_hint),
+                    getString(R.string.relay_save), {
+                        val problem = Relay.problem(url.text.toString(), user.text.toString(), cred.text.toString())
+                        if (problem.isNotEmpty()) {
+                            toast(problem)
+                        } else {
+                            Relay.setTurn(this@MainActivity, url.text.toString(), user.text.toString(), cred.text.toString())
+                            summary.text = Relay.describe(this@MainActivity)
+                        }
+                    },
+                    getString(android.R.string.cancel), null
+                )
+                parts.body?.addView(box)
+                parts.dialog.show()
+            }
+        }
+        inner.addView(summary)
+        inner.addView(btn, LinearLayout.LayoutParams(-2, -2))
+        return card
+    }
+
     private fun buildTopicsCard(col: LinearLayout): View {
         val dp = resources.displayMetrics.density
         val (card, inner) = newOptionsCard(col)
@@ -1945,7 +2000,7 @@ class MainActivity : AppCompatActivity() {
         val supportCard = col.getChildAt(9)
         val cards = (2..8).map { col.getChildAt(it) } + buildNotificationsCard(col) +
             buildSubtitlesCard(col) + buildSpeedCard(col) + buildAppLockCard(col) +
-            buildDownloadsCard(col) + buildTopicsCard(col) + supportCard
+            buildDownloadsCard(col) + buildRelayCard(col) + buildTopicsCard(col) + supportCard
         cards.forEach { it.visibility = View.GONE }
         // index in the page, title, icon, tile; an action row runs the action instead of opening a sub-page
         class Row(val cards: List<Int>, val title: Int, val icon: Int, val tile: Int, val action: (() -> Unit)? = null)

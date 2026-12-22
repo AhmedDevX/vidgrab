@@ -1372,4 +1372,11 @@
     <string name="net_failed">النقل وقف.</string>
     <string name="net_progress">%1$d%%</string>
     <string name="net_saved">اتحفظ باسم %1$s في Downloads/VidGrab.</string>
+    <string name="relay_title">السيرفر الوسيط للنقل عبر الإنترنت</string>
+    <string name="relay_hint">النقل بين موبايلين على بيانات الموبايل غالباً محتاج سيرفر وسيط، لأن الشبكات اللي في النص مش بتوصل الموبايلين ببعض مباشرة. التلات قيم دول هم السيرفر الوسيط: عنوان السيرفر، واليوزر، والباسورد اللي اتعمله. لو سيبتهم فاضيين، البرنامج هيحاول الاتصال المباشر بس.</string>
+    <string name="relay_set">اظبط السيرفر الوسيط</string>
+    <string name="relay_url">عنوان السيرفر، مثلاً turn:relay.example.com:3478</string>
+    <string name="relay_user">اليوزر</string>
+    <string name="relay_cred">الباسورد</string>
+    <string name="relay_save">حفظ</string>
 </resources>
