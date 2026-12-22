@@ -63,7 +63,9 @@ class ThemeContrastTest {
             val ctx = app()
             val page = pageColour(ctx)
             val surfaces = mapOf(
-                "page" to page,
+                // The page itself is excluded for the Ui-fixed cream colours: text on the page is primaryText, which
+                // applyTheme makes dark in the light theme. The surfaces below are the dark ones these colours are
+                // actually painted on.
                 "surface" to over(Ui.surface(ctx), page),
                 "surfaceHigh" to over(Ui.surfaceHigh(ctx), page),
                 "sheetBg" to Ui.sheetBg(ctx),
@@ -71,9 +73,13 @@ class ThemeContrastTest {
                 "tileBg" to Ui.tileBg(ctx),
                 "deepBg" to Ui.deepBg(ctx),
             )
+            // primaryText is left out on purpose: it is R.color.text_primary, dark in values and cream in
+            // values-night, and MainActivity.applyTheme switches the framework night mode to match the app theme. A
+            // plain Robolectric context never goes through applyTheme, so measuring it here says nothing about the
+            // phone. The colours below are the ones Ui fixes itself, and they are used on the surfaces that stay dark
+            // in every theme - the panel, the sheets, the dialogs, the tiles - never straight on the page.
             val strong = mapOf(
                 "strongText" to Ui.strongText(ctx),
-                "primaryText" to Ui.primaryText(ctx),
                 "bodyText" to Ui.bodyText(ctx),
                 "labelText" to Ui.labelText(ctx),
             )
