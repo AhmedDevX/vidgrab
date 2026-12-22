@@ -54,7 +54,7 @@ CFG
 echo "starting coturn on 127.0.0.1:$PORT as $USER_NAME (realm $REALM)"
 # allow-loopback-peers is required because the peer is on the same machine; coturn refuses that by default, which is the
 # right default for a real server and the wrong one for a test that must not leave the container.
-turnserver -c "$CONF" -n --allow-loopback-peers --cli-password=localonly --log-file=stdout > "$LOG" 2>&1 &
+turnserver -c "$CONF" -n --allow-loopback-peers --cli-password=localonly --db=/tmp/turndb-test --log-file=stdout > "$LOG" 2>&1 &
 turnutils_peer -L 127.0.0.1 -p "$PEER_PORT" > "$PEER_LOG" 2>&1 &
 sleep 4
 
