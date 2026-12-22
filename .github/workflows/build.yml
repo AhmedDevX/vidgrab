@@ -144,6 +144,17 @@ jobs:
 
       - name: Keep the unit test log when they fail
         if: failure()
+        run: |
+          # The console log carries only the failing line; the assertion message is in the result XML, and a test
+          # whose whole job is to report what is wrong is useless if its report is not kept.
+          for f in android/app/build/test-results/testReleaseUnitTest/*.xml; do
+            echo "== $f" >> unit-tests.log
+            grep -o 'message="[^"]*"' "$f" >> unit-tests.log 2>&1 || true
+          done
+        continue-on-error: true
+
+      - name: Upload the unit test log
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: unit-tests-log
