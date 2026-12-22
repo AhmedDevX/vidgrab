@@ -27,6 +27,10 @@ on:
         description: "Also prove the TURN relay path with a real coturn (relay job)"
         required: false
         default: "false"
+      net:
+        description: "Also prove the transfer code format and a data channel between two peers (net job)"
+        required: false
+        default: "false"
   push:
     tags:
       - "v*"
@@ -567,3 +571,23 @@ jobs:
         env:
           TURN_PORT: "3479"
         run: bash tools/relay-test.sh
+
+  # The other end of a transfer, without a second phone: two WebRTC peers exchange a file through the same code format the
+  # app uses, with the same chunking and the same end marker. It cannot prove the app's own transport, but it proves the
+  # contract the app has to keep, and it fails loudly when the format drifts.
+  net:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.net == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install aiortc
+        run: pip install aiortc
+
+      - name: Send a file between two peers through the app's code format
+        run: python3 tools/net_peer.py --selftest
