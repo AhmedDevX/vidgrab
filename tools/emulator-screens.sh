@@ -102,6 +102,20 @@ tap_label() {
   return 0
 }
 
+# Anything covering the app is closed before a phase starts: the first run photographed a settings dialog five times
+# because it was sitting over the page and every lookup below it missed.
+dismiss_dialogs() {
+  local i xy
+  for i in 1 2 3; do
+    xy="$(find_label "Offline translation")"
+    if [ -z "$xy" ]; then return 0; fi
+    say "  a dialog is up; closing it"
+    xy="$(find_label "Close")"
+    if [ -n "$xy" ]; then adb shell input tap $xy >/dev/null 2>&1; else adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1; fi
+    sleep 2
+  done
+}
+
 shot() {
   adb exec-out screencap -p > "$SHOTS/$1.png" 2>/dev/null || true
   say "  wrote $SHOTS/$1.png ($(stat -c %s "$SHOTS/$1.png" 2>/dev/null || echo 0) bytes)"
@@ -114,12 +128,26 @@ adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/cl
 adb shell chmod 644 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || true
 # The app reads MediaStore's Download collection, so the file has to have a row there, not just be on disk.
 say "asking MediaProvider to scan it"
-adb shell content call --uri content://media --method scan_file --arg /sdcard/Download/VidGrab/clip.mp4 2>&1 | tee -a "$OUT" || true
+for target in /storage/emulated/0/Download/VidGrab/clip.mp4 /sdcard/Download/VidGrab/clip.mp4; do
+  adb shell content call --uri content://media --method scan_file --arg "$target" 2>&1 | tee -a "$OUT" || true
+done
 sleep 3
-say "rows in Download/VidGrab:"
-adb shell content query --uri content://media/external/downloads \
-  --projection _display_name:relative_path:mime_type \
-  --where "relative_path='Download/VidGrab/'" 2>&1 | tee -a "$OUT" || true
+# Listed rather than filtered: the CLI's --where splits on spaces and errors on a quoted path.
+have_row() {
+  adb shell content query --uri content://media/external/downloads \
+    --projection _display_name:relative_path 2>/dev/null | grep -c "Download/VidGrab" || true
+}
+say "downloads rows for our folder: $(have_row)"
+if [ "$(have_row)" -eq 0 ]; then
+  # The scan did not take. Make the row the same way any app does, so the list has something to show.
+  say "no row yet; inserting one through MediaStore"
+  adb shell content insert --uri content://media/external/downloads \
+    --bind relative_path:s:Download/VidGrab/ --bind _display_name:s:clip.mp4 \
+    --bind mime_type:s:video/mp4 --bind is_pending:i:0 2>&1 | tee -a "$OUT" || true
+  sleep 2
+  say "downloads rows for our folder now: $(have_row)"
+fi
+adb shell content query --uri content://media/external/downloads --projection _display_name:relative_path 2>/dev/null | grep "Download/VidGrab" | tee -a "$OUT" || true
 
 for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   tag="$(echo "$theme" | tr 'A-Z ' 'a-z_')"
@@ -128,6 +156,7 @@ for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   sleep 2
   adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1 || true
   sleep 12
+  dismiss_dialogs
   tap_label "More" || true
   sleep 2
   tap_label "Settings" || true
