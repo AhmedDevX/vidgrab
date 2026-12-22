@@ -156,6 +156,28 @@ fi
 adb shell content query --uri content://media/external/downloads \
   --projection _display_name:relative_path:is_pending:media_type:_size 2>/dev/null | grep "Download/VidGrab" | tee -a "$OUT" || true
 
+# The Downloads list only shows files the app itself saved, and on Android 11 a row this app did not create is not
+# readable by it. The switch that makes the Player list the phone's own media is the honest way in: the app asks for the
+# permission itself, and then the clip on the device is in its list.
+say "turning on the phone's own media in Settings > Downloads"
+adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+sleep 2
+adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1 || true
+sleep 12
+dismiss_dialogs
+tap_label "More" || true
+tap_label "Settings" || true
+if tap_label "Downloads"; then
+  sleep 2
+  if tap_label "Show all songs and videos on this phone"; then
+    sleep 3
+    tap_label "Allow" || true
+    sleep 2
+    dismiss_dialogs
+  fi
+fi
+list_labels
+
 for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   tag="$(echo "$theme" | tr 'A-Z ' 'a-z_')"
   say "--- theme: $theme"
