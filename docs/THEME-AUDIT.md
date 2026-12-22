@@ -61,3 +61,18 @@ value in every theme. That is the same artefact for every theme, not a defect in
 
 So: **no shipped defect, nothing to fix in the palette.** Before ThemeContrastTest can gate, it has to reproduce
 `applyTheme()` - set the night mode per theme before reading any colour - and then its numbers mean what they say.
+
+## Resolution: the custom-theme reading was real (1.6.49)
+
+The 2.90:1 the first run of the palette check reported for a custom theme was not a measurement artefact. The gate
+printed the pair on the next failing run:
+
+    custom: ink on goldTop is 2.90:1 (ink #FFFFFF on #6A97EB, accent #E0B15A)
+
+So the surface the app fills for a custom theme is a derived #6A97EB, while the accent the user picked is #E0B15A. The
+old rule chose the label by a luminance threshold on the surface, and put white on a mid-blue.
+
+Fixed in 1.6.49 by removing the rule: `Ui.ink` now measures #1B1B1B and #FFFFFF against the button colour the app
+actually paints and returns whichever contrasts more. On #6A97EB that is #1B1B1B at 5.4:1; on the sky theme's light
+blue it is #1B1B1B too; on a dark accent it stays white. The check is unchanged, so it still fails if a future surface
+has no readable label in either direction.
