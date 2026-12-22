@@ -106,7 +106,7 @@ object NetShareUi {
     }
 
     /** Sender: make the offer, show it, take the answer, then stream the file. */
-    fun send(activity: Activity, uri: Uri) {
+    fun send(activity: androidx.activity.ComponentActivity, uri: Uri) {
         val ctx = activity.applicationContext
         val rtc = Rtc(ctx)
         val col = card(activity)
@@ -177,7 +177,7 @@ object NetShareUi {
     }
 
     /** Receiver: take the offer, answer it, then write what arrives. */
-    fun receive(activity: Activity) {
+    fun receive(activity: androidx.activity.ComponentActivity) {
         val ctx = activity.applicationContext
         val rtc = Rtc(ctx)
         val col = card(activity)
