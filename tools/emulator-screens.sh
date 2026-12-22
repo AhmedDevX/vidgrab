@@ -161,14 +161,18 @@ for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   sleep 2
   tap_label "Settings" || true
   sleep 2
-  if tap_label "Theme"; then
+  # The theme lives one row deeper than Settings: Look and language, then Theme. The log from the run before this one
+  # is where that came from: the Settings page listed "Look and language" and no Theme row.
+  if tap_label "Look and language"; then
     sleep 2
-    tap_label "$theme" || true
-    sleep 3
+    if tap_label "Theme"; then
+      sleep 2
+      tap_label "$theme" || true
+      sleep 3
+    fi
   fi
   list_labels
-  adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1 || true
-  sleep 2
+  # No Back here: one press from Settings lands on the launcher, which is how the previous run lost the app entirely.
   tap_label "Player" || true
   sleep 2
   tap_label "Videos" || true
