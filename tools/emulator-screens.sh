@@ -8,6 +8,10 @@
 #
 # It is deliberately forgiving: every step is best-effort, it never exits non-zero, and it writes what it did to
 # emulator-screens.log. The launch verdict belongs to emulator-smoke.sh, and this must not be able to change it.
+#
+# First attempt learned two things the hard way: the runner has no ffmpeg for the test clip (screenrecord on the device
+# makes one instead), and a single uiautomator dump straight after launch comes back empty often enough that every
+# lookup has to retry.
 
 set -u
 PKG="com.vidgrab.app"
@@ -19,11 +23,13 @@ mkdir -p "$SHOTS"
 
 say() { echo "$@" | tee -a "$OUT"; }
 
-# The centre of the first node whose text matches, as "x y". Empty when nothing matches.
+# The centre of the first node whose text matches, as "x y". Retries: an empty dump right after a page change is common.
 find_text() {
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 0
-  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || return 0
-  python3 - "$1" <<'PY'
+  local want="$1" attempt xy
+  for attempt in 1 2 3 4; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+    adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || true
+    xy="$(python3 - "$want" <<'PY'
 import re, sys
 want = sys.argv[1].lower()
 try:
@@ -41,15 +47,20 @@ for m in re.finditer(r'<node[^>]*>', xml):
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
 PY
+)"
+    if [ -n "$xy" ]; then echo "$xy"; return 0; fi
+    sleep 2
+  done
+  return 0
 }
 
 tap_text() {
   local xy
   xy="$(find_text "$1")"
-  if [ -z "$xy" ]; then say "  could not find \"$1\" on screen"; return 1; fi
+  if [ -z "$xy" ]; then say "  could not find \"$1\""; return 1; fi
   say "  tapping \"$1\" at $xy"
   adb shell input tap $xy >/dev/null 2>&1
-  sleep 2
+  sleep 3
   return 0
 }
 
@@ -58,48 +69,46 @@ shot() {
   say "  wrote $SHOTS/$1.png ($(stat -c %s "$SHOTS/$1.png" 2>/dev/null || echo 0) bytes)"
 }
 
-# A real video in the library: the Downloads list shows only files the app itself downloaded, but the Player/Library
-# lists what MediaStore knows, which is what a selection is made from here.
-say "making a one second clip for the list"
-ffmpeg -y -f lavfi -i "testsrc=duration=1:size=320x240:rate=10" -pix_fmt yuv420p /tmp/clip.mp4 >/dev/null 2>&1 || say "  ffmpeg failed"
+# A real video, made on the device: the runner has no ffmpeg, and this is a real recording either way.
+say "recording a short clip on the device"
 adb shell mkdir -p /sdcard/Download/VidGrab >/dev/null 2>&1 || true
-adb push /tmp/clip.mp4 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || say "  push failed"
+adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || true
+adb shell ls -l /sdcard/Download/VidGrab/ 2>&1 | tee -a "$OUT" || true
 sleep 3
-
-adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
-say "starting $ACTIVITY"
-adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1 || true
-sleep 8
 
 for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   tag="$(echo "$theme" | tr 'A-Z ' 'a-z_')"
   say "--- theme: $theme"
-  # Settings lives behind the More tab, then the Theme row, then the theme's own label.
+  # Fresh start every round: a page left open by the last round is how the first attempt photographed the wrong screen.
+  adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  sleep 2
+  adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1 || true
+  sleep 12
   tap_text "More" || true
   tap_text "Settings" || true
-  if tap_text "Theme"; then
-    if tap_text "$theme"; then
-      say "  theme set to $theme"
-    fi
-  fi
-  # Back to the file list and open the selection panel by holding a row.
+  if tap_text "Theme"; then tap_text "$theme" || true; fi
+  adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1 || true
+  sleep 2
   tap_text "Player" || true
   tap_text "Videos" || true
   sleep 2
-  tap_text "clips" >/dev/null 2>&1 || true
   xy="$(find_text "clip")"
   if [ -n "$xy" ]; then
     say "  holding the row at $xy"
     adb shell input swipe $xy $xy 1200 >/dev/null 2>&1 || true
-    sleep 3
-    shot "panel_$tag"
+    sleep 4
+    if [ -n "$(find_text "Cancel")" ]; then
+      say "  the panel is open (Cancel is on screen)"
+      shot "panel_$tag"
+    else
+      say "  the hold did not open the panel; keeping the page as it is"
+      shot "page_$tag"
+    fi
   else
-    say "  no file row found for $tag; screenshot of the page as it is"
+    say "  no file row found for $tag"
     shot "page_$tag"
   fi
-  adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1 || true
-  sleep 1
 done
 
 say "done"
