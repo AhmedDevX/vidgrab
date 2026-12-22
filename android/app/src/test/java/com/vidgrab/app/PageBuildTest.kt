@@ -212,7 +212,7 @@ class PageBuildTest {
     }
 
     /** The nearest background colour behind a view: its own, then its ancestors', then the page's own fill. */
-    private fun behind(v: View, pageBg: Int): Int {
+    private fun behind(v: View, pageBg: Int, stop: View): Int {
         var cur: View? = v
         while (cur != null) {
             val d = cur.background
@@ -220,6 +220,10 @@ class PageBuildTest {
                 val c = d.color
                 if (android.graphics.Color.alpha(c) == 255) return c
             }
+            // Never above the page: the test Activity carries its own window background (light, from the plain
+            // Activity theme), and reading that as the surface under a page label reported white-on-white for a
+            // theme whose page is flat black. The page's own fill is the answer above its root.
+            if (cur === stop) return pageBg
             cur = cur.parent as? View
         }
         return pageBg
@@ -266,7 +270,7 @@ class PageBuildTest {
                 if (v is TextView && v !is android.widget.Button) {
                     val label = v.text?.toString() ?: ""
                     if (label.isBlank()) continue
-                    val ratio = contrast(v.currentTextColor, behind(v, bg))
+                    val ratio = contrast(v.currentTextColor, behind(v, bg, page.root))
                     if (ratio < 3.0) {
                         problems += "$theme: \"${label.take(30)}\" contrasts ${"%.2f".format(ratio)}:1"
                     }
