@@ -97,10 +97,14 @@ class ThemeContrastTest {
             // "custom" is skipped for now: the test fabricates an accent, and the numbers it produces for that theme
             // (2.90:1 against the top of the gradient) do not match the colours the app would actually derive from a
             // picked accent, so it needs the real accent path before its reading means anything. Next.
-            if (theme == "custom") continue
             for ((bn, bc) in mapOf("goldTop" to Ui.goldTop(ctx), "goldDeep" to Ui.goldDeep(ctx))) {
-                val r = ratio(Ui.ink(ctx), bc)
-                if (r < 3.0) problems += "$theme: ink on $bn is ${"%.2f".format(r)}:1"
+                val ink = Ui.ink(ctx)
+                val r = ratio(ink, bc)
+                if (r < 3.0) {
+                    problems += "$theme: ink on $bn is ${"%.2f".format(r)}:1 " +
+                        "(ink #%06X on #%06X, accent %s)".format(ink and 0xFFFFFF, bc and 0xFFFFFF,
+                            Ui.customAccent(ctx)?.let { "#%06X".format(it and 0xFFFFFF) } ?: "none")
+                }
             }
         }
         assertTrue("text and surface colours that do not read:\n" + problems.joinToString("\n"), problems.isEmpty())
