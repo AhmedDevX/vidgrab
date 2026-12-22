@@ -87,6 +87,25 @@ for m in re.finditer(r'<node[^>]*>', xml):
 PYTEXT
 }
 
+list_labels() {
+  dump_ui
+  python3 - <<'PYLIST' 2>/dev/null | head -20 | tee -a "$OUT"
+import re
+try:
+    xml = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
+except Exception:
+    raise SystemExit
+seen = []
+for m in re.finditer(r'<node[^>]*>', xml):
+    tag = m.group(0)
+    for attr in ('text', 'content-desc'):
+        r = re.search(attr + r'="([^"]*)"', tag)
+        if r and r.group(1).strip():
+            seen.append(r.group(1).strip())
+print('  labels: ' + ' ; '.join(dict.fromkeys(seen)))
+PYLIST
+}
+
 tap() {
   local xy="$1"
   adb shell input tap $xy >/dev/null 2>&1
@@ -151,8 +170,12 @@ done
 say "setting the relay in Settings"
 tap_label "More" || true
 tap_label "Settings" || true
-adb shell input swipe 160 500 160 200 300 >/dev/null 2>&1 || true
-sleep 2
+# The relay card sits below the Downloads card, so the page has to be scrolled to reach it.
+for _ in 1 2 3 4 5; do
+  [ -n "$(find_label 'Set the relay')" ] && break
+  adb shell input swipe 160 500 160 180 300 >/dev/null 2>&1 || true
+  sleep 2
+done
 if tap_label "Set the relay"; then
   sleep 2
   url_xy="$(find_label 'turn:relay.example.com')"
@@ -177,7 +200,19 @@ sleep 2
 tap_label "Send a file to another phone" || fail "the internet row is not on the Share page"
 sleep 2
 tap_label "Send a file" || fail "the send role did not open"
-sleep 6
+# The role button opens the system file picker; the app only makes its code once a file has been chosen.
+sleep 5
+if [ -z "$(find_label 'send-me.mp4')" ]; then
+  tap_label "Downloads" || true
+  sleep 2
+fi
+if tap_label "send-me.mp4"; then
+  say "  picked the file"
+else
+  say "  the picker did not show the file; listing what it shows"
+  list_labels
+fi
+sleep 8
 
 say "reading the app's code"
 OFFER="$(text_starting_with 'WAGHA1:')"

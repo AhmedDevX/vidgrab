@@ -1380,4 +1380,5 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="relay_cred">Credential</string>
     <string name="relay_save">Save</string>
     <string name="dl_slow_path">slower path</string>
+    <string name="wn_1650_1">A download keeps the fast path when the quality you picked has no exact stream. Before, a 480 cap on a video that only offers 1080, 720, 360 and 144 was handed to the slow engine, which fetched the same 360 much slower. And when a download does run on the slower path, the progress line says so instead of looking normal.</string>
 </resources>
