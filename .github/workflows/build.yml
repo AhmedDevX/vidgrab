@@ -23,6 +23,10 @@ on:
         description: "Also draw the screens to PNGs (render job)"
         required: false
         default: "false"
+      relay:
+        description: "Also prove the TURN relay path with a real coturn (relay job)"
+        required: false
+        default: "false"
   push:
     tags:
       - "v*"
@@ -539,3 +543,21 @@ jobs:
             android/app/build/outputs/visual/*.png
             render.log
           if-no-files-found: warn
+
+  # The relay path, proved rather than described: a real coturn on the runner, a real TURN client, datagrams that have to
+  # make the round trip through the relay with the username and credential the app would read from settings. This is the
+  # one part of sharing over the internet that can be checked without two phones and without an account anywhere.
+  relay:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.relay == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install coturn
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y coturn
+
+      - name: Send a datagram through the relay
+        run: bash tools/relay-test.sh
