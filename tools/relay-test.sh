@@ -46,7 +46,7 @@ no-dtls
 no-cli
 # The packaged coturn keeps a SQLite file under /var/lib/turn, which a runner user cannot open. A static user needs no
 # database at all, so it is switched off rather than pointed somewhere writable.
-no-sqlite
+db=/tmp/turndb-test
 log-file=stdout
 simple-log
 CFG
