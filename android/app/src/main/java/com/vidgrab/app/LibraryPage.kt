@@ -916,8 +916,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         selBar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            // The panel is a surface, not an accent: Ui.ink is the colour that reads ON a gold button, and in the sky
+            // theme it is near-white, which is what turned this panel into a white card with white labels on it.
             background = GradientDrawable().apply {
-                cornerRadius = 22 * dp; setColor(Ui.ink(context)); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context))
+                cornerRadius = 22 * dp; setColor(Ui.deepBg(context)); setStroke((1.5f * dp).toInt().coerceAtLeast(1), Ui.goldTop(context))
             }
             elevation = 10 * dp
             visibility = View.GONE
@@ -930,7 +932,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
             stateListAnimator = null
-            setTextColor(if (danger) Color.WHITE else Ui.ink(context))
+            // The label colour is chosen against the button's own fill, never against the panel behind it.
+            setTextColor(if (danger) Ui.strongText(context) else Ui.ink(context))
             background = GradientDrawable().apply {
                 cornerRadius = 16 * dp
                 if (danger) setColor(0xFFC4564A.toInt())

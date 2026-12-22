@@ -28,7 +28,7 @@ object GlassMenu {
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 3 * dp; setColor(Ui.strokeStrong(ctx)) }
         }, LinearLayout.LayoutParams((40 * dp).toInt(), (4 * dp).toInt()).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; bottomMargin = (12 * dp).toInt() })
         col.addView(android.widget.TextView(ctx).apply {
-            text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(android.graphics.Color.WHITE)
+            text = title; textSize = 20f; paint.isFakeBoldText = true; setTextColor(Ui.strongText(ctx))
             setPadding((24 * dp).toInt(), (4 * dp).toInt(), (24 * dp).toInt(), (10 * dp).toInt())
         })
         for (r in rows) {
@@ -41,7 +41,7 @@ object GlassMenu {
             row.addView(android.widget.TextView(ctx).apply {
                 text = r.label; textSize = 16.5f; maxLines = 1
                 paint.isFakeBoldText = r.active
-                setTextColor(if (r.active) Ui.gold(ctx) else android.graphics.Color.WHITE)
+                setTextColor(if (r.active) Ui.gold(ctx) else Ui.strongText(ctx))
                 textAlignment = android.view.View.TEXT_ALIGNMENT_VIEW_START
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (r.active && r.arrow != null) row.addView(android.widget.TextView(ctx).apply {
