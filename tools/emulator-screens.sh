@@ -122,6 +122,12 @@ shot() {
 }
 
 # --- a real file for the list
+# The list is a MediaStore query, and on Android 11 a row this app did not create is only readable with the storage
+# permission granted. Without it the page says "No downloads yet" even though the row is there.
+say "granting the storage permission"
+adb shell pm grant "$PKG" android.permission.READ_EXTERNAL_STORAGE 2>&1 | tee -a "$OUT" || true
+adb shell pm grant "$PKG" android.permission.WRITE_EXTERNAL_STORAGE 2>&1 | tee -a "$OUT" || true
+
 say "recording a clip on the device"
 adb shell mkdir -p /sdcard/Download/VidGrab >/dev/null 2>&1 || true
 adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
@@ -147,7 +153,8 @@ if [ "$(have_row)" -eq 0 ]; then
   sleep 2
   say "downloads rows for our folder now: $(have_row)"
 fi
-adb shell content query --uri content://media/external/downloads --projection _display_name:relative_path 2>/dev/null | grep "Download/VidGrab" | tee -a "$OUT" || true
+adb shell content query --uri content://media/external/downloads \
+  --projection _display_name:relative_path:is_pending:media_type:_size 2>/dev/null | grep "Download/VidGrab" | tee -a "$OUT" || true
 
 for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   tag="$(echo "$theme" | tr 'A-Z ' 'a-z_')"
@@ -169,6 +176,9 @@ for theme in Dark Light Glass "Sky blue" "Pure black" ; do
       sleep 2
       tap_label "$theme" || true
       sleep 3
+      # A theme change recreates the activity, and the next tap can land on whatever row is under it. Whatever came up
+      # gets closed before anything else is touched.
+      dismiss_dialogs
     fi
   fi
   list_labels
