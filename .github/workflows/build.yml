@@ -144,6 +144,26 @@ jobs:
           path: unit-tests.log
           if-no-files-found: ignore
 
+      # The visual proof: the real pages drawn to real bitmaps on the JVM (Robolectric native graphics, real text
+      # shaping). Not a gate, because a render failure must not block a build: the images are the artifact this step
+      # exists for. The theme audit looks at them, and a theme is only claimed legible after its image was seen.
+      - name: Render the screens
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cd android
+          ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest" --console=plain 2>&1 | tee ../visual-render.log
+
+      - name: Keep the rendered screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-render
+          path: |
+            android/app/build/outputs/visual
+            visual-render.log
+          if-no-files-found: ignore
+
       - name: Build APKs
         env:
           # Repository variable (Settings > Secrets and variables > Actions > Variables): SHA-256 of the release

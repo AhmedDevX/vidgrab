@@ -57,6 +57,20 @@ class VisualRenderTest {
         ))
     }
 
+    /** The first view in the tree that has a long-click listener: a list row. */
+    private fun firstLongClickable(v: View): View? {
+        if (v.visibility == View.VISIBLE && v.hasOnLongClickListeners()) return v
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) firstLongClickable(v.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun View.hasOnLongClickListeners(): Boolean = try {
+        val f = View::class.java.getDeclaredField("mOnLongClickListener").apply { isAccessible = true }
+        f.get(this) != null
+    } catch (_: Throwable) { false }
+
     private fun render(
         tag: String,
         pageIndex: Int,
@@ -64,6 +78,7 @@ class VisualRenderTest {
         theme: String,
         picker: Boolean = false,
         nearbyReceive: Boolean = false,
+        select: Boolean = false,
     ) {
         val app = ApplicationProvider.getApplicationContext<Context>()
         app.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
@@ -93,6 +108,14 @@ class VisualRenderTest {
                 Fmt(1080, true, false, 41_000_000, 0), Fmt(720, true, false, 21_500_000, 0),
                 Fmt(480, true, false, 9_800_000, 0), Fmt(360, true, false, 6_100_000, 0),
                 Fmt(0, false, true, 3_200_000, 0)), 200L)
+        }
+        if (select) {
+            // Selection mode is entered the way a finger enters it: a long press on a row.
+            val lib = MainActivity::class.java.getDeclaredField("library")
+                .apply { isAccessible = true }.get(activity) as LibraryPage
+            val row = firstLongClickable(lib.root)
+            if (row != null) row.performLongClick()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         }
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
@@ -212,4 +235,15 @@ class VisualRenderTest {
         }
         RuntimeEnvironment.setQualifiers("")
     }
+
+    // The selection panel: the defect he reported, in the theme he was on (sky) and in the two others that
+    // share its code path.
+    @Test
+    fun p_renderEnSkySelection() = render("en_sky_selection", 1, "en", "sky", select = true)
+
+    @Test
+    fun q_renderEnDarkSelection() = render("en_dark_selection", 1, "en", "dark", select = true)
+
+    @Test
+    fun r_renderArLightSelection() = render("ar_light_selection", 1, "ar", "light", select = true)
 }
