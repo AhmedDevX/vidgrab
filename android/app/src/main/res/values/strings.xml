@@ -1352,4 +1352,24 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="wn_1647_1">The selection panel reads properly now. Its actions sit two to a line instead of five across, so no label runs past the card, and the header names the item it is acting on instead of just counting them.</string>
     <string name="wn_1648_1">The words on the buttons are readable in the blue theme now. They were near white on a light blue button, which measured 2.2 to 1: visible, but a strain to read. The label colour is chosen from the button colour itself now.</string>
     <string name="wn_1649_1">The words on a filled button are now whichever of dark and light actually reads on that button, instead of a fixed choice. Two themes had labels at around 2.5 to 1 against their own button: visible, but a strain.</string>
+    <string name="net_title">Send a file to another phone</string>
+    <string name="net_hint">Both phones open this screen. One shows a code, the other pastes it, and a code comes back the other way. The file goes straight between the phones, encrypted, and no server keeps a copy.</string>
+    <string name="net_send_role">Send a file</string>
+    <string name="net_recv_role">Receive a file</string>
+    <string name="net_making_code">Making a code for this phone...</string>
+    <string name="net_code_mine">This phone code</string>
+    <string name="net_copy">Copy the code</string>
+    <string name="net_paste_theirs">Paste the other phone code here</string>
+    <string name="net_connect">Connect</string>
+    <string name="net_paste_answer_hint">Give this code to the other phone, then paste the code it gives back.</string>
+    <string name="net_code_ready">The code is ready. Give it to the other phone.</string>
+    <string name="net_paste_offer_hint">Paste the code the other phone shows.</string>
+    <string name="net_give_answer">Give this code back to the other phone.</string>
+    <string name="net_waiting">Waiting for the other phone...</string>
+    <string name="net_sending">Sending...</string>
+    <string name="net_receiving">Receiving...</string>
+    <string name="net_done">Sent.</string>
+    <string name="net_failed">The transfer stopped.</string>
+    <string name="net_progress">%1$d%%</string>
+    <string name="net_saved">Saved as %1$s in Downloads/VidGrab.</string>
 </resources>

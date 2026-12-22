@@ -1352,4 +1352,24 @@
     <string name="wn_1647_1">بانل التحديد بقى مقروء. أزراره بقت اتنين في السطر بدل خمسة ورا بعض، فمفيش كلمة بتخرج بره الكارت، والعنوان بيقول اسم العنصر اللي بيتعمل عليه مش بس عدده.</string>
     <string name="wn_1648_1">كلام الأزرار بقى يتقرا في الثيم الأزرق. كان أبيض تقريبًا على أزرار زرقاء فاتحة، وده كان ٢.٢ لواحد: باين، بس متعب في القراية. لون الكتابة بقى بيتحسب من لون الزرار نفسه.</string>
     <string name="wn_1649_1">كلام الزرار بقى بياخد اللون اللي بيتقرا فعلاً على الزرار، غامق أو فاتح، بدل اختيار ثابت. ثيمين كان فيهم الكلام حوالي ٢.٥ لواحد على زرارهم: باين، بس متعب في القراية.</string>
+    <string name="net_title">ابعت ملف لموبايل تاني</string>
+    <string name="net_hint">الموبايلين بيفتحوا الشاشة دي. واحد بيوري كود والتاني بيلزقه، وبيرجع كود في الاتجاه التاني. الملف بيروح من موبايل لموبايل مشفر، ومفيش سيرفر بيحتفظ بنسخة.</string>
+    <string name="net_send_role">ابعت ملف</string>
+    <string name="net_recv_role">استقبل ملف</string>
+    <string name="net_making_code">بنجهز كود للموبايل ده...</string>
+    <string name="net_code_mine">كود الموبايل ده</string>
+    <string name="net_copy">انسخ الكود</string>
+    <string name="net_paste_theirs">الصق كود الموبايل التاني هنا</string>
+    <string name="net_connect">اتصل</string>
+    <string name="net_paste_answer_hint">ادي الكود ده للموبايل التاني، وبعدين الصق الكود اللي بيرجعه.</string>
+    <string name="net_code_ready">الكود جاهز. اده للموبايل التاني.</string>
+    <string name="net_paste_offer_hint">الصق الكود اللي الموبايل التاني بيوريه.</string>
+    <string name="net_give_answer">رجّع الكود ده للموبايل التاني.</string>
+    <string name="net_waiting">مستنيين الموبايل التاني...</string>
+    <string name="net_sending">بيتبعت...</string>
+    <string name="net_receiving">بيستقبل...</string>
+    <string name="net_done">اتبعت.</string>
+    <string name="net_failed">النقل وقف.</string>
+    <string name="net_progress">%1$d%%</string>
+    <string name="net_saved">اتحفظ باسم %1$s في Downloads/VidGrab.</string>
 </resources>

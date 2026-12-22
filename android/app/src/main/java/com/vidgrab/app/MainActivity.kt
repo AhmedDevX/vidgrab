@@ -141,6 +141,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.downloadButton)?.visibility = if (qualityChosen) View.VISIBLE else View.GONE
     }
 
+    /** The file chosen for a transfer over the internet. */
+    private val netSendPick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        NetShareUi.send(this, uri)
+    }
+
     private val backupSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
         Thread {
@@ -1069,6 +1075,9 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
         col.addView(big(R.drawable.ic_inbox, R.string.tab_receive) {
             showOnly(findViewById(R.id.pageReceive))
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
+        col.addView(big(R.drawable.ic_share, R.string.net_title) {
+            NetShareUi.open(this) { netSendPick.launch(arrayOf("*/*")) }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
         col.addView(big(R.drawable.ic_share, R.string.share_app) { shareApp() }, LinearLayout.LayoutParams(-1, -2))
         (findViewById<View>(R.id.pageBrowse).parent as android.view.ViewGroup).addView(
