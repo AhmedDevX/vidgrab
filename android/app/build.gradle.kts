@@ -183,6 +183,11 @@ dependencies {
     // platform has no API for. Versions verified against repo1.maven.org.
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+
+    // WebRTC for sharing over the internet: the DataChannel carries the file, DTLS-encrypted end to end, and the same
+    // library uses the STUN and TURN servers the app reads from settings. Apache-2.0. This is the SDK that is published
+    // and maintained; org.webrtc:google-webrtc stopped at 1.0.32006. Adds about 10-15 MB per ABI to the APK.
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
 }
 
 dependencies {
