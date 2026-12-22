@@ -1,0 +1,80 @@
+name: Render the screens
+
+# Draws app screens to PNGs so they can be looked at, instead of only asserted about.
+#
+# This is not the gate and it is not a release path: it runs when asked, it produces images, and the images are the
+# artifact. Robolectric's native graphics draws the real view tree with Android's own layout and text shaping on the
+# JVM. What that proves is what the app draws for a given theme and size; what it does not prove is a physical phone's
+# own rendering. Say which one it is when showing the images to anyone.
+#
+# It was kept off the build workflow because the first attempt never wrote an image there before the job was killed.
+# A job of its own gets a real timeout and uploads whatever was drawn even when the run fails.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Test class to run"
+        required: false
+        default: "com.vidgrab.app.PanelRenderTest"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install the exact SDK packages the build pins
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # The android-all runtime Robolectric needs is fetched on first use; a failure here is Maven Central, not the app.
+      - name: Warm the Robolectric runtime
+        continue-on-error: true
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:testReleaseUnitTest --tests "com.vidgrab.app.LaunchSmokeTest" --console=plain 2>&1 | tail -30
+
+      - name: Render
+        run: |
+          set -o pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:testReleaseUnitTest --tests "${{ github.event.inputs.tests || 'com.vidgrab.app.PanelRenderTest' }}" \
+            --console=plain --stacktrace -Dorg.gradle.jvmargs=-Xmx3g 2>&1 | tee ../render.log
+          echo "--- images"
+          ls -l app/build/outputs/visual/ || true
+
+      - name: Upload the images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-screens
+          path: |
+            android/app/build/outputs/visual/*.png
+            render.log
+          if-no-files-found: warn
