@@ -90,6 +90,12 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
+            # Robolectric downloads its android-all runtime at test time, not at build time, so it lives outside the
+            # Gradle cache and was re-fetched on every run. When Maven Central throttles the runner, every
+            # Robolectric class fails with MavenArtifactFetcher IOException - which is what happened on 22 Dec at
+            # 10:57, taking PageBuildTest and LaunchSmokeTest down with it. Cached, it is fetched once.
+            ~/.m2/repository/org/robolectric
+            ~/.cache/robolectric
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml') }}
           restore-keys: |
             gradle-${{ runner.os }}-
