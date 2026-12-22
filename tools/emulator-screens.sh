@@ -99,6 +99,25 @@ PYFIND
   return 0
 }
 
+# Settings pages scroll, and a row below the fold is not in the dump at all. Swipe up and look again.
+scroll_tap() {
+  local label="$1" i xy
+  for i in 1 2 3 4 5 6; do
+    xy="$(find_label "$label")"
+    if [ -n "$xy" ]; then
+      say "  tapping \"$label\" at $xy"
+      adb shell input tap $xy >/dev/null 2>&1
+      sleep 3
+      return 0
+    fi
+    say "  \"$label\" is not on screen; scrolling down"
+    adb shell input swipe 160 460 160 200 300 >/dev/null 2>&1 || true
+    sleep 2
+  done
+  say "  could not find \"$label\" even after scrolling"
+  return 1
+}
+
 tap_label() {
   local xy
   xy="$(find_label "$1")"
@@ -167,7 +186,7 @@ tap_label "Settings" || true
 if tap_label_above "Downloads" 560; then
   sleep 2
   list_labels
-  if tap_label "Show all songs and videos on this phone"; then
+  if scroll_tap "Show all songs and videos on this phone"; then
     sleep 3
     tap_label "Allow" || true
     sleep 2
