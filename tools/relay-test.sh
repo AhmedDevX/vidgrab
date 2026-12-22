@@ -58,7 +58,14 @@ turnserver -c "$CONF" -n --allow-loopback-peers --cli-password=localonly --db=/t
 turnutils_peer -L 127.0.0.1 -p "$PEER_PORT" > "$PEER_LOG" 2>&1 &
 sleep 4
 
-if ! grep -qi "Coturn Version" "$LOG"; then
+# The runner takes longer to start the server than a laptop does, so the wait is for the server's own ready line, with a
+# ceiling: "Relay ports initialization done" is printed when it can accept an allocation.
+READY=0
+for _ in $(seq 1 20); do
+  if grep -qi "Relay ports initialization done" "$LOG"; then READY=1; break; fi
+  sleep 1
+done
+if [ "$READY" -ne 1 ]; then
   echo "coturn did not start:"
   tail -20 "$LOG"
   exit 1
