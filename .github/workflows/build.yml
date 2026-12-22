@@ -558,6 +558,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y coturn
+          # The package starts its own server on 3478 and holds the port. This test brings its own, on a port of its own.
+          sudo systemctl stop coturn || true
 
       - name: Send a datagram through the relay
+        env:
+          TURN_PORT: "3479"
         run: bash tools/relay-test.sh
