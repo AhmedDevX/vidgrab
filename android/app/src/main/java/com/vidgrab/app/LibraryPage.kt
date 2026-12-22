@@ -945,7 +945,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             val all = shownNow.map { it.uri.toString() }
             if (selected.containsAll(all)) selected.clear() else selected.addAll(all)
             rowRefs.forEach { (k, f) -> f(k in selected) }
-            selCount.text = context.getString(R.string.sel_count, selected.size)
+            updateSelCount()
         }
         selRestoreOrTrash = selBtn(R.string.lib_delete, danger = false) { moveSelected() }
         selDeleteForever = selBtn(R.string.lib_delete_forever, danger = true) { deleteSelectedForever() }
@@ -1370,7 +1370,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val existing = (items + trashItems).map { it.uri.toString() }.toSet()
         selected.retainAll(existing)
         selBar.visibility = if (selecting) View.VISIBLE else View.GONE
-        selCount.text = context.getString(R.string.sel_count, selected.size)
+        updateSelCount()
         selRestoreOrTrash.text = context.getString(if (showTrash) R.string.lib_restore else R.string.lib_delete)
         selDeleteForever.visibility = if (showTrash) View.VISIBLE else View.GONE
         selMore.visibility = if (showTrash) View.GONE else View.VISIBLE
@@ -1748,7 +1748,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val existing = (items + trashItems).map { it.uri.toString() }.toSet()
         selected.retainAll(existing)
         selBar.visibility = if (selecting) View.VISIBLE else View.GONE
-        selCount.text = context.getString(R.string.sel_count, selected.size)
+        updateSelCount()
         selRestoreOrTrash.text = context.getString(R.string.lib_delete)
         selDeleteForever.visibility = View.GONE
         val ex = exportMode && selecting
@@ -3174,7 +3174,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val k = item.uri.toString()
         if (!selected.add(k)) selected.remove(k)
         val upd = rowRefs[k]
-        if (upd != null) { upd(k in selected); selCount.text = context.getString(R.string.sel_count, selected.size) }
+        if (upd != null) { upd(k in selected); updateSelCount() }
         else render()
     }
 
@@ -3182,6 +3182,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         (items + trashItems).filter { it.uri.toString() in selected }
 
     private fun finishSelection() { selecting = false; selected.clear(); refresh() }
+
+    /** The count, and the name of the one selected item so the panel says what it is acting on instead of floating
+     *  over the list with nothing tying it to a row. */
+    private fun updateSelCount() {
+        val one = if (selected.size == 1) shownNow.firstOrNull { it.uri.toString() == selected.first() } else null
+        val count = context.getString(R.string.sel_count, selected.size)
+        selCount.text = if (one != null) count + " \u00b7 " + one.name else count
+    }
 
     /** Delete (to trash) or restore every selected file, after one confirmation. */
     private fun moveSelected() {
