@@ -161,34 +161,12 @@ jobs:
           path: unit-tests.log
           if-no-files-found: ignore
 
-      # The visual proof: the real pages drawn to real bitmaps on the JVM (Robolectric native graphics, real text
-      # shaping). Not a gate, because a render failure must not block a build: the images are the artifact this step
-      # exists for. The theme audit looks at them, and a theme is only claimed legible after its image was seen.
-      - name: Render the screens
-        continue-on-error: true
-        # A hung render must cost fifteen minutes, not the build: the first attempt sat in this step for forty
-        # minutes before it was cancelled by hand, and the second reported success while the test task never
-        # reported at all, because the tee in the pipeline hid the exit code. The exit code and the two output
-        # directories are written into the log now, so a step that renders nothing cannot look green.
-        timeout-minutes: 12
-        run: |
-          cd android
-          # One test first: the debug variant compiles the whole app again before any test runs, so three minutes
-          # never reached the harness, and the earlier "hang" was a Maven fetch that is cached now.
-          ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest.a_renderEnDarkDownload" --console=plain > ../visual-render.log 2>&1
-          echo "gradle exit=$?" >> ../visual-render.log
-          ls -l app/build/test-results/testDebugUnitTest/ >> ../visual-render.log 2>&1 || true
-          ls -l app/build/outputs/visual >> ../visual-render.log 2>&1 || true
-
-      - name: Keep the rendered screens
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: visual-render
-          path: |
-            android/app/build/outputs/visual
-            visual-render.log
-          if-no-files-found: ignore
+      # The bitmap render proof is OFF the runner. VisualRenderTest (Robolectric native graphics, real pages drawn
+      # to PNGs) never reaches a result there: with the android-all runtime cached and a single test and twelve
+      # minutes, gradle still sat inside :app:testDebugUnitTest until it was killed, and no image was written. It
+      # stays in the tree for a machine with a display stack, but it is not a source of truth on CI, and a step that
+      # reports green while producing nothing is worse than no step. What replaces it for the theme question is the
+      # layout and contrast assertions in PageBuildTest, which do run in the gate.
 
       - name: Build APKs
         env:
