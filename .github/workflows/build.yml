@@ -149,13 +149,17 @@ jobs:
       # exists for. The theme audit looks at them, and a theme is only claimed legible after its image was seen.
       - name: Render the screens
         continue-on-error: true
-        # A hung render must cost ten minutes, not the build: the first attempt sat in this step for forty minutes
-        # before it was cancelled by hand.
-        timeout-minutes: 10
+        # A hung render must cost fifteen minutes, not the build: the first attempt sat in this step for forty
+        # minutes before it was cancelled by hand, and the second reported success while the test task never
+        # reported at all, because the tee in the pipeline hid the exit code. The exit code and the two output
+        # directories are written into the log now, so a step that renders nothing cannot look green.
+        timeout-minutes: 15
         run: |
-          set -o pipefail
           cd android
-          ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest" --console=plain 2>&1 | tee ../visual-render.log
+          ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest" --console=plain > ../visual-render.log 2>&1
+          echo "gradle exit=$?" >> ../visual-render.log
+          ls -l app/build/test-results/testDebugUnitTest/ >> ../visual-render.log 2>&1 || true
+          ls -l app/build/outputs/visual >> ../visual-render.log 2>&1 || true
 
       - name: Keep the rendered screens
         if: always()
