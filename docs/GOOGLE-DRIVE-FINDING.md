@@ -97,3 +97,20 @@ the browser's download listener (so the page's own download button works) and th
 Drive link goes straight to the engine, which already works). Plus the double-extension strip in the
 output name. One new helper, two call sites, unit tests for the ID extraction and the URL it builds:
 half a day, and nothing in it touches the security pass or the share work.
+
+## One more engine combination checked (22 Dec, 2:31 AM)
+
+The app does not only run the download from a fresh read: when `InfoCache` holds a read for the link, the job passes
+`--load-info-json` instead. That path was tested too, on the Drive file: read saved (18,427 bytes of JSON), then
+`--load-info-json <file> -f "bv*+ba[format_note*=original]/bv*+ba/b" -S proto,res` resolves format `37`, mp4, 1078.
+So the saved-read path works for Drive as well, and every engine combination the app can produce for a Drive link
+works. What is left is WAGHA's own plumbing.
+
+## Third candidate for the link field (hypothesis, not proven)
+
+His 1.6.43 log contains a name-resolution failure ("no address associated with hostname"), which is why 1.6.43 added
+the per-host IPv4 memory. `MainActivity.fetchInfo` retries the read once with `--force-ipv4`, and if that also throws,
+it falls back to `DirectFetch.probe`. For a Drive link that fallback cannot rescue anything: `probe` sees `text/html`
+and returns null, so the screen shows "Could not read this link". That would make the link-field symptom a
+name-resolution failure with a Drive-shaped face, not a Drive bug at all. It fits both reports, but it is a hypothesis
+until the app's own line says so.
