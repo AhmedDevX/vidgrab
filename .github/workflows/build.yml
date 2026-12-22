@@ -149,6 +149,9 @@ jobs:
       # exists for. The theme audit looks at them, and a theme is only claimed legible after its image was seen.
       - name: Render the screens
         continue-on-error: true
+        # A hung render must cost ten minutes, not the build: the first attempt sat in this step for forty minutes
+        # before it was cancelled by hand.
+        timeout-minutes: 10
         run: |
           set -o pipefail
           cd android

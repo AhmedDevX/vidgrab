@@ -57,20 +57,6 @@ class VisualRenderTest {
         ))
     }
 
-    /** The first view in the tree that has a long-click listener: a list row. */
-    private fun firstLongClickable(v: View): View? {
-        if (v.visibility == View.VISIBLE && v.hasOnLongClickListeners()) return v
-        if (v is android.view.ViewGroup) {
-            for (i in 0 until v.childCount) firstLongClickable(v.getChildAt(i))?.let { return it }
-        }
-        return null
-    }
-
-    private fun View.hasOnLongClickListeners(): Boolean = try {
-        val f = View::class.java.getDeclaredField("mOnLongClickListener").apply { isAccessible = true }
-        f.get(this) != null
-    } catch (_: Throwable) { false }
-
     private fun render(
         tag: String,
         pageIndex: Int,
@@ -110,11 +96,14 @@ class VisualRenderTest {
                 Fmt(0, false, true, 3_200_000, 0)), 200L)
         }
         if (select) {
-            // Selection mode is entered the way a finger enters it: a long press on a row.
+            // Selection mode, set directly: a long press goes through the row's listener and a full page re-render,
+            // and this test is about what the panel looks like, not about the tap that opens it.
             val lib = MainActivity::class.java.getDeclaredField("library")
                 .apply { isAccessible = true }.get(activity) as LibraryPage
-            val row = firstLongClickable(lib.root)
-            if (row != null) row.performLongClick()
+            LibraryPage::class.java.getDeclaredField("selecting").apply { isAccessible = true }.setBoolean(lib, true)
+            LibraryPage::class.java.getDeclaredField("selected").apply { isAccessible = true }
+                .get(lib)?.let { sel -> (sel as? MutableSet<String>)?.add("content://x/1") }
+            LibraryPage::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(lib)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         }
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
