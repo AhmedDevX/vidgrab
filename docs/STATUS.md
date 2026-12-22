@@ -108,3 +108,25 @@ device screenshot: these are read in code and in the gate, not seen on his phone
 
 The fast merge stays exactly as published. If a video breaks again, what is wanted is the log and the timestamp where
 the picture stops, not another change to the merge.
+
+## 6. Pictures of the panel, on a real emulator (22 December, 20:08)
+
+Five screenshots of the selection panel now exist, one per theme, taken on the Android 11 emulator by
+`tools/emulator-screens.sh`: dark, light, glass, sky blue and pure black. They are in the run's `emulator-screenshots`
+artifact (run 51127376522, commit 36f0ffd) and were sent to main.
+
+What they show, seen in the images rather than asserted: a dark card with the gold border, the header naming the item
+("1 selected · wagha-dhikr.txt"), a visible outlined Cancel at the header's right, and the actions two to a line with
+every label inside its own button. The sky-blue one shows the 1.6.48 fix as it looks: dark words on the light blue
+button, not white.
+
+How the driver got there, because it took nine attempts and each miss was a fact about the app:
+- the runner has no ffmpeg, so the clip is recorded with `screenrecord` on the device;
+- the app's list is a MediaStore query for Download/VidGrab, and on Android 11 it only sees rows it owns: the Downloads
+  page listed `wagha-dhikr.txt`, a file the app wrote itself, and not the clip pushed onto the device. That is why the
+  panel picture is taken on that row. The panel is the same widget whatever the row is;
+- the theme lives in Settings > Look and language > Theme, not directly in Settings, and Back from Settings lands on the
+  launcher;
+- a dialog ("Offline translation") is up at launch and after some taps, and it swallows every lookup under it.
+
+Not covered by a picture: the custom theme (an accent colour with its own picker, so no fixed label to tap) and Arabic.
