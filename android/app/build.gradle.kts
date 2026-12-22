@@ -11,8 +11,11 @@ val releaseKeystore: String? = System.getenv("VIDGRAB_KEYSTORE_FILE")
 val releaseStorePass: String? = System.getenv("VIDGRAB_KEYSTORE_PASSWORD")
 val releaseAlias: String? = System.getenv("VIDGRAB_KEY_ALIAS")
 val releaseKeyPass: String? = System.getenv("VIDGRAB_KEY_PASSWORD")
-val hasReleaseKey = releaseKeystore != null && releaseStorePass != null &&
-    releaseAlias != null && releaseKeyPass != null
+// Non-blank and present: CI exports empty strings for missing secrets, and an
+// empty value must never be mistaken for a real release key.
+val hasReleaseKey = !releaseKeystore.isNullOrBlank() && !releaseStorePass.isNullOrEmpty() &&
+    !releaseAlias.isNullOrBlank() && !releaseKeyPass.isNullOrEmpty() &&
+    java.io.File(releaseKeystore).isFile
 
 android {
     namespace = "com.vidgrab.app"
@@ -25,10 +28,10 @@ android {
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
         versionCode = (project.findProperty("vidgrabVersionCode") as String?)
-            ?.toIntOrNull() ?: 10000
+            ?.toIntOrNull() ?: 10001
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11.
         versionName = (project.findProperty("vidgrabVersionName") as String?)
-            ?.removePrefix("v") ?: "1.0.0"
+            ?.removePrefix("v") ?: "1.0.1"
         // SHA-256 of the release signing certificate (colon or plain hex; several allowed, comma-separated).
         // Release CI passes -PvidgrabCertSha256=... With it empty (local and debug builds) the startup
         // certificate check is off, so nothing can lock a normal build out.

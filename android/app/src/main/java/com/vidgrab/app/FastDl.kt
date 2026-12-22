@@ -448,6 +448,9 @@ object FastDl {
     /** Joins [video] and [audio] into [out] without re-encoding: the samples are copied as they are.
      *  False when the files are not MP4 tracks this can copy, and then nothing is left behind. */
     fun mux(video: File, audio: File, out: File): Boolean {
+        // Box-level stream copy first: seconds instead of MediaMuxer's
+        // sample-by-sample pass (39.7s for 229MB on Ahmed's Honor).
+        if (Mp4Mux.mux(video, audio, out)) return true
         var muxer: MediaMuxer? = null
         var ve: MediaExtractor? = null
         var ae: MediaExtractor? = null
