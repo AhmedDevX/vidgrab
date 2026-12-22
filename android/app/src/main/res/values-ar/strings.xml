@@ -1379,4 +1379,5 @@
     <string name="relay_user">اليوزر</string>
     <string name="relay_cred">الباسورد</string>
     <string name="relay_save">حفظ</string>
+    <string name="dl_slow_path">مسار أبطأ</string>
 </resources>

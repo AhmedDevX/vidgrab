@@ -1379,4 +1379,5 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="relay_user">Username</string>
     <string name="relay_cred">Credential</string>
     <string name="relay_save">Save</string>
+    <string name="dl_slow_path">slower path</string>
 </resources>

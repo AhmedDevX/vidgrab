@@ -79,6 +79,9 @@ class DownloadService : Service() {
         @Volatile var soundNote = ""
         /** Set when the saved picture is smaller than the quality that was picked: said with the finished download. */
         @Volatile var qualityNote = ""
+
+        /** Set when the download is running on the plain extractor path, which can be far slower than the fast one. */
+        @Volatile var slowNote = ""
         /** When yt-dlp last printed a line: the per-attempt watchdog measures silence from here, not elapsed time. */
         @Volatile var lastLineAt = 0L
         /** Set when the watchdog killed an attempt for silence. A killed attempt is a failed client, never a cancel. */
@@ -410,7 +413,7 @@ class DownloadService : Service() {
         val shown = if (multi) aggPercent().toInt() else pct
         val title = if (multi) getString(R.string.notif_dl_title_many, activeJobs.size + synchronized(lock) { pending.size })
             else getString(R.string.notif_dl_title)
-        val detail = if (multi) multiLine() else job.detail
+        val detail = if (multi) multiLine() else (job.detail + job.slowNote)
         val rv = android.widget.RemoteViews(packageName, R.layout.notif_download)
         rv.setTextViewText(R.id.notif_title, title)
         rv.setTextViewText(R.id.notif_pct, if (indeterminate) "" else "$shown%")
@@ -662,6 +665,7 @@ class DownloadService : Service() {
             job.subsNote = ""
             job.soundNote = ""
             job.qualityNote = ""
+            job.slowNote = ""
             // The temp folder is named after the link and format (not the job number), so downloading the same link again
             // after a failure continues the partial files instead of starting from zero.
             // SHA-256 of everything that decides what this folder holds, the subtitle choice included: two links
@@ -1312,14 +1316,20 @@ class DownloadService : Service() {
             " cap=" + (cap?.toString() ?: "-") + " top=" + info.topHeight) }
         val v = video.filter { it.itag in ids }.maxWithOrNull(best)
             ?: video.filter { cap == null || it.height <= cap }.maxWithOrNull(best)
-        // Never quietly deliver a lower picture than the one that was asked for. A list that stops below the asked
-        // height while the same read says the video has more is an incomplete list: the choice goes to the extractor,
-        // which can fetch the real format, instead of this path saving a 360p file for a 720p request.
-        if (v != null && cap != null && v.height < cap && info.topHeight > v.height) {
-            job?.let { j -> DlTiming.mark(j, "fastdl read stops at " + v.height + "p, the video has " + info.topHeight + "p: leaving the choice to the extractor") }
+        // Never quietly deliver a lower picture than the one that was asked for, but compare with the CAP and not with the
+        // tallest stream in the video. A 480 cap on a video that has 1080, 720, 360 and 144 has no 480 at all, so 360 is
+        // the right answer and this path must take it. The old rule compared with the video's 1080 and handed the job to
+        // the extractor, which then fetched the very same 360 over one slow connection: his 1.6.49 log shows 20 minutes,
+        // 56 MB and a cancel. The extractor is only worth it when a stream inside the cap exists that this read did not
+        // pick, which is the incomplete-list case it was written for.
+        val bestUnderCap = video.filter { cap == null || it.height <= cap }.maxWithOrNull(best)
+        if (v != null && ids.isEmpty() && bestUnderCap != null && fastPathMissesTheCap(v.height, bestUnderCap.height)) {
+            job?.let { j -> DlTiming.mark(j, "fastdl picked " + v.height + "p but " + bestUnderCap.height + "p fits the cap: leaving the choice to the extractor") }
             return null
         }
-        if (v != null && cap != null && v.height < cap) job?.let { j -> DlTiming.mark(j, "fastdl video tops at " + v.height + "p, asked " + cap + "p") }
+        if (v != null && cap != null && v.height < cap) job?.let { j ->
+            DlTiming.mark(j, "fastdl " + v.height + "p is the best the source has inside a " + cap + "p cap")
+        }
         val want = java.util.Locale.getDefault().language
         val a = audio.filter { it.trackName.contains("original", true) }.maxByOrNull { it.bitrateKbps }
             ?: audio.filter { it.lang.equals(want, true) }.maxByOrNull { it.bitrateKbps }
@@ -1477,6 +1487,7 @@ class DownloadService : Service() {
         val pair = pickStreams(info, job.format, job)
         if (pair == null) {
             DlTiming.mark(job, "fastdl no-stream -f=" + job.format)
+            job.slowNote = " \u00b7 " + getString(R.string.dl_slow_path)
             return null
         }
         val v = pair.first
@@ -2018,3 +2029,11 @@ class DownloadService : Service() {
         }
     }
 }
+
+/**
+ * True when the fast path's own pick is worse than the best stream that fits the cap the user chose, which means its list
+ * is incomplete and the extractor can do better. Equal or better means the fast path already has the right stream and must
+ * keep the job: comparing with the tallest stream in the video instead is what sent a 480 cap on a video with no 480
+ * stream to a single slow connection for twenty minutes.
+ */
+internal fun fastPathMissesTheCap(picked: Int, bestUnderCap: Int): Boolean = picked < bestUnderCap
