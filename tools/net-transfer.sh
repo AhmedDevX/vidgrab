@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# The app on the emulator sends a real file to a real WebRTC peer on the runner, through a real coturn relay.
+#
+# This is the closest thing to a two-phone test that can run here: one end is the app itself on Android 11, the other is
+# tools/net_peer.py on the runner, and the bytes go through coturn the same way they would between two phones on mobile
+# data. What it proves: the app's transport, its pairing code, its relay settings and its chunking all work together.
+# What it does not prove: a second phone, and the phone's own network conditions.
+#
+# It is best-effort and never changes the launch verdict: it exits 0 or 1 for its own log, and the workflow keeps the
+# smoke script's exit code.
+
+set -u
+APK="${1:-emulator-apk/app-x86_64.apk}"
+PKG="com.vidgrab.app"
+ACTIVITY="$PKG/.MainActivity"
+OUT="net-transfer.log"
+TURN_PORT="${TURN_PORT:-3479}"
+PEER_PORT="${PEER_PORT:-3480}"
+USER_NAME="wagha"
+PASSWORD="testpass"
+RECEIVED="/tmp/received-from-app.bin"
+: > "$OUT"
+
+say() { echo "$@" | tee -a "$OUT"; }
+fail() { say "FAILED: $*"; exit 1; }
+
+dump_ui() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || true
+}
+
+# The centre of the smallest node whose text, content-desc or hint contains [want]; [index] picks the nth match.
+find_label() {
+  local want="$1" index="${2:-0}" attempt xy
+  for attempt in 1 2 3; do
+    dump_ui
+    xy="$(python3 - "$want" "$index" <<'PYFIND'
+import re, sys
+want, index = sys.argv[1].lower(), int(sys.argv[2])
+try:
+    xml = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
+except Exception:
+    sys.exit(0)
+hits = []
+for m in re.finditer(r'<node[^>]*>', xml):
+    tag = m.group(0)
+    labels = []
+    for attr in ('text', 'content-desc', 'hint'):
+        r = re.search(attr + r'="([^"]*)"', tag)
+        if r and r.group(1).strip():
+            labels.append(r.group(1).strip().lower())
+    if not any(want in l for l in labels):
+        continue
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+    if not b:
+        continue
+    x1, y1, x2, y2 = map(int, b.groups())
+    hits.append((max(1, (x2 - x1) * (y2 - y1)), (x1 + x2) // 2, (y1 + y2) // 2))
+hits.sort()
+if index < len(hits):
+    print(hits[index][1], hits[index][2])
+PYFIND
+)"
+    if [ -n "$xy" ]; then echo "$xy"; return 0; fi
+    sleep 2
+  done
+  return 0
+}
+
+# Every node text that starts with [prefix], in screen order: how the app's own code is read off the screen.
+text_starting_with() {
+  local prefix="$1"
+  dump_ui
+  python3 - "$prefix" <<'PYTEXT'
+import re, sys
+prefix = sys.argv[1]
+try:
+    xml = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
+except Exception:
+    raise SystemExit
+for m in re.finditer(r'<node[^>]*>', xml):
+    tag = m.group(0)
+    r = re.search(r'text="([^"]*)"', tag)
+    if r and r.group(1).startswith(prefix):
+        print(r.group(1))
+        break
+PYTEXT
+}
+
+tap() {
+  local xy="$1"
+  adb shell input tap $xy >/dev/null 2>&1
+  sleep 2
+}
+
+tap_label() {
+  local xy
+  xy="$(find_label "$1")"
+  if [ -z "$xy" ]; then say "  could not find \"$1\""; return 1; fi
+  say "  tapping \"$1\" at $xy"
+  tap "$xy"
+  return 0
+}
+
+# ---- the relay, on the runner
+say "starting coturn on 127.0.0.1:$TURN_PORT"
+CONF=/tmp/net-turn.conf
+cat > "$CONF" <<CFG
+listening-port=$TURN_PORT
+listening-ip=0.0.0.0
+relay-ip=127.0.0.1
+fingerprint
+lt-cred-mech
+user=$USER_NAME:$PASSWORD
+realm=wagha.test
+allowed-peer-ip=127.0.0.1
+allowed-peer-ip=10.0.2.2
+no-tls
+no-dtls
+no-cli
+db=/tmp/net-turndb
+log-file=stdout
+simple-log
+CFG
+pkill -x turnserver 2>/dev/null || true
+sleep 1
+turnserver -c "$CONF" -n --allow-loopback-peers --cli-password=localonly --db=/tmp/net-turndb --log-file=stdout > /tmp/net-turn.log 2>&1 &
+for _ in $(seq 1 20); do grep -qi "Relay ports initialization done" /tmp/net-turn.log && break; sleep 1; done
+grep -qi "Relay ports initialization done" /tmp/net-turn.log || { tail -20 /tmp/net-turn.log | tee -a "$OUT"; fail "coturn did not start"; }
+
+# ---- the app
+say "installing $APK"
+adb install -r "$APK" 2>&1 | tee -a "$OUT" | tail -2
+
+# A file to send, recorded on the device so it is a real file the picker can see.
+adb shell mkdir -p /sdcard/Download/VidGrab >/dev/null 2>&1 || true
+adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/send-me.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
+adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/VidGrab/send-me.mp4 >/dev/null 2>&1 || true
+EXPECTED=$(adb shell stat -c %s /sdcard/Download/VidGrab/send-me.mp4 2>/dev/null | tr -d '\r')
+say "the file to send is $EXPECTED bytes"
+
+say "opening the app"
+adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1 || true
+sleep 10
+# A dialog sits over the app at first launch.
+for _ in 1 2 3; do
+  if [ -n "$(find_label 'Offline translation')" ]; then adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1; sleep 2; else break; fi
+done
+
+say "setting the relay in Settings"
+tap_label "More" || true
+tap_label "Settings" || true
+adb shell input swipe 160 500 160 200 300 >/dev/null 2>&1 || true
+sleep 2
+if tap_label "Set the relay"; then
+  sleep 2
+  url_xy="$(find_label 'turn:relay.example.com')"
+  user_xy="$(find_label 'Username')"
+  cred_xy="$(find_label 'Credential')"
+  [ -n "$url_xy" ] && tap "$url_xy" && adb shell input text "turn:10.0.2.2:$TURN_PORT" >/dev/null 2>&1
+  [ -n "$user_xy" ] && tap "$user_xy" && adb shell input text "$USER_NAME" >/dev/null 2>&1
+  [ -n "$cred_xy" ] && tap "$cred_xy" && adb shell input text "$PASSWORD" >/dev/null 2>&1
+  adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1
+  sleep 1
+  tap_label "Save" || true
+  sleep 2
+  say "  relay state now: $(find_label 'turn:' >/dev/null 2>&1 && echo set || echo unknown)"
+fi
+
+say "opening Share"
+tap_label "Download" || true
+sleep 1
+tap_label "More" || true
+tap_label "Share" || true
+sleep 2
+tap_label "Send a file to another phone" || fail "the internet row is not on the Share page"
+sleep 2
+tap_label "Send a file" || fail "the send role did not open"
+sleep 6
+
+say "reading the app's code"
+OFFER="$(text_starting_with 'WAGHA1:')"
+[ -n "$OFFER" ] || fail "the app showed no code"
+say "  the app's code is ${#OFFER} characters"
+
+say "answering it from the runner"
+timeout 120 python3 tools/net_peer.py --offer "$OFFER" --out "$RECEIVED" \
+  --turn-host 127.0.0.1 --turn-port "$TURN_PORT" --turn-user "$USER_NAME" --turn-credential "$PASSWORD" \
+  > /tmp/net-peer.log 2>&1 &
+PEER_PID=$!
+for _ in $(seq 1 30); do grep -q "^ANSWER " /tmp/net-peer.log && break; sleep 1; done
+ANSWER="$(grep '^ANSWER ' /tmp/net-peer.log | head -1 | cut -c8-)"
+[ -n "$ANSWER" ] || { tail -20 /tmp/net-peer.log | tee -a "$OUT"; fail "the peer produced no answer"; }
+say "  the answer is ${#ANSWER} characters"
+
+say "pasting the answer into the app"
+answer_xy="$(find_label 'Paste the other phone code here')"
+[ -n "$answer_xy" ] || fail "the answer field is not on screen"
+tap "$answer_xy"
+adb shell input text "$ANSWER" >/dev/null 2>&1
+sleep 2
+tap_label "Connect" || fail "no Connect button"
+say "  connected; waiting for the file"
+
+wait $PEER_PID || true
+tail -6 /tmp/net-peer.log | tee -a "$OUT"
+
+GOT=$(stat -c %s "$RECEIVED" 2>/dev/null || echo 0)
+say "received $GOT bytes, sent $EXPECTED bytes"
+if [ "$GOT" = "0" ]; then fail "nothing arrived"; fi
+if [ "$EXPECTED" != "$GOT" ]; then fail "size mismatch: $GOT of $EXPECTED"; fi
+
+say "OK: the app sent $GOT bytes through coturn to the peer on the runner"
+exit 0

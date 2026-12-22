@@ -424,6 +424,13 @@ jobs:
           name: android-emulator-apk
           path: emulator-apk
 
+      # coturn for the transfer test: the app sends a real file to a peer on the runner through a real relay.
+      - name: Install coturn for the transfer test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y coturn
+          sudo systemctl stop coturn || true
+
       - name: Boot, install, launch, and fail on a crash
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -436,7 +443,7 @@ jobs:
           # if/then/fi cannot survive here. The checks live in tools/emulator-smoke.sh.
           # Two scripts in one line: the launch verdict, then real screenshots of the selection panel in each theme.
           # The smoke exit code is kept and returned, so the screenshots can never turn a red launch green.
-          script: bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk; SMOKE=$?; bash tools/emulator-screens.sh; exit $SMOKE
+          script: bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk; SMOKE=$?; bash tools/emulator-screens.sh; bash tools/net-transfer.sh emulator-apk/app-x86_64.apk || true; exit $SMOKE
 
       - name: Keep what the launch test saw
         if: always()
@@ -454,6 +461,17 @@ jobs:
           path: |
             screenshots/*.png
             emulator-screens.log
+          if-no-files-found: warn
+
+      - name: Keep what the transfer test saw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: net-transfer-log
+          path: |
+            net-transfer.log
+            /tmp/net-peer.log
+            /tmp/net-turn.log
           if-no-files-found: warn
 
   # Update deltas: a phone on an earlier version downloads a small patch instead of the whole APK.
