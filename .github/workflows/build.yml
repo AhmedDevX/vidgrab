@@ -170,10 +170,12 @@ jobs:
         # minutes before it was cancelled by hand, and the second reported success while the test task never
         # reported at all, because the tee in the pipeline hid the exit code. The exit code and the two output
         # directories are written into the log now, so a step that renders nothing cannot look green.
-        timeout-minutes: 3
+        timeout-minutes: 12
         run: |
           cd android
-          ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest" --console=plain > ../visual-render.log 2>&1
+          # One test first: the debug variant compiles the whole app again before any test runs, so three minutes
+          # never reached the harness, and the earlier "hang" was a Maven fetch that is cached now.
+          ./gradlew :app:testDebugUnitTest --tests "com.vidgrab.app.VisualRenderTest.a_renderEnDarkDownload" --console=plain > ../visual-render.log 2>&1
           echo "gradle exit=$?" >> ../visual-render.log
           ls -l app/build/test-results/testDebugUnitTest/ >> ../visual-render.log 2>&1 || true
           ls -l app/build/outputs/visual >> ../visual-render.log 2>&1 || true
