@@ -136,3 +136,28 @@ Still to do: a completed relayed datagram through coturn (a coturn configuration
 transport itself - the WebRTC library, the DataChannel, chunked send with resume and cancel, the foreground service, and
 the offer/answer exchange. With no signalling account, the offer and answer have to be moved by hand (text or QR); that is
 the only account-free route, and it needs a decision before the UI is built.
+
+## Where it stands (22 December, late evening)
+
+In the tree and green on the gate, on the emulator launch, and in two purpose-built CI jobs:
+
+- `Relay.kt`: the TURN address, username and credential are settings read at runtime, STUN before relay, a half-configured
+  relay refused, the credential never logged. `RelayTest` is in the gate. A Settings card (commit ba790c3) lets a person
+  enter the three values on the phone; configuration nobody can enter is a constant with extra steps.
+- `Signal.kt`: the pairing string. One line, versioned, compressed, and it refuses a damaged code or one from a newer app
+  with a sentence instead of failing inside the connection setup. `SignalTest` is in the gate.
+- `Rtc.kt`: the transport. A peer connection built from `Relay.servers()`, a data channel, a header with the name and size
+  and then 16 KB chunks with backpressure and progress, and the receiver writes into whatever stream it is given. Pairing
+  is non-trickle on purpose, so the whole session description with its addresses is the one string that travels.
+- `NetShareUi.kt`: two roles on the Share page. Send shows a code and takes one back; receive takes a code, gives one back,
+  and writes into Downloads/VidGrab through MediaStore so the file is indexed the moment it lands.
+- `NetShareService.kt`: a foreground service during a transfer, so Android does not kill the app mid-file. The transfer
+  itself still runs in the screen, so closing the screen ends it; moving it into the service is the next step.
+- `tools/relay-test.sh` and the `relay` job: a real coturn on the runner, datagrams through it with the username and
+  credential the app would read. Green: 6 sent, 6 received, none lost.
+- `tools/net_peer.py` and the `net` job: two WebRTC peers exchanging a file through the app's own code format and chunking.
+  Green: 307,200 bytes. This proves the contract the app has to keep; it does not prove the app's transport.
+
+Still missing: the transfer between the app on the emulator and the peer on the runner, through coturn, which is the
+closest thing to a two-phone test available without a second phone. The pairing question for main is still open: with no
+signalling account the exchange is by hand, and the screen currently offers a text box and a copy button, not a QR code.
