@@ -213,12 +213,13 @@ for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   fi
   list_labels
   # No Back here: one press from Settings lands on the launcher, which is how an earlier run lost the app entirely.
-  tap_label "Player" || true
-  sleep 2
-  tap_label "Videos" || true
+  # The Downloads page is the same list widget as the Player, and it holds a file the app wrote itself
+  # (wagha-dhikr.txt), so the panel can be opened on that row without needing the media permission at all.
+  tap_label "Downloads" || true
   sleep 3
   list_labels
-  xy="$(find_label "clip")"
+  xy="$(find_label "wagha-dhikr")"
+  if [ -z "$xy" ]; then xy="$(find_label "clip")"; fi
   if [ -n "$xy" ]; then
     say "  holding the row at $xy"
     adb shell input swipe $xy $xy 1200 >/dev/null 2>&1 || true
