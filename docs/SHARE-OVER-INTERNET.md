@@ -158,6 +158,25 @@ In the tree and green on the gate, on the emulator launch, and in two purpose-bu
 - `tools/net_peer.py` and the `net` job: two WebRTC peers exchanging a file through the app's own code format and chunking.
   Green: 307,200 bytes. This proves the contract the app has to keep; it does not prove the app's transport.
 
-Still missing: the transfer between the app on the emulator and the peer on the runner, through coturn, which is the
-closest thing to a two-phone test available without a second phone. The pairing question for main is still open: with no
-signalling account the exchange is by hand, and the screen currently offers a text box and a copy button, not a QR code.
+## Proved, 23 December (commit 382a28e, release v1.6.51-test)
+
+The transfer between the app and a real peer on the runner, through a real coturn, now works and is checked by content, not
+by size: the app sent a 100 KB file of random bytes from the release APK through the ordinary Share -> Send a file ->
+picker route, the peer received nine messages (header, seven chunks, end marker), 102400 bytes, and both sides report
+sha256 `0f77b5ebeb480a1078f3bd395b6fd9c4435d0f2565a07b95de3eb0ac206829e7`. Run 51257743576, `tools/net-transfer.sh`.
+
+Two bugs sat between the code and that result, both invisible to a compile and to any unit test:
+
+1. **The release build aborted the moment a transfer started.** `JNI DETECTED ERROR: java_class == null` from
+   `JNI_OnLoad` in `libjingle_peerconnection_so.so`: the R8 shrinker removed what the native library looks up by name.
+   `-keep class org.webrtc.** { *; }` did not save it, and neither did `-dontoptimize`. Minification and resource
+   shrinking are off for now, which costs about 14.5 MB per APK (64-bit 83,336,880 -> 97,817,819 bytes). Narrowing what
+   the shrinker removes is unfinished work, and worth about 14.5 MB when it is done.
+2. **The file was sent as text.** `DataChannel.Buffer(piece, false)` marks the message as text, so the far end decoded the
+   bytes as UTF-8 and every byte that is not valid UTF-8 arrived as U+FFFD: a 102400-byte file arrived as 185539 bytes
+   with a different sha256. File chunks are binary now; the JSON header and the end marker stay text.
+
+Still not proved: two real phones, and a phone on mobile data. The test is one emulator and one peer on the same runner.
+The pairing question for main is still open: with no signalling account the exchange is by hand, and the screen currently
+offers a text box and a copy button, not a QR code. The transfer also still runs inside the screen rather than the
+foreground service, so closing the screen ends it.

@@ -1,3 +1,11 @@
+# Status, 23 December 2026, 08:30
+
+**v1.6.51-test is published** (release 494092788, commit 382a28e): the share-over-internet transfer is proved end to end
+against a real peer through coturn, the release build no longer aborts on Send, and the relay has its own row in Settings.
+64-bit 97,817,819 bytes sha256 `89ca88267aba2e683792ac85fe7209686aac263c439b4413ca405f31b0f6c58f`; 32-bit 88,631,816 bytes
+sha256 `fe88594ba568d6f6df500312220d726da2e46f4ee7b461a886d5c7bb943ee8b4`. The cost of the fix is that the shrinker is
+off, about 14.5 MB per APK; narrowing that is the open work. `docs/SHARE-OVER-INTERNET.md` carries the proof and both causes.
+
 # Status, 22 December 2026, 15:25
 
 Reports to main have been failing on the outbound side since 07:05 on 20 December ("recipient
