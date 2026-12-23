@@ -29,6 +29,8 @@ RECEIVED="/tmp/received-from-app.bin"
 : > "$OUT"
 
 say() { echo "$@" | tee -a "$OUT"; }
+# Nothing here may wait forever: a streamed install that never returns held one run for fifty minutes.
+adb() { timeout 180 command adb "$@"; }
 fail() { say "FAILED: $*"; exit 1; }
 
 dump_ui() {
@@ -299,14 +301,12 @@ start_from_intent() {
   say "installing the debug build and starting the send screen from an intent"
   adb uninstall "$PKG" >/dev/null 2>&1 || true
   adb install -r "$DEBUG_APK" 2>&1 | tee -a "$OUT" | tail -2
-  adb pull /sdcard/Download/send-me.mp4 /tmp/send-me.mp4 >/dev/null 2>&1 || fail "could not pull the file off the device"
-  adb shell am start -n "$ACTIVITY" >/dev/null 2>&1 || true
-  sleep 6
-  adb exec-out run-as "$PKG" sh -c 'cat > files/send-me.mp4' < /tmp/send-me.mp4 || fail "could not put the file in the app"
-  say "  the file inside the app is $(adb shell run-as "$PKG" stat -c %s files/send-me.mp4 2>/dev/null | tr -d '\r') bytes"
+  # The file is already in Download/, where the app can read it with the storage permission it declares.
+  adb shell pm grant "$PKG" android.permission.READ_EXTERNAL_STORAGE >/dev/null 2>&1 || true
+  say "  the file the app will read is $(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r') bytes"
   adb shell am start -n "$ACTIVITY" -a com.vidgrab.app.NET_TEST_SEND \
-    --es file "/data/user/0/$PKG/files/send-me.mp4" >/dev/null 2>&1 || true
-  sleep 8
+    --es file /sdcard/Download/send-me.mp4 2>&1 | tail -2 | tee -a "$OUT" || true
+  sleep 10
 }
 
 if [ "$MODE" = "hook" ]; then
@@ -355,6 +355,9 @@ else
   if [ -z "$OFFER" ] && [ -f "$DEBUG_APK" ]; then
     say "  the picker route gave no code; what it saw:"
     list_labels
+    say "  the app process: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r' || echo gone)"
+    say "  the crash buffer:"
+    adb logcat -d -b crash -t 60 2>/dev/null | tail -25 | tee -a "$OUT" || true
     start_from_intent
     OFFER="$(text_starting_with 'WAGHA1:')"
   fi
