@@ -15,8 +15,9 @@ APK="${1:-emulator-apk/app-x86_64.apk}"
 # system picker: on this emulator the picker comes back to an app the low-memory killer has already taken, so the picker
 # route proves nothing either way. The picker is still driven when no debug APK is there.
 DEBUG_APK="${2:-}"
-MODE="picker"
-if [ -n "$DEBUG_APK" ] && [ -f "$DEBUG_APK" ]; then MODE="hook"; fi
+# The picker is the route a person actually takes, so it is tried first. The intent route (needs the debuggable build) is the
+# fallback when the picker gives no code, and NET_MODE=hook skips straight to it.
+MODE="${NET_MODE:-picker}"
 PKG="com.vidgrab.app"
 ACTIVITY="$PKG/.MainActivity"
 OUT="net-transfer.log"
@@ -236,12 +237,15 @@ tap_label "More" || true
 tap_label "Settings" || true
 sleep 2
 # The relay has its own row in Settings; older builds hid it inside the Downloads page, so fall back to that.
-if [ -z "$(find_label 'Transfer over the internet')" ]; then
-  say "  no relay row on the first look; what the Settings menu shows:"
-  list_labels
-  tap_label "More" || true
-  tap_label "Settings" || true
+# The Settings menu is a scrolling list and the relay row sits below the fold.
+for _ in 1 2 3 4; do
+  [ -n "$(find_label 'Transfer over the internet')" ] && break
+  adb shell input swipe 160 520 160 220 400 >/dev/null 2>&1 || true
   sleep 2
+done
+if [ -z "$(find_label 'Transfer over the internet')" ]; then
+  say "  the relay row is not on screen after scrolling; what Settings shows:"
+  list_labels
 fi
 if [ -n "$(find_label 'Transfer over the internet')" ]; then
   tap_label "Transfer over the internet" || true
@@ -290,14 +294,23 @@ no_code_fail() {
   fail "the app showed no code"
 }
 
-if [ "$MODE" = "hook" ]; then
-  say "opening the send screen with the file, without the system picker"
+# Start the send screen from an intent with the file already in the app's own storage. Needs the debuggable build.
+start_from_intent() {
+  say "installing the debug build and starting the send screen from an intent"
+  adb uninstall "$PKG" >/dev/null 2>&1 || true
+  adb install -r "$DEBUG_APK" 2>&1 | tee -a "$OUT" | tail -2
   adb pull /sdcard/Download/send-me.mp4 /tmp/send-me.mp4 >/dev/null 2>&1 || fail "could not pull the file off the device"
+  adb shell am start -n "$ACTIVITY" >/dev/null 2>&1 || true
+  sleep 6
   adb exec-out run-as "$PKG" sh -c 'cat > files/send-me.mp4' < /tmp/send-me.mp4 || fail "could not put the file in the app"
   say "  the file inside the app is $(adb shell run-as "$PKG" stat -c %s files/send-me.mp4 2>/dev/null | tr -d '\r') bytes"
   adb shell am start -n "$ACTIVITY" -a com.vidgrab.app.NET_TEST_SEND \
     --es file "/data/user/0/$PKG/files/send-me.mp4" >/dev/null 2>&1 || true
   sleep 8
+}
+
+if [ "$MODE" = "hook" ]; then
+  start_from_intent
   say "reading the app's code"
   OFFER="$(text_starting_with 'WAGHA1:')"
   [ -n "$OFFER" ] || no_code_fail
@@ -339,6 +352,12 @@ else
   done
   say "reading the app's code"
   OFFER="$(text_starting_with 'WAGHA1:')"
+  if [ -z "$OFFER" ] && [ -f "$DEBUG_APK" ]; then
+    say "  the picker route gave no code; what it saw:"
+    list_labels
+    start_from_intent
+    OFFER="$(text_starting_with 'WAGHA1:')"
+  fi
   [ -n "$OFFER" ] || no_code_fail
   say "  the app's code is ${#OFFER} characters"
 fi

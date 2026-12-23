@@ -33,3 +33,10 @@
 -dontwarn org.apache.commons.**
 -dontwarn org.ietf.jgss.**
 -dontwarn java.lang.management.**
+
+# WebRTC loads its native library and then looks its own Java classes up by name from C++ (JNI_OnLoad calls
+# GetStaticMethodID on org.webrtc.*). Renaming or removing those classes makes that lookup return null and the process
+# aborts with "JNI DETECTED ERROR IN APPLICATION: java_class == null". The whole package therefore keeps its names.
+-keep class org.webrtc.** { *; }
+-keepclassmembers class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
