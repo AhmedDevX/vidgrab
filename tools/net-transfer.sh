@@ -11,6 +11,12 @@
 
 set -u
 APK="${1:-emulator-apk/app-x86_64.apk}"
+# A debuggable APK of the same commit, when the run built one. With it the transfer starts from an intent instead of the
+# system picker: on this emulator the picker comes back to an app the low-memory killer has already taken, so the picker
+# route proves nothing either way. The picker is still driven when no debug APK is there.
+DEBUG_APK="${2:-}"
+MODE="picker"
+if [ -n "$DEBUG_APK" ] && [ -f "$DEBUG_APK" ]; then MODE="hook"; fi
 PKG="com.vidgrab.app"
 ACTIVITY="$PKG/.MainActivity"
 OUT="net-transfer.log"
@@ -197,8 +203,14 @@ for _ in $(seq 1 20); do grep -qi "Relay ports initialization done" /tmp/net-tur
 grep -qi "Relay ports initialization done" /tmp/net-turn.log || { tail -20 /tmp/net-turn.log | tee -a "$OUT"; fail "coturn did not start"; }
 
 # ---- the app
-say "installing $APK"
-adb install -r "$APK" 2>&1 | tee -a "$OUT" | tail -2
+if [ "$MODE" = "hook" ]; then
+  say "installing the debug build for the transfer test: $DEBUG_APK"
+  adb uninstall "$PKG" >/dev/null 2>&1 || true
+  adb install -r "$DEBUG_APK" 2>&1 | tee -a "$OUT" | tail -2
+else
+  say "installing $APK"
+  adb install -r "$APK" 2>&1 | tee -a "$OUT" | tail -2
+fi
 adb logcat -c >/dev/null 2>&1 || true
 
 # A file to send, recorded on the device so it is a real file the picker can see.
@@ -261,59 +273,75 @@ if tap_label "Set the relay"; then
   say "  relay state now: $(find_label 'turn:' >/dev/null 2>&1 && echo set || echo unknown)"
 fi
 
-say "opening Share"
-tap_label "Download" || true
-sleep 1
-tap_label "More" || true
-tap_label "Share" || true
-sleep 2
-tap_label "Send a file to another phone" || fail "the internet row is not on the Share page"
-sleep 2
-tap_exact "Send a file" || fail "the send role did not open"
-# The role button opens the system file picker; the app only makes its code once a file has been chosen. DocumentsUI lands on
-# Recent first, and a scripted tap inside it does not always activate the row, so try three ways in and check after each.
-code_ready() { [ -n "$(text_starting_with 'WAGHA1:')" ]; }
-OFFER=""
-for attempt in 1 2 3; do
-  code_ready && break
-  if [ -z "$(find_label 'send-me.mp4')" ]; then
-    tap_exact "Downloads" || tap_label "Downloads" || true
-    sleep 3
-  fi
-  if [ -n "$(find_label 'send-me.mp4')" ]; then
-    say "  picker attempt $attempt: the file is listed"
-    case $attempt in
-      1) tap_label 'Preview the file send-me.mp4' || tap_label 'send-me.mp4' || true ;;
-      2) tap_label 'send-me.mp4' || true; sleep 1; adb shell input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1 || true ;;
-      3) adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
-         adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
-         adb shell input keyevent KEYCODE_ENTER >/dev/null 2>&1 || true ;;
-    esac
-    sleep 4
-  else
-    say "  picker attempt $attempt: the file is not listed"
-  fi
-  say "  focus now: $(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | sed 's/^ *//')"
-done
-say "reading the app's code"
-OFFER="$(text_starting_with 'WAGHA1:')"
-if [ -z "$OFFER" ]; then
+# Everything that can go wrong between "the app should make a code" and "there is no code" ends here, with the evidence.
+no_code_fail() {
   say "  the app showed no code; what is on screen:"
   list_labels
   say "  the window that has focus: $(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | sed 's/^ *//')"
   say "  the resumed activity: $(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' | sed 's/^ *//')"
   PID="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
   say "  the app process: ${PID:-gone}"
-  if [ -n "$PID" ]; then adb logcat -d --pid="$PID" -t 200 2>/dev/null | tail -40 | tee -a "$OUT" || true; fi
-  say "  the crash buffer:"
-  adb logcat -d -b crash -t 120 2>/dev/null | tee -a "$OUT" || true
   say "  anything the app logged itself:"
   adb logcat -d -t 2000 2>/dev/null | grep -E "WAGHA|vidgrab" | tail -40 | tee -a "$OUT" || true
+  say "  the crash buffer:"
+  adb logcat -d -b crash -t 120 2>/dev/null | tee -a "$OUT" || true
   say "  a fatal exception anywhere in the log:"
   adb logcat -d -t 2000 2>/dev/null | grep -A 30 "FATAL EXCEPTION" | tail -60 | tee -a "$OUT" || true
   fail "the app showed no code"
+}
+
+if [ "$MODE" = "hook" ]; then
+  say "opening the send screen with the file, without the system picker"
+  adb pull /sdcard/Download/send-me.mp4 /tmp/send-me.mp4 >/dev/null 2>&1 || fail "could not pull the file off the device"
+  adb exec-out run-as "$PKG" sh -c 'cat > files/send-me.mp4' < /tmp/send-me.mp4 || fail "could not put the file in the app"
+  say "  the file inside the app is $(adb shell run-as "$PKG" stat -c %s files/send-me.mp4 2>/dev/null | tr -d '\r') bytes"
+  adb shell am start -n "$ACTIVITY" -a com.vidgrab.app.NET_TEST_SEND \
+    --es file "/data/user/0/$PKG/files/send-me.mp4" >/dev/null 2>&1 || true
+  sleep 8
+  say "reading the app's code"
+  OFFER="$(text_starting_with 'WAGHA1:')"
+  [ -n "$OFFER" ] || no_code_fail
+  say "  the app's code is ${#OFFER} characters"
+else
+  say "opening Share"
+  tap_label "Download" || true
+  sleep 1
+  tap_label "More" || true
+  tap_label "Share" || true
+  sleep 2
+  tap_label "Send a file to another phone" || fail "the internet row is not on the Share page"
+  sleep 2
+  tap_exact "Send a file" || fail "the send role did not open"
+  # The role button opens the system file picker; the app only makes its code once a file has been chosen. DocumentsUI
+  # lands on Recent first, and a scripted tap inside it does not always activate the row, so try three ways in.
+  code_ready() { [ -n "$(text_starting_with 'WAGHA1:')" ]; }
+  OFFER=""
+  for attempt in 1 2 3; do
+    code_ready && break
+    if [ -z "$(find_label 'send-me.mp4')" ]; then
+      tap_exact "Downloads" || tap_label "Downloads" || true
+      sleep 3
+    fi
+    if [ -n "$(find_label 'send-me.mp4')" ]; then
+      say "  picker attempt $attempt: the file is listed"
+      case $attempt in
+        1) tap_label 'Preview the file send-me.mp4' || tap_label 'send-me.mp4' || true ;;
+        2) tap_label 'send-me.mp4' || true; sleep 1; adb shell input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1 || true ;;
+        3) adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
+           adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
+           adb shell input keyevent KEYCODE_ENTER >/dev/null 2>&1 || true ;;
+      esac
+      sleep 4
+    else
+      say "  picker attempt $attempt: the file is not listed"
+    fi
+    say "  focus now: $(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | sed 's/^ *//')"
+  done
+  say "reading the app's code"
+  OFFER="$(text_starting_with 'WAGHA1:')"
+  [ -n "$OFFER" ] || no_code_fail
+  say "  the app's code is ${#OFFER} characters"
 fi
-say "  the app's code is ${#OFFER} characters"
 
 say "answering it from the runner"
 timeout 120 python3 tools/net_peer.py --offer "$OFFER" --out "$RECEIVED" \

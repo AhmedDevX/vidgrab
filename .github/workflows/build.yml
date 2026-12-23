@@ -219,6 +219,27 @@ jobs:
             --no-daemon --max-workers=2 --console=plain --stacktrace \
             $ARGS 2>&1 | tee ../gradle-build.log
 
+      # The transfer test needs a build whose package is debuggable, because it drives the send screen straight from an
+      # intent: on the emulator the system picker returns to an app that the low-memory killer has already taken, and a
+      # scripted tap inside the picker cannot be relied on. This APK is never published; it only feeds that one test.
+      - name: Build a debug x86_64 APK for the transfer test
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.net == 'true'
+        run: |
+          set -o pipefail
+          cd android
+          ./gradlew :app:assembleDebug -PvidgrabUniversal=false -PvidgrabAbis=x86_64 \
+            --no-daemon --max-workers=2 --console=plain --stacktrace 2>&1 | tee ../gradle-debug.log
+          mkdir -p ../emulator-debug-apk
+          cp app/build/outputs/apk/debug/app-x86_64-debug.apk ../emulator-debug-apk/app-x86_64-debug.apk
+          ls -l ../emulator-debug-apk
+
+      - name: Store the debug x86_64 APK for the transfer test
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.net == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-debug-apk
+          path: emulator-debug-apk/*.apk
+
       - name: Keep the Gradle log when the build fails
         if: failure()
         uses: actions/upload-artifact@v4
@@ -426,6 +447,13 @@ jobs:
           name: android-emulator-apk
           path: emulator-apk
 
+      - name: Take the debug APK for the transfer test, when this run built one
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: emulator-debug-apk
+          path: emulator-debug-apk
+
       # coturn for the transfer test: the app sends a real file to a peer on the runner through a real relay.
       - name: Install coturn for the transfer test
         run: |
@@ -445,7 +473,7 @@ jobs:
           # if/then/fi cannot survive here. The checks live in tools/emulator-smoke.sh.
           # Two scripts in one line: the launch verdict, then real screenshots of the selection panel in each theme.
           # The smoke exit code is kept and returned, so the screenshots can never turn a red launch green.
-          script: bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk; SMOKE=$?; bash tools/emulator-screens.sh; bash tools/net-transfer.sh emulator-apk/app-x86_64.apk || true; exit $SMOKE
+          script: bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk; SMOKE=$?; bash tools/emulator-screens.sh; bash tools/net-transfer.sh emulator-apk/app-x86_64.apk emulator-debug-apk/app-x86_64-debug.apk || true; exit $SMOKE
 
       - name: Keep what the launch test saw
         if: always()
