@@ -237,24 +237,27 @@ class Rtc(private val ctx: Context) {
     suspend fun send(name: String, size: Long, input: InputStream) {
         val dc = channel ?: throw IllegalStateException("The channel is not open.")
         val header = org.json.JSONObject().put("n", name).put("s", size).toString()
-        sendRaw(dc, header.toByteArray(Charsets.UTF_8))
+        sendRaw(dc, header.toByteArray(Charsets.UTF_8), binary = false)
         var sent = 0L
         val buf = ByteArray(chunk)
         while (true) {
             val read = input.read(buf)
             if (read <= 0) break
             val piece = if (read == buf.size) buf else buf.copyOf(read)
-            sendRaw(dc, piece)
+            // Binary, not text. A data channel message marked as text is decoded as UTF-8 at the other end, so every byte
+            // that is not valid UTF-8 arrives as U+FFFD and the file grows and changes: a 102400-byte file arrived as
+            // 185539 bytes with a different sha256.
+            sendRaw(dc, piece, binary = true)
             sent += read
             onProgress?.invoke(Progress(sent, size))
         }
         input.close()
         // A short marker so the receiver knows the file ended even when the size was not known up front.
-        sendRaw(dc, "{\"end\":true}".toByteArray(Charsets.UTF_8))
+        sendRaw(dc, "{\"end\":true}".toByteArray(Charsets.UTF_8), binary = false)
         onProgress?.invoke(Progress(sent, size))
     }
 
-    private fun sendRaw(dc: DataChannel, bytes: ByteArray) {
+    private fun sendRaw(dc: DataChannel, bytes: ByteArray, binary: Boolean) {
         var offset = 0
         val buffer = ByteBuffer.wrap(bytes)
         while (offset < bytes.size) {
@@ -269,7 +272,7 @@ class Rtc(private val ctx: Context) {
             val piece = ByteBuffer.allocate(buffer.remaining())
             buffer.get(piece.array())
             piece.position(0)
-            if (!dc.send(DataChannel.Buffer(piece, false))) {
+            if (!dc.send(DataChannel.Buffer(piece, binary))) {
                 onError?.invoke("The connection stopped taking data.")
                 return
             }
