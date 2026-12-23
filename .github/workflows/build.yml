@@ -454,6 +454,11 @@ jobs:
           name: emulator-debug-apk
           path: emulator-debug-apk
 
+      # The peer end of the transfer test is tools/net_peer.py, which needs aiortc. The net job installs it for its own
+      # selftest; this job runs the real transfer and needs it too.
+      - name: Python deps for the transfer peer
+        run: pip install aiortc
+
       # coturn for the transfer test: the app sends a real file to a peer on the runner through a real relay.
       - name: Install coturn for the transfer test
         run: |

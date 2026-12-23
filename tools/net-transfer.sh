@@ -373,7 +373,8 @@ else
     list_labels
     say "  the app process: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r' || echo gone)"
     say "  the crash buffer:"
-    adb logcat -d -b crash -t 60 2>/dev/null | tail -25 | tee -a "$OUT" || true
+    adb logcat -d -b crash -t 200 2>/dev/null | grep -m1 -A 18 "Abort message" | tee -a "$OUT" || true
+    adb logcat -d -b crash -t 200 2>/dev/null | grep -m1 "Fatal signal" | tee -a "$OUT" || true
     start_from_intent
     OFFER="$(text_starting_with 'WAGHA1:')"
   fi

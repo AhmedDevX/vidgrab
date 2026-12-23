@@ -112,8 +112,12 @@ android {
     buildTypes {
         release {
             // R8 shrink + rename (release only; debug builds stay unshrunk). Rules: proguard-rules.pro.
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Turned off because the release build aborted inside WebRTC's JNI_OnLoad (java_class == null) while the
+            // unshrunk debug build of the same commit ran the transfer. Keeping the class names and dropping the
+            // optimizer did not stop it, so the shrinker itself is next. Re-enable once a run proves the transfer with
+            // the shrinker on; the cost of this is APK size, which is measured on every run.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
