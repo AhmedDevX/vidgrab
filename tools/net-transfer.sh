@@ -233,6 +233,15 @@ adb shell mkdir -p /sdcard/Download >/dev/null 2>&1 || true
 # Download/VidGrab would show up only as a folder and the tap would never reach the file.
 adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/send-me.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
 adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/send-me.mp4 >/dev/null 2>&1 || true
+# screenrecord finishes the mp4 (it writes the moov atom) after the recording stops, so the size right after the command is
+# not the final size. The last runs compared against a file that then grew: the app sent 8646 bytes of a file we had measured
+# at 6092. Wait for the size to settle before believing it.
+for _ in 1 2 3 4 5 6; do
+  S1=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
+  sleep 2
+  S2=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
+  [ -n "$S2" ] && [ "$S1" = "$S2" ] && break
+done
 EXPECTED=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
 say "the file to send is $EXPECTED bytes"
 
@@ -407,6 +416,8 @@ say "  connected; waiting for the file"
 wait $PEER_PID || true
 tail -6 /tmp/net-peer.log | tee -a "$OUT"
 
+# Read the file's size again now that everything has settled; the value taken before the transfer can be stale.
+EXPECTED=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
 GOT=$(stat -c %s "$RECEIVED" 2>/dev/null || echo 0)
 say "received $GOT bytes, sent $EXPECTED bytes"
 # A size match is not enough: compare the bytes themselves.
