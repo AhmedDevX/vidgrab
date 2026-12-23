@@ -199,6 +199,7 @@ grep -qi "Relay ports initialization done" /tmp/net-turn.log || { tail -20 /tmp/
 # ---- the app
 say "installing $APK"
 adb install -r "$APK" 2>&1 | tee -a "$OUT" | tail -2
+adb logcat -c >/dev/null 2>&1 || true
 
 # A file to send, recorded on the device so it is a real file the picker can see.
 adb shell mkdir -p /sdcard/Download >/dev/null 2>&1 || true
@@ -221,7 +222,15 @@ done
 say "setting the relay in Settings"
 tap_label "More" || true
 tap_label "Settings" || true
+sleep 2
 # The relay has its own row in Settings; older builds hid it inside the Downloads page, so fall back to that.
+if [ -z "$(find_label 'Transfer over the internet')" ]; then
+  say "  no relay row on the first look; what the Settings menu shows:"
+  list_labels
+  tap_label "More" || true
+  tap_label "Settings" || true
+  sleep 2
+fi
 if [ -n "$(find_label 'Transfer over the internet')" ]; then
   tap_label "Transfer over the internet" || true
 else
@@ -296,6 +305,10 @@ if [ -z "$OFFER" ]; then
   PID="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
   say "  the app process: ${PID:-gone}"
   if [ -n "$PID" ]; then adb logcat -d --pid="$PID" -t 200 2>/dev/null | tail -40 | tee -a "$OUT" || true; fi
+  say "  the crash buffer:"
+  adb logcat -d -b crash -t 120 2>/dev/null | tee -a "$OUT" || true
+  say "  a fatal exception anywhere in the log:"
+  adb logcat -d -t 2000 2>/dev/null | grep -A 30 "FATAL EXCEPTION" | tail -60 | tee -a "$OUT" || true
   fail "the app showed no code"
 fi
 say "  the app's code is ${#OFFER} characters"
