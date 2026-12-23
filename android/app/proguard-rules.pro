@@ -40,3 +40,8 @@
 -keep class org.webrtc.** { *; }
 -keepclassmembers class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
+
+# Keeping the names was not enough: the release build still aborted inside JNI_OnLoad with java_class == null, while the
+# unshrunk debug build of the same commit did not. That points at the optimizer's class merging rather than at renaming, so
+# the release build runs without optimization until the transfer works with it back on.
+-dontoptimize

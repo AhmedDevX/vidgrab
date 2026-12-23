@@ -222,6 +222,10 @@ else
   adb install -r "$APK" 2>&1 | tee -a "$OUT" | tail -2
 fi
 adb logcat -c >/dev/null 2>&1 || true
+# A soft keyboard slides up over the dialogs and hides their buttons; every text field here is typed into with `input text`,
+# which does not need an IME.
+adb shell settings put secure show_ime_with_hard_keyboard 0 >/dev/null 2>&1 || true
+for ime in $(adb shell ime list -s 2>/dev/null | tr -d '\r'); do adb shell ime disable "$ime" >/dev/null 2>&1 || true; done
 
 # A file to send, recorded on the device so it is a real file the picker can see.
 adb shell mkdir -p /sdcard/Download >/dev/null 2>&1 || true
@@ -313,7 +317,12 @@ start_from_intent() {
   say "  the file the app will read is $(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r') bytes"
   adb shell am start -n "$ACTIVITY" -a com.vidgrab.app.NET_TEST_SEND \
     --es file /sdcard/Download/send-me.mp4 2>&1 | tail -2 | tee -a "$OUT" || true
-  sleep 10
+  sleep 4
+  # A fresh install shows the offline-translation dialog over everything; the send screen is behind it.
+  for _ in 1 2 3; do
+    if [ -n "$(find_label 'Offline translation')" ]; then adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1 || true; sleep 2; else break; fi
+  done
+  sleep 6
 }
 
 if [ "$MODE" = "hook" ]; then
