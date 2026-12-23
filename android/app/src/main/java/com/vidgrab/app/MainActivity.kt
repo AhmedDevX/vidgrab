@@ -151,7 +151,14 @@ class MainActivity : AppCompatActivity() {
     /** The file chosen for a transfer over the internet. */
     private val netSendPick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
-        NetShareUi.send(this, uri)
+        // Coming back from the system picker is the one place where a broken file or a platform surprise would otherwise
+        // close the app with no explanation. Say what happened and keep the app up.
+        try {
+            NetShareUi.send(this, uri)
+        } catch (t: Throwable) {
+            android.util.Log.e("WAGHA", "the send screen could not open", t)
+            toast((t.message ?: t.javaClass.simpleName))
+        }
     }
 
     private val backupSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->

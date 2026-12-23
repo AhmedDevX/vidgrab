@@ -307,6 +307,8 @@ if [ -z "$OFFER" ]; then
   if [ -n "$PID" ]; then adb logcat -d --pid="$PID" -t 200 2>/dev/null | tail -40 | tee -a "$OUT" || true; fi
   say "  the crash buffer:"
   adb logcat -d -b crash -t 120 2>/dev/null | tee -a "$OUT" || true
+  say "  anything the app logged itself:"
+  adb logcat -d -t 2000 2>/dev/null | grep -E "WAGHA|vidgrab" | tail -40 | tee -a "$OUT" || true
   say "  a fatal exception anywhere in the log:"
   adb logcat -d -t 2000 2>/dev/null | grep -A 30 "FATAL EXCEPTION" | tail -60 | tee -a "$OUT" || true
   fail "the app showed no code"

@@ -147,8 +147,9 @@ object NetShareUi {
                     NetShareService.stop(activity)
                 } catch (e: Signal.Bad) {
                     status.text = e.message
-                } catch (e: Exception) {
-                    status.text = activity.getString(R.string.net_failed) + " " + (e.message ?: "")
+                } catch (t: Throwable) {
+                    android.util.Log.e("WAGHA", "the transfer could not start", t)
+                    status.text = activity.getString(R.string.net_failed) + " " + (t.message ?: t.javaClass.simpleName)
                 }
             }
         }
@@ -171,8 +172,9 @@ object NetShareUi {
                 mine.setText(Signal.encode(offer))
                 status.text = activity.getString(R.string.net_code_ready)
                 connect.isEnabled = true
-            } catch (e: Exception) {
-                status.text = activity.getString(R.string.net_failed) + " " + (e.message ?: "")
+            } catch (t: Throwable) {
+                android.util.Log.e("WAGHA", "the pairing code could not be made", t)
+                status.text = activity.getString(R.string.net_failed) + " " + (t.message ?: t.javaClass.simpleName)
             }
         }
         dialog.setOnDismissListener { rtc.close() }
@@ -211,8 +213,9 @@ object NetShareUi {
                     else status.text = activity.getString(R.string.net_failed)
                 } catch (e: Signal.Bad) {
                     status.text = e.message
-                } catch (e: Exception) {
-                    status.text = activity.getString(R.string.net_failed) + " " + (e.message ?: "")
+                } catch (t: Throwable) {
+                    android.util.Log.e("WAGHA", "the transfer could not be answered", t)
+                    status.text = activity.getString(R.string.net_failed) + " " + (t.message ?: t.javaClass.simpleName)
                 }
             }
         }
