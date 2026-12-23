@@ -283,9 +283,12 @@ if tap_label "Set the relay"; then
   [ -n "$url_xy" ] && tap "$url_xy" && adb shell input text "turn:10.0.2.2:$TURN_PORT" >/dev/null 2>&1
   [ -n "$user_xy" ] && tap "$user_xy" && adb shell input text "$USER_NAME" >/dev/null 2>&1
   [ -n "$cred_xy" ] && tap "$cred_xy" && adb shell input text "$PASSWORD" >/dev/null 2>&1
-  adb shell input keyevent KEYCODE_BACK >/dev/null 2>&1
+  # No BACK here: with the soft keyboard disabled there is nothing to dismiss, and BACK closed the dialog without saving.
   sleep 1
-  tap_label "Save" || true
+  if ! tap_label "Save"; then
+    say "  the Save button is not on screen; what the relay dialog shows:"
+    list_labels
+  fi
   sleep 2
   say "  relay state now: $(find_label 'turn:' >/dev/null 2>&1 && echo set || echo unknown)"
 fi

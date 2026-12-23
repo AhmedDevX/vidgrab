@@ -53,14 +53,16 @@ async def gather(pc, timeout=15):
 
 
 async def answer_offer(offer_text: str, out_path: str, turn: tuple[str, int, str, str] | None) -> int:
-    from aiortc import RTCPeerConnection, RTCSessionDescription
+    from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
     offer = decode(offer_text)
     if offer["t"] != "offer":
         raise SystemExit("that code is not an offer")
 
-    pc = RTCPeerConnection(configuration=None) if turn is None else RTCPeerConnection(
-        {"iceServers": ice_servers(*turn)})
+    # aiortc wants an RTCConfiguration, not a dict: passing a dict got as far as setRemoteDescription and then failed with
+    # "'dict' object has no attribute 'bundlePolicy'". The selftest never hit it because it runs without a relay.
+    config = RTCConfiguration(iceServers=ice_servers(*turn)) if turn is not None else None
+    pc = RTCPeerConnection(configuration=config)
 
     received = {"bytes": 0, "header": None, "done": asyncio.get_event_loop().create_future()}
     sink = {"fh": None}
