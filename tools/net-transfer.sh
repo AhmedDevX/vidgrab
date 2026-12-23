@@ -227,23 +227,18 @@ adb logcat -c >/dev/null 2>&1 || true
 adb shell settings put secure show_ime_with_hard_keyboard 0 >/dev/null 2>&1 || true
 for ime in $(adb shell ime list -s 2>/dev/null | tr -d '\r'); do adb shell ime disable "$ime" >/dev/null 2>&1 || true; done
 
-# A file to send, recorded on the device so it is a real file the picker can see.
+# A file to send: random bytes made here, pushed to the phone. Random bytes are what makes the check meaningful - the sha256 on
+# both sides has to match, and 100 KB is several chunks, so the chunking is exercised too. (Earlier runs recorded a short video
+# with screenrecord, whose size and contents were still being finalised while the test measured them.)
+LOCAL=/tmp/payload.bin
+head -c 102400 /dev/urandom > "$LOCAL"
+EXPECTED=$(stat -c %s "$LOCAL")
+WANT_SUM=$(sha256sum "$LOCAL" | cut -d' ' -f1)
 adb shell mkdir -p /sdcard/Download >/dev/null 2>&1 || true
-# Straight into Download/, not a subfolder: the picker's Downloads entry lists that directory itself, so a file inside
-# Download/VidGrab would show up only as a folder and the tap would never reach the file.
-adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/send-me.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
-adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/send-me.mp4 >/dev/null 2>&1 || true
-# screenrecord finishes the mp4 (it writes the moov atom) after the recording stops, so the size right after the command is
-# not the final size. The last runs compared against a file that then grew: the app sent 8646 bytes of a file we had measured
-# at 6092. Wait for the size to settle before believing it.
-for _ in 1 2 3 4 5 6; do
-  S1=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
-  sleep 2
-  S2=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
-  [ -n "$S2" ] && [ "$S1" = "$S2" ] && break
-done
-EXPECTED=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
-say "the file to send is $EXPECTED bytes"
+adb push "$LOCAL" /sdcard/Download/payload.bin 2>&1 | tail -1 | tee -a "$OUT"
+adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/payload.bin >/dev/null 2>&1 || true
+say "the file to send is $EXPECTED bytes, sha256 $WANT_SUM"
+say "  on the device it is $(adb shell stat -c %s /sdcard/Download/payload.bin 2>/dev/null | tr -d '\r') bytes"
 
 say "opening the app"
 adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
@@ -326,9 +321,9 @@ start_from_intent() {
   adb install -r "$DEBUG_APK" 2>&1 | tee -a "$OUT" | tail -2
   # The file is already in Download/, where the app can read it with the storage permission it declares.
   adb shell pm grant "$PKG" android.permission.READ_EXTERNAL_STORAGE >/dev/null 2>&1 || true
-  say "  the file the app will read is $(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r') bytes"
+  say "  the file the app will read is $(adb shell stat -c %s /sdcard/Download/payload.bin 2>/dev/null | tr -d '\r') bytes"
   adb shell am start -n "$ACTIVITY" -a com.vidgrab.app.NET_TEST_SEND \
-    --es file /sdcard/Download/send-me.mp4 2>&1 | tail -2 | tee -a "$OUT" || true
+    --es file /sdcard/Download/payload.bin 2>&1 | tail -2 | tee -a "$OUT" || true
   sleep 4
   # A fresh install shows the offline-translation dialog over everything; the send screen is behind it.
   for _ in 1 2 3; do
@@ -359,15 +354,15 @@ else
   OFFER=""
   for attempt in 1 2 3; do
     code_ready && break
-    if [ -z "$(find_label 'send-me.mp4')" ]; then
+    if [ -z "$(find_label 'payload.bin')" ]; then
       tap_exact "Downloads" || tap_label "Downloads" || true
       sleep 3
     fi
-    if [ -n "$(find_label 'send-me.mp4')" ]; then
+    if [ -n "$(find_label 'payload.bin')" ]; then
       say "  picker attempt $attempt: the file is listed"
       case $attempt in
-        1) tap_label 'Preview the file send-me.mp4' || tap_label 'send-me.mp4' || true ;;
-        2) tap_label 'send-me.mp4' || true; sleep 1; adb shell input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1 || true ;;
+        1) tap_label 'Preview the file payload.bin' || tap_label 'payload.bin' || true ;;
+        2) tap_label 'payload.bin' || true; sleep 1; adb shell input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1 || true ;;
         3) adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
            adb shell input keyevent KEYCODE_TAB >/dev/null 2>&1 || true
            adb shell input keyevent KEYCODE_ENTER >/dev/null 2>&1 || true ;;
@@ -417,11 +412,9 @@ wait $PEER_PID || true
 tail -6 /tmp/net-peer.log | tee -a "$OUT"
 
 # Read the file's size again now that everything has settled; the value taken before the transfer can be stale.
-EXPECTED=$(adb shell stat -c %s /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r')
 GOT=$(stat -c %s "$RECEIVED" 2>/dev/null || echo 0)
 say "received $GOT bytes, sent $EXPECTED bytes"
 # A size match is not enough: compare the bytes themselves.
-WANT_SUM=$(adb shell sha256sum /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r' | cut -d' ' -f1)
 GOT_SUM=$(sha256sum "$RECEIVED" 2>/dev/null | cut -d' ' -f1)
 say "  sent sha256 $WANT_SUM"
 say "  got  sha256 $GOT_SUM"
