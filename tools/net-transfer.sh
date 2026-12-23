@@ -30,7 +30,14 @@ RECEIVED="/tmp/received-from-app.bin"
 
 say() { echo "$@" | tee -a "$OUT"; }
 # Nothing here may wait forever: a streamed install that never returns held one run for fifty minutes.
-adb() { timeout 180 command adb "$@"; }
+# The binary is resolved on every call, because `command` is a shell builtin and cannot be handed to timeout.
+# `type -P` finds the real binary on PATH and ignores any function or alias of the same name, which is the only form timeout
+# can run. If there is no binary, the call runs unbounded rather than not at all.
+adb() {
+  local bin
+  bin="$(type -P adb 2>/dev/null)"
+  if [ -n "$bin" ]; then timeout 180 "$bin" "$@"; else command adb "$@"; fi
+}
 fail() { say "FAILED: $*"; exit 1; }
 
 dump_ui() {
