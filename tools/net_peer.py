@@ -64,7 +64,7 @@ async def answer_offer(offer_text: str, out_path: str, turn: tuple[str, int, str
     config = RTCConfiguration(iceServers=ice_servers(*turn)) if turn is not None else None
     pc = RTCPeerConnection(configuration=config)
 
-    received = {"bytes": 0, "header": None, "done": asyncio.get_event_loop().create_future()}
+    received = {"bytes": 0, "header": None, "msgs": 0, "first": b"", "done": asyncio.get_event_loop().create_future()}
     sink = {"fh": None}
 
     @pc.on("datachannel")
@@ -75,6 +75,9 @@ async def answer_offer(offer_text: str, out_path: str, turn: tuple[str, int, str
         def on_message(message):
             if isinstance(message, str):
                 message = message.encode()
+            received["msgs"] += 1
+            if not received["first"]:
+                received["first"] = message[:24]
             if message[:1] == b"{":
                 try:
                     control = json.loads(message.decode())
@@ -110,6 +113,8 @@ async def answer_offer(offer_text: str, out_path: str, turn: tuple[str, int, str
         return 1
     await pc.close()
     expected = (received["header"] or {}).get("s") or 0
+    print(f"RECEIVED name={(received['header'] or {}).get('n')} declared={expected} written={received['bytes']} "
+          f"messages={received['msgs']} first={received['first'].hex()}", flush=True)
     got = received["bytes"]
     print(f"received {got} of {expected} bytes", flush=True)
     if expected and got != expected:

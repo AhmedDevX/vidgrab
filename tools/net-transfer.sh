@@ -409,8 +409,14 @@ tail -6 /tmp/net-peer.log | tee -a "$OUT"
 
 GOT=$(stat -c %s "$RECEIVED" 2>/dev/null || echo 0)
 say "received $GOT bytes, sent $EXPECTED bytes"
+# A size match is not enough: compare the bytes themselves.
+WANT_SUM=$(adb shell sha256sum /sdcard/Download/send-me.mp4 2>/dev/null | tr -d '\r' | cut -d' ' -f1)
+GOT_SUM=$(sha256sum "$RECEIVED" 2>/dev/null | cut -d' ' -f1)
+say "  sent sha256 $WANT_SUM"
+say "  got  sha256 $GOT_SUM"
 if [ "$GOT" = "0" ]; then fail "nothing arrived"; fi
 if [ "$EXPECTED" != "$GOT" ]; then fail "size mismatch: $GOT of $EXPECTED"; fi
+if [ -n "$WANT_SUM" ] && [ "$WANT_SUM" != "$GOT_SUM" ]; then fail "the bytes differ even though the sizes match"; fi
 
 say "OK: the app sent $GOT bytes through coturn to the peer on the runner"
 exit 0
