@@ -382,17 +382,25 @@ class FeedView(
                 FeedSource.saveCache(ctx, "pmusic", j.toString()); sections = sec
             }
             else -> {
+                // Two separate requests, so they are read at the same time (before: one after the other), the same shape
+                // as the Music tab's two reads below. The channel list's own failure still wins the reason shown, as it
+                // did when the two reads ran in order.
+                var chanErr: Exception? = null
+                val chanJob = Thread {
+                    try {
+                        val j = Innertube.browse(false, "FEchannels")
+                        val c = Innertube.channels(j)
+                        if (c.isNotEmpty()) { FeedSource.saveCache(ctx, "psubc", j.toString()); chans = c; scope.launch { if (rows.none { it is Row.Video }) show() } }
+                    } catch (e: Exception) { chanErr = e }
+                }.apply { isDaemon = true; name = "feed-channels"; start() }
                 var err: Exception? = null
-                try {
-                    val j = Innertube.browse(false, "FEchannels")
-                    val c = Innertube.channels(j)
-                    if (c.isNotEmpty()) { FeedSource.saveCache(ctx, "psubc", j.toString()); chans = c; scope.launch { if (rows.none { it is Row.Video }) show() } }
-                } catch (e: Exception) { err = e }
                 try {
                     val j = Innertube.browse(false, "FEsubscriptions")
                     val l = Innertube.videos(j)
                     if (l.isNotEmpty()) { FeedSource.saveCache(ctx, "psubv", j.toString()); videos = l }
-                } catch (e: Exception) { if (err == null) err = e }
+                } catch (e: Exception) { err = e }
+                try { chanJob.join() } catch (_: InterruptedException) {}
+                chanErr?.let { err = it }
                 if (chans.isEmpty() && videos.isEmpty()) throw err ?: IllegalStateException(ctx.getString(R.string.feed_reason_empty))
             }
         }
