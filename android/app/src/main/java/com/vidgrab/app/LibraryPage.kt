@@ -59,6 +59,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var shownNow: List<LibItem> = emptyList()
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** True from the moment a read of the folder starts until its list reaches the screen. Only the very first read
+     *  shows anything for it (placeholder rows); a later read keeps the list already on screen. */
+    private var loading = true
+
+    /** The redraw the search box schedules for itself, so a burst of keys redraws once, not once per key. */
+    private val searchRender = Runnable { render() }
+
     // Downloads tab: the Running/Completed split. Running lists each active download with its own
     // percent, bar and speed line; Completed is the file list. The hub (Player tab) keeps the plain list.
     private class RunRow(val box: View, val pct: TextView, val detail: TextView, val bar: GlowProgress, val stateIcon: ImageView, val thumb: ImageView, val stateLabel: TextView? = null) {
@@ -761,7 +768,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
             addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(e: Editable?) { query = e?.toString().orEmpty().trim(); render() }
+                override fun afterTextChanged(e: Editable?) {
+                    query = e?.toString().orEmpty().trim()
+                    // One redraw shortly after the last key: a redraw rebuilds the visible rows and recounts the chips,
+                    // and on a long list that is more work than a keystroke is worth.
+                    ui.removeCallbacks(searchRender)
+                    ui.postDelayed(searchRender, 180)
+                }
                 override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
                 override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             })
@@ -1024,7 +1037,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     /** For tests and previews. */
-    fun setItems(list: List<LibItem>) { items = list; render() }
+    fun setItems(list: List<LibItem>) { items = list; loading = false; render() }
 
     private var refreshGen = 0
 
@@ -1060,12 +1073,18 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     fun refresh() {
         if (!hub && root.isShown) applySeg()
         val gen = ++refreshGen
+        loading = true
         Thread {
             val its = try { query(context, withDevice = hub) } catch (_: Exception) { emptyList() }
             val tr = if (hub) emptyList() else try { query(context, trash = true) } catch (_: Exception) { emptyList() }
+            // Housekeeping moved out of the redraw: the note store, and the listing of the folder picked in Settings
+            // for leftover .part copies. Both are disk work and both used to run on the main thread on every redraw,
+            // so they run here once, on this thread, before the list is handed to the screen.
+            try { FileNotes.prune(context, (its + tr).map { it.name }.toSet()) } catch (_: Throwable) {}
+            if (!hub) try { CopyFile.cleanPartials(context) } catch (_: Throwable) {}
             ui.post {
                 if (gen != refreshGen) return@post
-                items = its; trashItems = tr
+                items = its; trashItems = tr; loading = false
                 if (root.isShown) render()
             }
         }.start()
@@ -1353,19 +1372,46 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val sub = MaterialColors.getColor(context,
             com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
         if (hub) { renderHub(dp, sub, primary); return }
+        // Nothing on screen yet and the folder has not answered: the page shows the shape of a list, not the "no files"
+        // line that used to sit there until the query came back.
+        val firstLoad = loading && items.isEmpty()
+        // One walk over the files feeds every count on this page and both "still exists" sets. Each of these used to
+        // be its own full pass (five of them), and they ran again on every redraw - including every keystroke in the
+        // search box.
+        val favSet = Favs.all(context)
+        var cVideo = 0; var cAudio = 0; var cImage = 0; var cOther = 0; var cShort = 0; var cFav = 0
+        val existing = HashSet<String>((items.size + trashItems.size) * 2 + 8)
+        val alive = HashSet<String>((items.size + trashItems.size) * 2 + 8)
+        for (item in items) {
+            when (item.kind) {
+                FileKind.VIDEO -> { cVideo++; if (VideoMeta.peek(context, item)) cShort++ }
+                FileKind.AUDIO -> cAudio++
+                FileKind.IMAGE -> cImage++
+                else -> cOther++
+            }
+            val u = item.uri.toString()
+            existing.add(u)
+            if (u in favSet) cFav++
+            alive.add(keyOf(item))
+        }
+        for (item in trashItems) {
+            existing.add(item.uri.toString()); alive.add(keyOf(item))
+        }
         chips.forEach { (b, k) ->
-            val n = filter(items, k).size
             val base = context.getString(when (k) {
                 null -> R.string.lib_all; FileKind.VIDEO -> R.string.lib_video
                 FileKind.AUDIO -> R.string.lib_audio; FileKind.IMAGE -> R.string.lib_images
                 FileKind.OTHER -> R.string.lib_other })
-            b.text = "$base $n"
+            val n = when (k) {
+                null -> items.size; FileKind.VIDEO -> cVideo
+                FileKind.AUDIO -> cAudio; FileKind.IMAGE -> cImage; else -> cOther
+            }
+            b.text = if (firstLoad) base else "$base $n"
             styleChip(b, k == filter && !inPlaylists, dp)
         }
-        shortBtn.text = context.getString(R.string.lib_shorts) + " " + items.count { it.kind == FileKind.VIDEO && VideoMeta.peek(context, it) }
+        shortBtn.text = context.getString(R.string.lib_shorts) + " " + cShort
         styleChip(shortBtn, shortsOnly && !inPlaylists, dp)
-        val favSet = Favs.all(context)
-        favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + items.count { it.uri.toString() in favSet }
+        favBtn.text = "\u2605 " + context.getString(R.string.lib_favorites) + " " + cFav
         styleSpecial(favBtn, favOnly && !inPlaylists, dp, 0xFFE0A84A.toInt())
         plBtn.text = context.getString(R.string.lib_playlists) + " " + Playlists.count(context)
         styleSpecial(plBtn, inPlaylists, dp, 0xFF58B8AC.toInt())
@@ -1382,8 +1428,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         trashBtn.text = if (showTrash) context.getString(R.string.lib_back)
             else context.getString(R.string.lib_trash) + " " + trashItems.size
         styleSpecial(trashBtn, showTrash, dp, 0xFFD9695C.toInt())
-        // Forget selected files that no longer exist (deleted or moved).
-        val existing = (items + trashItems).map { it.uri.toString() }.toSet()
+        // Forget selected files that no longer exist (deleted or moved). The set comes from the single pass above.
         selected.retainAll(existing)
         selBar.visibility = if (selecting) View.VISIBLE else View.GONE
         updateSelCount()
@@ -1402,27 +1447,33 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 Thread { vids.forEach { VideoMeta.get(context, it) }; ui.post { shortsLoading = false; render() } }.start()
             }
         }
-        val source = if (showTrash) trashItems else filter(items, filter)
-            .filter { !favOnly || it.uri.toString() in favs }
-            .filter { !shortsOnly || (it.kind == FileKind.VIDEO && VideoMeta.peek(context, it)) }
+        // One pass instead of four: the type filter, favourites, shorts, the search word and the hidden keys are all
+        // decided in a single walk over the files.
+        val source = (if (showTrash) trashItems else items).filter { item ->
+            (showTrash || filter == null || item.kind == filter) &&
+                (showTrash || !favOnly || item.uri.toString() in favs) &&
+                (showTrash || !shortsOnly || (item.kind == FileKind.VIDEO && VideoMeta.peek(context, item)))
+        }
         // Keys whose file is gone are dropped here, so a hidden entry can never outlive its file.
         if (hiddenKeys.isNotEmpty()) {
-            val alive = (items + trashItems).map { keyOf(it) }.toSet()
             if (hiddenKeys.retainAll(alive)) saveHidden()
         }
-        // The same pass drops notes whose file is gone, so the note store cannot grow stale either.
-        FileNotes.prune(context, (items + trashItems).map { it.name }.toSet())
-        if (!showTrash) CopyFile.cleanPartials(context)
-        val shown = sorted(source.filter {
-            query.isEmpty() || it.name.contains(query, ignoreCase = true) }, sort, sortRev)
-            .filter { keyOf(it) !in hiddenKeys }
+        // FileNotes.prune and CopyFile.cleanPartials used to run here, on the main thread, on every redraw: one walks
+        // the note store, the other lists the folder picked in Settings through the system document provider. They are
+        // disk housekeeping, so they run once per read now, on the reading thread (see refresh()).
+        val word = query
+        val shown = sorted(source.filter { item ->
+            (word.isEmpty() || item.name.contains(word, ignoreCase = true)) && keyOf(item) !in hiddenKeys
+        }, sort, sortRev)
         shownNow = shown
         list.removeAllViews()
         // Downloads that failed or were cancelled stay at the top of this same list, with their reason and a Retry.
         if (!showTrash && query.isEmpty()) for (r in EndedJobs.problems()) list.addView(problemRow(r, dp),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (8 * dp).toInt() })
         empty.text = context.getString(if (showTrash) R.string.lib_trash_empty else if (favOnly) R.string.lib_fav_empty else if (shortsOnly) R.string.lib_shorts_empty else R.string.lib_empty)
-        empty.visibility = if (shown.isEmpty() && ProgressBus.items.value.isEmpty()) View.VISIBLE else View.GONE
+        empty.visibility = if (!firstLoad && shown.isEmpty() && ProgressBus.items.value.isEmpty()) View.VISIBLE else View.GONE
+        // First read still running: placeholder rows instead of an empty page. Everything below would draw nothing.
+        if (firstLoad && !showTrash) { addSkeletonRows(dp); return }
         if (sort == Sort.TOPIC && !showTrash) { renderTopics(shown, dp, sub, primary); return }
         if ((sort == Sort.ARTIST || sort == Sort.ALBUM) && !showTrash) { renderGrouped(shown, dp, sub, primary); return }
         // Rows are added a screenful at a time and more as the list is scrolled, so hundreds of files do not all build at once.
@@ -2277,8 +2328,30 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var pendDp = 1f
     private var pendSub = 0
 
-    /** Builds the first rows now and the rest as the list is scrolled near its end, so a library of
-     *  hundreds or thousands of files opens at once instead of building every row first. */
+    /** The shape of a list while the first read of the folder is still running, so the page is not one blank line that
+     *  says "no files" and then fills in. Plain theme-coloured blocks: no text, nothing to mis-measure in any theme. */
+    private fun addSkeletonRows(dp: Float) {
+        val fill = context.getColor(R.color.card_fill)
+        fun block(w: Int, h: Int, end: Int = 0, top: Int = 0): View = View(context).apply {
+            background = GradientDrawable().apply { cornerRadius = 9 * dp; setColor(fill) }
+            layoutParams = LinearLayout.LayoutParams(w, h).apply { marginEnd = end; topMargin = top }
+        }
+        val perRow = (96 * dp).toInt().coerceAtLeast(1)
+        val rows = (context.resources.displayMetrics.heightPixels / perRow).coerceIn(3, 6)
+        for (i in 0 until rows) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+                addView(block((64 * dp).toInt(), (64 * dp).toInt(), (14 * dp).toInt()))
+                val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(block((170 * dp).toInt(), (12 * dp).toInt()))
+                col.addView(block((110 * dp).toInt(), (10 * dp).toInt(), 0, (8 * dp).toInt()))
+                addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
     private fun addRowsChunked(files: List<LibItem>, dp: Float, sub: Int, grid: Boolean = false, flat: Boolean = false) {
         pendFiles = files; pendIdx = 0; pendDp = dp; pendSub = sub; pendGrid = grid; pendFlat = flat
         addMoreRows(if (grid) 12 else 16)
