@@ -208,6 +208,10 @@ jobs:
             # tag collapsed to 2, which made each release look like the same build.
             NAME="${GITHUB_REF_NAME#v}"
             IFS=. read -r VMAJOR VMINOR VPATCH _ <<< "$NAME"
+            # A test tag keeps its suffix in the patch field: "v1.6.52-test" reads VPATCH as "52-test". The digit
+            # checks below then threw the whole patch away and every -test tag collapsed to versionCode 10600, so a
+            # phone refused the new build as a downgrade (1.6.51 is 10651). Strip the suffix before the checks.
+            VMAJOR="${VMAJOR%%[!0-9]*}"; VMINOR="${VMINOR%%[!0-9]*}"; VPATCH="${VPATCH%%[!0-9]*}"
             case "$VMAJOR" in ''|*[!0-9]*) VMAJOR=0 ;; esac
             case "$VMINOR" in ''|*[!0-9]*) VMINOR=0 ;; esac
             case "$VPATCH" in ''|*[!0-9]*) VPATCH=0 ;; esac
