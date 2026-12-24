@@ -366,35 +366,36 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            Built automatically from tag ${{ github.ref_name }}.
+            WAGHA 1.6.52-test
 
-            What is in this build:
-            - Reading a link is now bounded. The read that this screen runs with yt-dlp used its own defaults: a
-              20 second socket wait, ten retries and three extractor retries. One connection that stalls, which is
-              what a phone network does, held "Fetching info..." for the better part of a minute, and when the fast
-              player read had not answered the screen then read the whole link a second time with the other player
-              client, so the wait happened twice. The read now stops a stalled request at 10 seconds and retries
-              twice: measured on the same endpoint and the same yt-dlp, one stalled request went from 20.6 seconds
-              to 10.6 seconds, and a normal YouTube read is unchanged at about a second.
-            - The fast player read is no longer thrown away. The numbers it returns used to be dropped if they
-              arrived after five seconds, so on a connection where the player answers in six or seven seconds the
-              quality sheet waited for the whole yt-dlp extraction instead. The five seconds still decide who fills
-              the list, but an answer that lands just after them is used when the yt-dlp read has not filled it yet.
-              Nothing is rewritten under your hand: the list and the sheet still come from exactly one of the two
-              reads.
-            - That player read is bounded as a whole now: ten seconds, then it gives up and lets yt-dlp finish. The
-              visitor fetch it does when YouTube asks it to sign in is four seconds instead of eight, and the one
-              byte check on the stream link is four instead of six.
-            - A second tap on Fetch for the link that is already being read no longer starts a second extraction.
-              Two Python processes on one connection are slower than one, and the screen was already reading.
+            Speed only. Nothing about downloading, saving, or the files already on your phone has changed.
+
+            What was slow, and what changed:
+            - The Downloads page redrew itself on every keystroke in its search box. It now redraws once, 180 ms
+              after you stop typing. A redraw used to walk the whole file list fourteen times to count and filter it;
+              it now walks it three times.
+            - Each of those redraws also did two disk operations on the UI thread: a pass over the saved file notes,
+              and a listing of the folder picked in Settings (through the system file provider) to clear leftover
+              .part copies. Both now run once per folder read, on the thread that already reads the folder.
+            - Opening the Downloads page no longer says "no files yet" for a moment while the folder is still being
+              read: it shows the shape of the list and fills it in.
+            - The Subscriptions tab read its two lists one after the other (channels, then videos). It now reads them
+              at the same time, the way the Music tab already does.
 
             What to check on the phone:
-            - paste or share a link on a slow connection: does the quality list arrive in seconds instead of after a
-              long "Fetching info...";
-            - tap Fetch twice on the same link: it should not start over;
-            - a link from a site other than YouTube: does it still read and download;
-            - from the earlier builds: the small update sheet and its size line, a real Facebook download name, and
-              two videos that shorten to the same name.
+            - type in the search box on the Downloads page when you have a lot of files: does the list keep up with
+              the typing;
+            - open the Downloads page: does it show the list shape instead of a "no files" flash;
+            - the Subscriptions tab, signed in: does it open in about half the time;
+            - a download is untouched: paste a link, the details, the quality sheet, the progress, and the finished
+              file should behave exactly as before.
+
+            What is not proved here: the numbers above are counts of work and thread changes, not stopwatch timings
+            from your phone. The Subscriptions change is the same code shape the Music tab already ships, and I could
+            not run a signed-in feed from here.
+          # A -test tag is a prerelease: the app's own updater reads /releases/latest, which skips
+          # prereleases, so a test build is never offered to everyone as an update.
+          prerelease: ${{ contains(github.ref_name, '-test') }}
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip
