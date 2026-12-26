@@ -124,10 +124,16 @@ object FastDl {
         budget: Budget? = null, onSlice: (Int, Long) -> Unit = { _, _ -> }, startDelayMs: Long = 0,
         stats: Stats? = null, onRetry: (String, Long, Int) -> Unit = { _, _, _ -> },
         mode: Mode = Mode.RANGED_HEADER, onStall: () -> Unit = {},
+        /** The most connections this transfer may grow to. Equal to [workers] means a fixed pool. */
+        maxWorkers: Int = workers,
+        /** Called about every 1.5 s with one line about the pool: how many connections, what the whole transfer moved
+         *  and what each connection got. This is what a log needs to say where a ceiling came from. */
+        onRate: (String) -> Unit = {},
     ): File {
         val total = part.size
         val single = mode == Mode.SINGLE_PLAIN || mode == Mode.SINGLE_FRESH
         val w = if (single) 1 else workers.coerceIn(1, 16)
+        val wMax = if (single) 1 else maxWorkers.coerceIn(w, 32)
         val limiter = budget
         // Set when one slice is refused for good (403) or gives up: the rest stop too, instead of adding more
         // requests to a site that is already refusing them.
@@ -186,12 +192,29 @@ object FastDl {
         out.delete()
         val raf = java.io.RandomAccessFile(out, "rw").apply { setLength(total) }
         val ch = raf.channel
-        val threads = (0 until w).map { k ->
+        // ---- the pool grows while the transfer runs ---------------------------------
+        // A phone address gets a per-connection allowance from the host, so the total is roughly the number of
+        // connections times what each one is allowed. His 1.6.52 log: 238 MB at 2.8 MB/s over 12 connections, while
+        // one of those connections alone reached 3.2 MB/s (4 MB in 1.3 s). The line was never the limit, the pool was.
+        // So the pool starts at the count that is known to be answered and grows while growing still pays: it adds
+        // half again, waits one window, and grows again only when that window is at least 12% faster than the one
+        // before. A step that buys nothing means the line is the limit, and the pool stays where it is.
+        val cap = if (single) 1 else minOf(wMax, slices)
+        val poolLock = Any()
+        var spawned = 0
+        var level = 0
+        val live = java.util.concurrent.atomic.AtomicInteger(0)
+        val noGrowth = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun spawn() {
+            val k = synchronized(poolLock) { spawned++ }
+            live.incrementAndGet()
             Thread {
-                // Connections open one after another, not all in the same instant: a burst of range requests from one
-                // address is what gets a 429, and every attempt after it is refused too.
-                val delay = startDelayMs + minOf(k, 8) * 300L
-                if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
+                try {
+                    // Connections open one after another, not all in the same instant: a burst of range requests from
+                    // one address is what gets a 429, and every attempt after it is refused too. A connection the pool
+                    // adds later goes out at once, because the earlier ones have already shown the address is served.
+                    val delay = startDelayMs + if (k < 8) k * 300L else 0L
+                    if (delay > 0) try { Thread.sleep(delay) } catch (_: InterruptedException) { return@Thread }
                 while (!stop.get() && !cancelled()) {
                     val at = claim.getAndAdd(slice)
                     if (at >= total) return@Thread
@@ -213,6 +236,9 @@ object FastDl {
                                 bad.compareAndSet(null, t)
                                 return@Thread
                             }
+                            // A refusal of this address means more connections is the wrong way to go.
+                            val m = (t.message ?: "").lowercase()
+                            if (m.contains("403") || m.contains("429") || m.contains("refused")) noGrowth.set(true)
                             onRetry(t.message ?: t.toString(), 800L, attempt)
                             try { Thread.sleep(800) } catch (_: InterruptedException) { return@Thread }
                         }
@@ -230,8 +256,46 @@ object FastDl {
                     }
                     onSlice((at / slice).toInt(), System.currentTimeMillis() - t0)
                 }
+                } finally { live.decrementAndGet() }
             }.apply { isDaemon = true; name = "fastdl-$k"; start() }
         }
+        level = cap
+        repeat(cap) { spawn() }
+        val grow = Thread {
+            var lastAt = System.currentTimeMillis()
+            var lastCovered = 0L
+            var atLastGrow = 0.0
+            var grew = false
+            val fmt = java.util.Locale.US
+            while (!stop.get() && !cancelled()) {
+                try { Thread.sleep(1500) } catch (_: InterruptedException) { return@Thread }
+                val now = System.currentTimeMillis()
+                val cov = covered.get()
+                val dt = (now - lastAt).coerceAtLeast(200)
+                val agg = (cov - lastCovered) * 1000.0 / dt
+                lastAt = now
+                lastCovered = cov
+                if (cov >= total) return@Thread
+                onRate(String.format(fmt, "rate conns=%d agg=%.2fMB/s per=%.2fMB/s got=%dMB",
+                    level, agg / 1e6, agg / 1e6 / level.coerceAtLeast(1), cov / 1_000_000))
+                if (noGrowth.get() || level >= cap) continue
+                if (grew && agg < atLastGrow * 1.12) {
+                    noGrowth.set(true)
+                    onRate(String.format(fmt, "growth stopped at %d connections: %d more bought %.2fMB/s, under 12%%",
+                        level, level / 3, agg / 1e6))
+                    continue
+                }
+                // Not worth a new connection when the file is nearly done: it would land after the last slice.
+                if (cov + (agg * 2).toLong() >= total) continue
+                val add = maxOf(2, level / 2).coerceAtMost(cap - level)
+                if (add <= 0) continue
+                repeat(add) { spawn() }
+                level += add
+                grew = true
+                atLastGrow = agg
+                onRate(String.format(fmt, "grow to %d connections at %.2fMB/s", level, agg / 1e6))
+            }
+        }.apply { isDaemon = true; name = "fastdl-grow"; start() }
         // Their stall rule: nothing moved for 20 s is not a slow connection, it is the wrong way of asking, so the
         // transfer stops and the caller moves one step down the ladder instead of waiting it out.
         val watch = Thread {
@@ -249,7 +313,9 @@ object FastDl {
                 }
             }
         }.apply { isDaemon = true; name = "fastdl-stall"; start() }
-        threads.forEach { try { it.join() } catch (_: InterruptedException) {} }
+        // Waits for every connection, including the ones the grower adds while it runs.
+        while (live.get() > 0) { try { Thread.sleep(50) } catch (_: InterruptedException) {} }
+        grow.interrupt()
         watch.interrupt()
         try { raf.close() } catch (_: Throwable) {}
         if (cancelled()) {
@@ -341,6 +407,11 @@ object FastDl {
             }
             if (from > 0 && skip > 0) throw Fail("short slice at $from")
         } finally {
+            // The connection's own lifetime, not the age of the job: the timing file divided each connection's bytes
+            // by the time from its open to the end of the whole download, so a 4 MB slice that took 2 s at the start
+            // read as 0.05 MB/s and the slowest-looking connection was simply the one that opened first. Every
+            // per-connection number in his 1.6.52 log was that artefact; the slice marks were the only real ones.
+            stats?.close(cid)
             try { c?.disconnect() } catch (_: Throwable) {}
         }
     }
@@ -485,6 +556,90 @@ object FastDl {
     /** Where a file's own track really ends, read without copying anything. A file whose samples stop well before its
      *  declared duration was truncated in transit; a file whose samples reach the end lost them in the merge. The two
      *  look identical from the saved file and need opposite fixes, so this is written before the merge starts. */
+    /** Decodes the first samples of both tracks of a finished file and returns "" when both produce output, or the
+     *  reason when one does not.
+     *
+     *  Why this exists: a merged file can have every count right and still open to sound only. His 1.6.52 build did
+     *  exactly that on every video, and no table check caught it because the tables were fine. A decoder is the only
+     *  reader that answers the question a player asks, so the answer is taken from one before the file is kept.
+     *  A codec this phone cannot create at all is not evidence of a broken file, so it is reported as unknown, not as
+     *  a failure. */
+    fun decodeCheck(file: File, samples: Int = 6): String {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            var v = -1
+            var a = -1
+            for (i in 0 until ex.trackCount) {
+                val m = try { ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) } catch (_: Throwable) { null } ?: ""
+                if (m.startsWith("video/") && v < 0) v = i
+                if (m.startsWith("audio/") && a < 0) a = i
+            }
+            if (v < 0) return "no video track"
+            if (a < 0) return "no audio track"
+            val vr = decodeTrack(ex, v, samples, true)
+            if (vr != null) return "video: " + vr
+            val ar = decodeTrack(ex, a, samples, false)
+            if (ar != null) return "audio: " + ar
+            return ""
+        } catch (t: Throwable) {
+            return t.message ?: t.toString()
+        } finally {
+            try { ex.release() } catch (_: Throwable) {}
+        }
+    }
+
+    /** Null when the track decoded at least one frame, or the reason it did not. A track whose format this phone has
+     *  no decoder for returns null: that says nothing about the file. */
+    private fun decodeTrack(ex: MediaExtractor, index: Int, samples: Int, wantFrame: Boolean): String? {
+        val fmt = try { ex.getTrackFormat(index) } catch (_: Throwable) { return "no format" }
+        val mime = try { fmt.getString(android.media.MediaFormat.KEY_MIME) } catch (_: Throwable) { null } ?: return "no mime"
+        var codec: MediaCodec? = null
+        return try {
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(fmt, null, null, 0)
+            codec.start()
+            ex.selectTrack(index)
+            val info = MediaCodec.BufferInfo()
+            var fed = 0
+            var out = 0
+            var frames = 0
+            var eos = false
+            val deadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < deadline && (out == 0 || (wantFrame && frames == 0))) {
+                if (fed < samples && !eos) {
+                    val inIdx = codec.dequeueInputBuffer(10_000)
+                    if (inIdx >= 0) {
+                        val buf = codec.getInputBuffer(inIdx)
+                        val n = if (buf == null) -1 else ex.readSampleData(buf, 0)
+                        if (n < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            eos = true
+                        } else {
+                            codec.queueInputBuffer(inIdx, 0, n, ex.sampleTime, 0)
+                            ex.advance()
+                            fed++
+                        }
+                    }
+                }
+                val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                if (outIdx >= 0) {
+                    out++
+                    if (info.size > 0) frames++
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+            if (out == 0) "no output from the decoder" else if (wantFrame && frames == 0) "decoded nothing with a picture in it" else null
+        } catch (t: Throwable) {
+            val m = (t.message ?: t.toString())
+            if (m.contains("Failed to initialize", true) || m.contains("no decoder", true)) null else m.take(120)
+        } finally {
+            try { codec?.stop() } catch (_: Throwable) {}
+            try { codec?.release() } catch (_: Throwable) {}
+        }
+    }
+
     fun trackEnd(file: File, prefix: String = ""): String = try {
         val ex = MediaExtractor()
         try {

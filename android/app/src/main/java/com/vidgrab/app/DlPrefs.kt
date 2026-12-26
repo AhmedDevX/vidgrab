@@ -51,9 +51,16 @@ object DlPrefs {
      *  way, and this is kept for a network that slows a single connection down. */
     fun fastDl(c: Context): Boolean = p(c).getBoolean("fast_dl", true)
 
-    /** How many range connections the fast downloader opens for the video stream. "fast_conns", 8 by default. */
-    fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 12).coerceIn(2, 16)
+    /** How many range connections the fast downloader opens for the video stream before it starts measuring.
+     *  "fast_conns", 8 by default: the count his own logs show being answered. */
+    fun fastConns(c: Context): Int = p(c).getInt("fast_conns", 8).coerceIn(2, 16)
     fun setFastConns(c: Context, n: Int) { p(c).edit().putInt("fast_conns", n.coerceIn(2, 16)).apply() }
+
+    /** The most connections the fast downloader may grow to for the video stream. "fast_max_conns", 24 by default:
+     *  a phone address is throttled per connection, so the total is roughly the count times each one's allowance,
+     *  and 24 is where his 2.8 MB/s over 12 connections would reach about 5.6 MB/s. The pool only grows while a
+     *  growth step is still buying speed, so a slower line simply stops at a lower count. */
+    fun fastMaxConns(c: Context): Int = p(c).getInt("fast_max_conns", 24).coerceIn(2, 32)
 
     /** The smallest range the fast downloader asks for. The file is split between the connections, so this only
      *  keeps the number of requests down on a big file. "fast_chunk", "4M" by default. */

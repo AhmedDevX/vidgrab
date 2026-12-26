@@ -1402,7 +1402,8 @@ class DownloadService : Service() {
         // A ceiling, not the whole budget: sixteen connections from one phone address is what a host answers with
         // 429/403, and a refused range stops every other slice with it. Eight still saturates a 32 Mbps line (measured
         // at 4 MB/s aggregate) and leaves the limited fallback room to work when a host starts refusing.
-        val conns = DlPrefs.fastConns(this).coerceAtMost(8)
+        val conns = DlPrefs.fastConns(this)
+        val maxConns = DlPrefs.fastMaxConns(this)
         val chunk = FastDl.chunkBytes(DlPrefs.fastChunk(this))
         val dir = File(tmpDir, "fast").apply { mkdirs() }
         val done = java.util.concurrent.atomic.AtomicLong(0)
@@ -1438,10 +1439,11 @@ class DownloadService : Service() {
         val af = File(dir, "a." + chosen.audio.ext.ifBlank { "m4a" })
         val fail = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val t1 = Thread { try {
-            FastDl.fetch(chosen.video, vf, conns, chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, stats = stats, onRetry = retry)
+            FastDl.fetch(chosen.video, vf, conns, chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, stats = stats, onRetry = retry, maxWorkers = if (budget != null) conns else maxConns)
         } catch (t: Throwable) { fail.compareAndSet(null, t) } }
         val t2 = Thread { try {
-            FastDl.fetch(chosen.audio, af, (conns / 2).coerceIn(2, conns), chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, startDelayMs = 200, stats = stats, onRetry = retry)
+            FastDl.fetch(chosen.audio, af, (conns / 2).coerceIn(2, conns), chunk, onBytes, gate = gate, cancelled = cancelled, budget = budget, startDelayMs = 200, stats = stats, onRetry = retry,
+                maxWorkers = if (budget != null) conns else (maxConns / 2).coerceIn(2, maxConns))
         } catch (t: Throwable) { fail.compareAndSet(null, t) } }
         t1.start(); t2.start()
         try { t1.join(); t2.join() } catch (_: InterruptedException) {}
@@ -1496,7 +1498,8 @@ class DownloadService : Service() {
         // The same ceiling the extractor path has: sixteen connections from one phone address is what a host answers
         // with 403, and his 1.6.44 log shows the cost of asking anyway (6 video and 4 audio connections, only two of
         // which ever moved a byte).
-        val conns = DlPrefs.fastConns(this).coerceAtMost(8)
+        val conns = DlPrefs.fastConns(this)
+        val maxConns = DlPrefs.fastMaxConns(this)
         val chunkName = DlPrefs.fastChunk(this)
         val chunk = FastDl.chunkBytes(chunkName)
         val aConns = (conns / 2).coerceIn(2, conns)
@@ -1504,7 +1507,7 @@ class DownloadService : Service() {
         // before a byte moved (his 1.6.30 log: 3.5 s, and the video probe came back failed, so it changed no
         // decision), and the same judgement is made for real by the first slices and by the ladder below. The rate of
         // every connection is still written to the timing file by the stats, so the evidence is not lost.
-        DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns chunk=$chunkName")
+        DlTiming.mark(job, "fastdl start v=${v.itag}@${v.height}p ${v.size}B a=${a.itag} ${a.size}B conns=$conns+$aConns max=$maxConns+${(maxConns / 2).coerceIn(2, maxConns)} chunk=$chunkName")
         if (info.progNote.isNotEmpty()) DlTiming.mark(job, "fastdl single-file streams offered: " + info.progNote)
         // Which host served the streams and whether the URL carries the throttling parameter YouTube adds (n). A
         // connection whose n is missing or not solved is what makes a single range crawl. No token or value is written.
@@ -1581,6 +1584,13 @@ class DownloadService : Service() {
         var rungs = 0
         // Counted down by the first video slice, waited on by the audio pool.
         val vFirstSlice = java.util.concurrent.CountDownLatch(1)
+        // The rate line every 1.5 s is a lot of lines for a 45-line head: one in eight is kept, plus every decision
+        // the pool makes (a growth step and the stop), which is the part that says where a ceiling came from.
+        val rateTick = java.util.concurrent.atomic.AtomicInteger(0)
+        val rateLine: (String, String) -> Unit = { tag, m ->
+            val n = rateTick.incrementAndGet()
+            if (m.startsWith("grow") || m.contains("growth stopped") || n % 8 == 0) DlTiming.mark(job, "fastdl $tag $m")
+        }
         fun attempt(mode: FastDl.Mode): Throwable? {
             failure.set(null)
             // A rung starts the file again: the partial files are deleted before the next attempt, so the count and
@@ -1596,7 +1606,9 @@ class DownloadService : Service() {
                     FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
                         vFirstSlice.countDown()
                         if (i % 10 == 0) DlTiming.mark(job, "fastdl v slice$i ms=$ms")
-                    }, stats = vStats, onRetry = onRetry, mode = mode)
+                    }, stats = vStats, onRetry = onRetry, mode = mode,
+                        maxWorkers = if (budget != null) conns else maxConns,
+                        onRate = { m -> rateLine("v", m) })
                 } catch (t: Throwable) {
                     failure.compareAndSet(null, t)
                 }
@@ -1610,7 +1622,9 @@ class DownloadService : Service() {
                 try {
                     FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
                         if (i % 10 == 0) DlTiming.mark(job, "fastdl a slice$i ms=$ms")
-                    }, stats = aStats, onRetry = onRetry, mode = mode)
+                    }, stats = aStats, onRetry = onRetry, mode = mode,
+                        maxWorkers = if (budget != null) aConns else (maxConns / 2).coerceIn(2, maxConns),
+                        onRate = { m -> rateLine("a", m) })
                 } catch (t: Throwable) {
                     failure.compareAndSet(null, t)
                 }
@@ -1714,10 +1728,19 @@ class DownloadService : Service() {
                     (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared (using the platform merge)")
                 try { out.delete() } catch (_: Throwable) {}
             } else {
+                // A merged file whose tables add up can still open to sound only: that is what 1.6.52 shipped. So the
+                // first samples of each track are actually decoded before the file is kept, and a file that will not
+                // show a picture goes to the platform merge instead of to the Downloads folder.
+                val undecodable = FastDl.decodeCheck(out)
+                if (undecodable.isNotEmpty()) {
+                    DlTiming.mark(job, "fastdl remux would not decode (" + undecodable.take(120) + "): using the platform merge")
+                    try { out.delete() } catch (_: Throwable) {}
+                } else {
                 ok = true
                 DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
                     " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
                     " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes)
+                }
             }
         } catch (e: Throwable) {
             DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(120) + " (using the platform merge)")
@@ -1965,9 +1988,22 @@ class DownloadService : Service() {
     /** The tallest picture this link is known to have, from a read that is still fresh. 0 when nothing says. */
     private fun bestKnownHeight(url: String): Int = try { YtFast.cached(url)?.topHeight ?: 0 } catch (_: Throwable) { 0 }
 
+    /** Length and picture size straight from the finished file, so the media index is told instead of guessing. */
+    private fun mediaMeta(file: File): LongArray {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(file.absolutePath)
+            val d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            longArrayOf(d, w.toLong(), h.toLong())
+        } catch (_: Throwable) { longArrayOf(0L, 0L, 0L) } finally { try { r.release() } catch (_: Throwable) {} }
+    }
+
     private fun copyToDownloads(file: File): String {
         val name = FileNames.limit(file.name)
-        val out = SaveTarget.open(this, name, guessMime(name))
+        val meta = mediaMeta(file)
+        val out = SaveTarget.open(this, name, guessMime(name)).meta(meta[0], meta[1].toInt(), meta[2].toInt())
         try {
             // A megabyte at a time through a buffered stream: the destination is a ContentResolver stream over the media
             // store, and Kotlin's default copyTo writes 8 KB at a time, which is about 52,800 writes for a 412 MB file.

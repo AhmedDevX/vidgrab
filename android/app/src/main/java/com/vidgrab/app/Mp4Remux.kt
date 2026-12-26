@@ -255,9 +255,19 @@ object Mp4Remux {
     }
 
     /** A trak rebuilt for the output: chunk offsets moved to where the payload landed, and, for a fragmented input,
-     *  a whole sample table built from the fragment runs. */
-    private fun rebuildTrak(inp: Input): ByteArray {
+     *  a whole sample table built from the fragment runs.
+     *
+     *  Two fields are set here that the inputs cannot supply, and both were wrong in 1.6.52:
+     *  - the track ID. Each input is a one-track file, so both carry track_ID 1, and the merged file had two tracks
+     *    with the same ID. Android's player keys its audio and video sources by that number, so the second track
+     *    overwrote the first: the file played sound and showed no picture while ffmpeg read it as perfect.
+     *  - the track duration. A fragmented DASH stream keeps 0 in tkhd (the fragments carry the real timing), and the
+     *    merge never wrote it, so the finished file declared a track of length zero next to a movie of 87 minutes.
+     *  A player that reads tkhd for its timeline got a nonsense length from it.
+     */
+    private fun rebuildTrak(inp: Input, newTrackId: Long, movieScale: Long): ByteArray {
         val samples = inp.samples
+        val newMdia: ByteArray
         if (samples != null) {
             val stsd = child(inp.raf, inp.stbl, "stsd") ?: throw Fail("no sample description in " + inp.file.name)
             val stsdBytes = readAt(inp.raf, stsd.start, stsd.size.toInt())
@@ -268,41 +278,54 @@ object Mp4Remux {
             val mdhd = path(inp.raf, inp.trak, "mdia", "mdhd")!!
             // A fragmented file's media header carries no useful duration; the fragments just told us what it is.
             val newMdhd = patchDuration(inp.raf, mdhd, samples.sumOf { it.dur })
-            val newMdia = rebuild(inp.raf, mdia, mapOf("minf" to newMinf, "mdhd" to newMdhd))
-            return rebuild(inp.raf, inp.trak, mapOf("mdia" to newMdia))
-        }
-        val stco = child(inp.raf, inp.stbl, "stco") ?: child(inp.raf, inp.stbl, "co64")
-            ?: throw Fail("no chunk offsets in " + inp.file.name)
-        val is64 = stco.type == "co64"
-        val stcoBody = readAt(inp.raf, stco.bodyStart, stco.bodySize.toInt())
-        val count = u32(stcoBody, 4).toInt()
-        val ents = count
-        val need = 8 + ents * (if (is64) 8 else 4)
-        if (need > stcoBody.size) throw Fail("truncated chunk table in " + inp.file.name)
-        for (i in 0 until ents) {
-            val at = 8 + i * (if (is64) 8 else 4)
-            val old = if (is64) u64(stcoBody, at) else u32(stcoBody, at)
-            // Which media span this chunk lives in, and where that span now starts.
-            var idx = -1
-            for (k in inp.spans.indices) {
-                val s = inp.spans[k]
-                if (old >= s.bodyStart && old < s.end) { idx = k; break }
+            newMdia = rebuild(inp.raf, mdia, mapOf("minf" to newMinf, "mdhd" to newMdhd))
+        } else {
+            val stco = child(inp.raf, inp.stbl, "stco") ?: child(inp.raf, inp.stbl, "co64")
+                ?: throw Fail("no chunk offsets in " + inp.file.name)
+            val is64 = stco.type == "co64"
+            val stcoBody = readAt(inp.raf, stco.bodyStart, stco.bodySize.toInt())
+            val count = u32(stcoBody, 4).toInt()
+            val ents = count
+            val need = 8 + ents * (if (is64) 8 else 4)
+            if (need > stcoBody.size) throw Fail("truncated chunk table in " + inp.file.name)
+            for (i in 0 until ents) {
+                val at = 8 + i * (if (is64) 8 else 4)
+                val old = if (is64) u64(stcoBody, at) else u32(stcoBody, at)
+                // Which media span this chunk lives in, and where that span now starts.
+                var idx = -1
+                for (k in inp.spans.indices) {
+                    val sp = inp.spans[k]
+                    if (old >= sp.bodyStart && old < sp.end) { idx = k; break }
+                }
+                if (idx < 0) throw Fail("chunk offset outside the media data in " + inp.file.name)
+                val moved = inp.newStarts[idx] + (old - inp.spans[idx].bodyStart)
+                if (is64) put64(stcoBody, at, moved) else {
+                    if (moved > 0xffffffffL) throw Fail("offset needs 64 bits in " + inp.file.name)
+                    put32(stcoBody, at, moved)
+                }
             }
-            if (idx < 0) throw Fail("chunk offset outside the media data in " + inp.file.name)
-            val moved = inp.newStarts[idx] + (old - inp.spans[idx].bodyStart)
-            if (is64) put64(stcoBody, at, moved) else {
-                if (moved > 0xffffffffL) throw Fail("offset needs 64 bits in " + inp.file.name)
-                put32(stcoBody, at, moved)
-            }
+            // Rebuild trak with the new stco body, leaving every other byte as it was.
+            val newStco = box(stco.type, stcoBody)
+            val newStbl = rebuild(inp.raf, inp.stbl, mapOf("stco" to newStco, "co64" to newStco))
+            val minf = path(inp.raf, inp.trak, "mdia", "minf")!!
+            val newMinf = rebuild(inp.raf, minf, mapOf("stbl" to newStbl))
+            val mdia = path(inp.raf, inp.trak, "mdia")!!
+            newMdia = rebuild(inp.raf, mdia, mapOf("minf" to newMinf))
         }
-        // Rebuild trak with the new stco body, leaving every other byte as it was.
-        val newStco = box(stco.type, stcoBody)
-        val newStbl = rebuild(inp.raf, inp.stbl, mapOf("stco" to newStco, "co64" to newStco))
-        val minf = path(inp.raf, inp.trak, "mdia", "minf")!!
-        val newMinf = rebuild(inp.raf, minf, mapOf("stbl" to newStbl))
-        val mdia = path(inp.raf, inp.trak, "mdia")!!
-        val newMdia = rebuild(inp.raf, mdia, mapOf("minf" to newMinf))
-        return rebuild(inp.raf, inp.trak, mapOf("mdia" to newMdia))
+        val replace = HashMap<String, ByteArray>()
+        replace["mdia"] = newMdia
+        val tkhd = path(inp.raf, inp.trak, "tkhd")
+        if (tkhd != null) {
+            val b = readAt(inp.raf, tkhd.start, tkhd.size.toInt())
+            val ver = b[tkhd.header].toInt()
+            val idAt = tkhd.header + if (ver == 1) 20 else 12
+            if (newTrackId > 0 && idAt + 4 <= b.size) put32(b, idAt, newTrackId)
+            val durAt = tkhd.header + if (ver == 1) 28 else 20
+            val dur = if (movieScale > 0) inp.endUs * movieScale / 1_000_000L else 0L
+            if (ver == 1 && durAt + 8 <= b.size) put64(b, durAt, dur) else if (durAt + 4 <= b.size) put32(b, durAt, dur)
+            replace["tkhd"] = b
+        }
+        return rebuild(inp.raf, inp.trak, replace)
     }
 
     /** Copy [box] with some of its children replaced; children not named are copied byte for byte. */
@@ -508,36 +531,41 @@ object Mp4Remux {
                     readAt(raf, f.start, f.size.toInt())
                 } finally { raf.close() }
             }
-            // Layout: ftyp | mdat(video payloads, audio payloads) | moov
-            val mdatBody = v.spans.sumOf { it.bodySize } + a.spans.sumOf { it.bodySize }
-            val mdatStart = ftyp.size.toLong()
-            val mdatHeader = 8L
-            var at = mdatStart + mdatHeader
-            for (i in v.spans.indices) { v.newStarts[i] = at; at += v.spans[i].bodySize }
-            for (i in a.spans.indices) { a.newStarts[i] = at; at += a.spans[i].bodySize }
-
-            val vTrak = rebuildTrak(v)
-            val aTrak = rebuildTrak(a)
             val mvhd = child(v.raf, v.moov, "mvhd") ?: throw Fail("no movie header")
-            // The movie duration in the movie timescale, from the two tracks rather than from either input's header.
-            val mvhdRaw = readAt(v.raf, mvhd.start, minOf(mvhd.size, 32L).toInt())
+            val mvhdRaw = readAt(v.raf, mvhd.start, minOf(mvhd.size, 40L).toInt())
             val mvVer = mvhdRaw[mvhd.header].toInt()
             val movieScale = if (mvVer == 1) u32(mvhdRaw, mvhd.header + 20) else u32(mvhdRaw, mvhd.header + 12)
             val endUs = maxOf(v.endUs, a.endUs)
+            // Two tracks, two numbers: the video keeps 1, the audio gets 2, and the movie says 3 is free next.
+            val vTrak = rebuildTrak(v, 1, movieScale)
+            val aTrak = rebuildTrak(a, 2, movieScale)
             val mvhdBytes = patchDuration(v.raf, mvhd, if (movieScale > 0) endUs * movieScale / 1_000_000L else 0L)
+            patchNextTrackId(mvhdBytes, mvhd.header, mvVer, 3)
             val moovBody = mvhdBytes + vTrak + aTrak
-            val moov = box("moov", moovBody)
+            val mdatBody = v.spans.sumOf { it.bodySize } + a.spans.sumOf { it.bodySize }
+            // ftyp | moov | mdat: the index in front of the media, which is what a player can open and seek without
+            // walking to the end of a 238 MB file first. The stco entries are 4 bytes each whatever they hold, so the
+            // moov is laid out once with placeholder offsets to learn its size, then again with the real ones.
+            val moovSize = box("moov", moovBody).size.toLong()
+            val mdatStart = ftyp.size + moovSize
+            var at = mdatStart + 8
+            for (i in v.spans.indices) { v.newStarts[i] = at; at += v.spans[i].bodySize }
+            for (i in a.spans.indices) { a.newStarts[i] = at; at += a.spans[i].bodySize }
+            val vTrak2 = rebuildTrak(v, 1, movieScale)
+            val aTrak2 = rebuildTrak(a, 2, movieScale)
+            val moov = box("moov", mvhdBytes + vTrak2 + aTrak2)
+            if (moov.size.toLong() != moovSize) throw Fail("movie index changed size between passes")
 
             RandomAccessFile(out, "rw").use { o ->
                 o.setLength(0)
                 o.write(ftyp)
+                o.write(moov)
                 val mh = ByteArray(8)
-                put32(mh, 0, mdatHeader + mdatBody)
+                put32(mh, 0, 8L + mdatBody)
                 System.arraycopy("mdat".toByteArray(Charsets.ISO_8859_1), 0, mh, 4, 4)
                 o.write(mh)
                 copy(v, v.spans, o)
                 copy(a, a.spans, o)
-                o.write(moov)
                 o.fd.sync()
             }
             val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length())
@@ -546,10 +574,82 @@ object Mp4Remux {
             // One percent, or 64 KB on a small file: the merge drops each input's edit lists and metadata, which is a
             // rounding error on a 400 MB download and most of a 20 KB one. Media itself is never dropped.
             if (result.bytes < inBytes - maxOf(inBytes / 100, 65536L)) throw Fail("output smaller than its parts")
+            // The file is read back before it is handed over. Every count in the tables can be right while a player
+            // still shows nothing, which is exactly what 1.6.52 shipped, so the check is on the structure a player
+            // uses: two tracks with two different IDs, one picture and one sound, the sample counts that were written,
+            // every chunk offset inside the media data, and a movie length that matches the tracks.
+            verify(out, result, movieScale)
             return result
         } finally {
             try { v.raf.close() } catch (_: Throwable) {}
             try { a.raf.close() } catch (_: Throwable) {}
+        }
+    }
+
+    /** mvhd's last field: the next free track ID, so a player adding a track does not reuse one that exists. */
+    private fun patchNextTrackId(b: ByteArray, header: Int, ver: Int, id: Long) {
+        val at = header + if (ver == 1) 108 else 96
+        if (at + 4 <= b.size) put32(b, at, id)
+    }
+
+    /** Reads the merged file the way a player would and throws [Fail] on anything that would make it unplayable or
+     *  mis-sized. Called before the file is handed back, so a bad merge is a fallback to the platform muxer instead of
+     *  a download that opens to sound only. */
+    fun verify(file: File, r: Result, movieScale: Long) {
+        val raf = RandomAccessFile(file, "r")
+        try {
+            val top = boxes(raf, 0, raf.length())
+            val moov = top.firstOrNull { it.type == "moov" } ?: throw Fail("no movie index in the merged file")
+            val mdat = top.firstOrNull { it.type == "mdat" } ?: throw Fail("no media data in the merged file")
+            if (moov.start > mdat.start) throw Fail("the movie index sits after the media")
+            val kids = boxes(raf, moov.bodyStart, moov.end)
+            val traks = kids.filter { it.type == "trak" }
+            if (traks.size != 2) throw Fail("merged file has " + traks.size + " tracks")
+            val ids = HashSet<Long>()
+            var video = false
+            var audio = false
+            for (trak in traks) {
+                val tkhd = child(raf, trak, "tkhd") ?: throw Fail("a track has no header")
+                val tk = readAt(raf, tkhd.bodyStart, minOf(tkhd.bodySize, 40L).toInt())
+                val ver = tk[0].toInt()
+                val id = if (ver == 1) u32(tk, 20) else u32(tk, 12)
+                if (!ids.add(id)) throw Fail("two tracks share track ID " + id)
+                val hdlr = path(raf, trak, "mdia", "hdlr") ?: throw Fail("a track has no handler")
+                when (String(readAt(raf, hdlr.bodyStart + 8, 4), Charsets.ISO_8859_1)) {
+                    "vide" -> video = true
+                    "soun" -> audio = true
+                }
+                val stbl = path(raf, trak, "mdia", "minf", "stbl") ?: throw Fail("a track has no sample table")
+                val stsz = child(raf, stbl, "stsz") ?: throw Fail("a track has no sample sizes")
+                val sz = readAt(raf, stsz.bodyStart, 12)
+                val n = u32(sz, 8)
+                val want = if (String(readAt(raf, hdlr.bodyStart + 8, 4), Charsets.ISO_8859_1) == "vide") r.vSamples else r.aSamples
+                if (n != want) throw Fail("a track lists " + n + " samples, wrote " + want)
+                val stco = child(raf, stbl, "stco") ?: child(raf, stbl, "co64") ?: throw Fail("a track has no chunk offsets")
+                val co = readAt(raf, stco.bodyStart, stco.bodySize.toInt())
+                val wide = stco.type == "co64"
+                val cnt = u32(co, 4).toInt()
+                for (i in 0 until cnt) {
+                    val at2 = 8 + i * (if (wide) 8 else 4)
+                    if (at2 + (if (wide) 8 else 4) > co.size) throw Fail("truncated chunk offsets")
+                    val off = if (wide) u64(co, at2) else u32(co, at2)
+                    if (off < mdat.bodyStart || off >= mdat.end) throw Fail("a chunk points outside the media data")
+                }
+            }
+            if (!video || !audio) throw Fail("merged file is missing a picture or a sound track")
+            val mvhd = kids.firstOrNull { it.type == "mvhd" } ?: throw Fail("no movie header")
+            val raw = readAt(raf, mvhd.start, minOf(mvhd.size, 40L).toInt())
+            val ver = raw[mvhd.header].toInt()
+            val scale = if (ver == 1) u32(raw, mvhd.header + 20) else u32(raw, mvhd.header + 12)
+            val dur = if (ver == 1) u64(raw, mvhd.header + 24) else u32(raw, mvhd.header + 16)
+            val endUs = maxOf(r.vEndUs, r.aEndUs)
+            if (scale <= 0) throw Fail("movie timescale is zero")
+            val want = endUs * scale / 1_000_000L
+            // A tenth of a percent: the movie length is built from the tracks and must not disagree with them.
+            if (kotlin.math.abs(dur - want) > maxOf(want / 1000L, 1L)) throw Fail("movie length " + dur + " is not " + want)
+            if (movieScale > 0 && scale != movieScale) throw Fail("movie timescale changed")
+        } finally {
+            try { raf.close() } catch (_: Throwable) {}
         }
     }
 

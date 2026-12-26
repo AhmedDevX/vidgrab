@@ -2679,6 +2679,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
 
     private val thumbCache = object : android.util.LruCache<String, android.graphics.Bitmap>(80) {}
     private val metaCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** What the file itself says its length is, per file. The media index is a hint; this is the file. */
+    private val durCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** "720P | 31:21" for a video: read from the file off the main thread, remembered for the session. */
     private fun videoInfo(item: LibItem): String {
@@ -2690,7 +2692,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             r.setDataSource(context, item.uri)
             val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            val dur = (r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000
+            val durMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (durMs > 0) durCache[k] = durMs
+            val dur = durMs / 1000
             val q = minOf(w, h)
             val t = if (dur >= 3600) "%d:%02d:%02d".format(dur / 3600, dur / 60 % 60, dur % 60) else "%d:%02d".format(dur / 60, dur % 60)
             out = (if (q > 0) q.toString() + "P | " else "") + t
@@ -2886,10 +2890,27 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%02d:%02d".format(t / 60, t % 60)
     }
 
+    /** Writes the file's own length back into the media index when the index disagrees, so the wrong row is repaired
+     *  rather than shown again on the next open. */
+    private fun fixIndexDuration(item: LibItem) {
+        val ms = durCache[item.uri.toString() + "|" + item.size] ?: return
+        if (ms <= 0 || item.durMs <= 0) return
+        if (kotlin.math.abs(ms - item.durMs) <= item.durMs / 50) return
+        try {
+            context.contentResolver.update(item.uri,
+                ContentValues().apply { put(MediaStore.MediaColumns.DURATION, ms) }, null, null)
+        } catch (_: Exception) {}
+    }
+
     /** "720P | 13:29" for a video or "05:22" for a song: from the media index when it knows, else read from the file off the main thread. */
     private fun infoText(item: LibItem): String {
         val video = item.kind == FileKind.VIDEO
-        if (item.durMs > 0) return (if (video && item.vh > 0) "${item.vh}P | " else "") + clockText(item.durMs)
+        // The index is a hint, the file is the answer. His 1.6.52 download is 1:27:15 in its own container and was
+        // indexed as 5:00:35, and the row showed the index. Once the file has been read, its length wins when the two
+        // disagree by more than two percent.
+        val fileMs = if (video) durCache[item.uri.toString() + "|" + item.size] ?: -1L else -1L
+        val ms = if (fileMs > 0 && (item.durMs <= 0 || kotlin.math.abs(fileMs - item.durMs) > item.durMs / 50)) fileMs else item.durMs
+        if (ms > 0) return (if (video && item.vh > 0) "${item.vh}P | " else "") + clockText(ms)
         if (video) return videoInfo(item)
         val k = "a|" + item.uri.toString() + "|" + item.size
         metaCache[k]?.let { return it }
@@ -2992,8 +3013,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val key = (if (item.durMs > 0 || video) "" else "a|") + item.uri.toString() + "|" + item.size
         val known = if (item.durMs > 0) infoText(item) else metaCache[key]
         if (known != null) metaTv.text = if (known.isEmpty()) size else "$known  |  $size"
-        else whenAttached(metaTv) {
-            artPool.execute { val t = infoText(item); ui.post { metaTv.text = if (t.isEmpty()) size else "$t  |  $size" } }
+        // A video is checked against its own file once per session even when the index has a length, and a row the
+        // index got wrong is corrected in place instead of being shown again.
+        if (known == null || video) whenAttached(metaTv) {
+            artPool.execute {
+                val t = infoText(item)
+                fixIndexDuration(item)
+                ui.post { metaTv.text = if (t.isEmpty()) size else "$t  |  $size" }
+            }
         }
         col.addView(meta, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(6) })
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(14) })

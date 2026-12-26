@@ -11,10 +11,22 @@ import java.io.OutputStream
  *  persisted permission), or Downloads/VidGrab when none is set or the permission was lost. */
 object SaveTarget {
     class Out(val uri: Uri, val stream: OutputStream, val saf: Boolean, private val ctx: Context, private val values: ContentValues?) {
+        /** What the file really holds, written with the row so the media index never has to guess it. */
+        private val meta = ContentValues()
+        fun meta(durMs: Long, width: Int, height: Int): Out {
+            if (durMs > 0) meta.put(MediaStore.MediaColumns.DURATION, durMs)
+            if (width > 0) meta.put(MediaStore.MediaColumns.WIDTH, width)
+            if (height > 0) meta.put(MediaStore.MediaColumns.HEIGHT, height)
+            return this
+        }
         /** Make the file visible (MediaStore) once every byte is written. */
         fun commit() {
             if (values != null) {
                 values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                // The length and the picture size travel with the commit. The index otherwise reads them itself, and
+                // on his 1.6.52 file it read a 87-minute 720p download as 5:00:35 (18,035 s against a container that
+                // says 5,234.776 s): the row was scanned from the file while it was still being written.
+                values.putAll(meta)
                 // A commit that updated no row leaves the file pending and invisible; say so instead of "saved".
                 val rows = ctx.contentResolver.update(uri, values, null, null)
                 if (rows <= 0) throw java.io.IOException("commit failed")
