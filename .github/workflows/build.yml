@@ -376,38 +376,44 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            WAGHA 1.6.54-test
+            WAGHA 1.6.55-test
 
-            The Quran keeps named wirds now, and the update you tap inside the app is the small one.
+            Two things he reported: the picture runs late and stutters on a downloaded video, and a song takes
+            thirteen seconds to arrive.
 
-            Wirds (أوراد):
-            - A single remembered page was not what you asked for. The reader now keeps a list of wirds you make:
-              stand on a page, tap حفظ الصفحة, and type a name like ورد الجمعة. It stays saved until you delete it.
-            - Two buttons sit under the page: أورادي (n) opens the list, and حفظ الصفحة saves the page you are on.
-              Tapping a wird in the list opens its page.
-            - Every wird can be renamed (تغيير الاسم) and deleted (حذف) from its own row. A name another wird already
-              uses is refused, so two rows never read the same, and saving a name you already have moves that wird to
-              the page you are on instead of adding a second one.
-            - The Quran still opens where you stopped reading when you pick no wird.
+            The late picture:
+            - The merge that joins the picture and the sound was copying the edit list out of the source file. That
+              list belongs to the sample table the merge rebuilds, so in the finished file it told the player to hold
+              the picture back or to start it at nothing, while the length and every count still read correct. That is
+              why 1.6.53 fixed the missing picture and left a late, stuttering one.
+            - The merge now writes its own edit list from the samples it actually wrote: one edit, the track's real
+              length, and the media time the track really starts at. An empty edit from the source is dropped, never
+              copied.
+            - The file is checked before it is handed over: an output that carries an empty edit, more than one edit,
+              or an edit that starts past the end of its track is refused and the platform merge runs instead.
+            - Proved by decoding, not by counting: a 120 second pair merges to 3,600 of 3,600 frames with no error and
+              presentation times identical to ffmpeg's own merge of the same pair, both tracks starting at 0.000. The
+              1.6.54 merge of that pair reads 0 frames. A ten minute 720p pair merges in 271 ms to 18,000 of 18,000
+              frames over 600.000 seconds, frames evenly spaced.
 
-            The small update:
-            - The app asked GitHub for the latest stable release, and every build you install is a test build, so it
-              never saw one: the update sheet never appeared and the patch that was already being published was never
-              used. On a test build it now looks at the release list itself, so Settings > Check for updates offers
-              the next test build.
-            - A release is now published only after its patch is attached to it. On v1.6.52-test the patch went up 25
-              minutes after the APK, so anyone updating in that window got the whole 97 MB file. The patch from the
-              build before is about 1 MB.
-            - The install is still a normal APK install, the same as before: the phone downloads the patch, rebuilds
-              the APK, checks it against the SHA-256 published with the release, and only then hands it to the
-              installer. A patch that fails or does not match falls back to the full file.
+            The song that took thirteen seconds:
+            - The transfer was 3.2 seconds. The other 6.95 seconds were the bundled downloader starting a fresh python
+              process before it printed a line, on a job whose own log says the sound needed no converting.
+            - An m4a song now skips that step: the links the app already holds are fetched directly over several
+              connections, the same way a video is, and nothing is converted. Every failure falls back to the old path.
+            - MP3 still goes through the old path, because it really does convert.
+            - The song keeps its tags: title and artist are written into the file beside the cover, so the Artists and
+              Albums pages still group it, and a cover that cannot be fetched no longer costs the tags.
 
             What to check on the phone:
-            - القرآن: save two wirds on different pages, open each one from أورادي, rename one, delete one;
-            - الإعدادات > تحديث: does it offer the next build, and does it say the small file rather than the whole one.
+            - download one video and watch the start: the picture should come with the sound, with no lag and no
+              stutter, and the length should still be right;
+            - download one song as M4A and check the log line: "range downloader: used, the sound is an m4a stream the
+              read already holds" and a first byte in the hundreds of milliseconds instead of 8,300;
+            - check that the song shows its artist on the Artists page.
 
-            What is not proved here: the wirds are tested as data and the screens are not, and no patch is applied to
-            a real installed APK from this machine.
+            What is not proved here: the merge fix was proved on real DASH files built here, not on a file off his
+            phone, and the audio path has not run on a phone yet.
           # A -test tag is a prerelease. The app's updater reads /releases/latest for a normal install, which skips
           # prereleases, so a test build is never offered to everyone; a phone that is itself on a -test build reads
           # the release list instead (Updater.API_LIST).
