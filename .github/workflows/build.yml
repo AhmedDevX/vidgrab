@@ -376,33 +376,59 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            WAGHA 1.6.52-test
+            WAGHA 1.6.53-test
 
-            Speed only. Nothing about downloading, saving, or the files already on your phone has changed.
+            Every video played sound with no picture. That is fixed, and so is the cover on songs, the download
+            speed, and the wrong length the list showed.
 
-            What was slow, and what changed:
-            - The Downloads page redrew itself on every keystroke in its search box. It now redraws once, 180 ms
-              after you stop typing. A redraw used to walk the whole file list fourteen times to count and filter it;
-              it now walks it three times.
-            - Each of those redraws also did two disk operations on the UI thread: a pass over the saved file notes,
-              and a listing of the folder picked in Settings (through the system file provider) to clear leftover
-              .part copies. Both now run once per folder read, on the thread that already reads the folder.
-            - Opening the Downloads page no longer says "no files yet" for a moment while the folder is still being
-              read: it shows the shape of the list and fills it in.
-            - The Subscriptions tab read its two lists one after the other (channels, then videos). It now reads them
-              at the same time, the way the Music tab already does.
+            No picture on any video:
+            - The file was joined by the app's own fast merge, and it wrote both tracks with the same track number.
+              Each downloaded stream is a one-track file that calls its track 1, and the merge never renumbered them,
+              so the finished file had a picture and a sound track both called 1. A phone keys its tracks by that
+              number, so the sound track took the picture's place: audio played, the screen stayed black. Every other
+              tool read the file as perfect, which is why it looked fine from here.
+            - The picture track is now 1 and the sound track 2, each track states its real length (a stream from
+              YouTube carries 0 there), and the file's index is written in front of the media instead of behind it,
+              so a player opens and seeks without walking the whole file first.
+            - The merge now checks its own work before the file is kept: two tracks, two different numbers, one
+              picture and one sound, the counts it wrote, every chunk inside the media data, and a length that
+              matches the tracks. It then decodes the first frames of both tracks. If either check fails the job
+              joins the file the old way, which is slower but known to play, instead of saving one that shows nothing.
+
+            Cover on songs:
+            - The thumbnail was saved as a separate picture next to the song, never inside it. It is now written into
+              the m4a as its cover, so the phone's player and the lock screen show the video's picture.
+
+            Speed:
+            - The downloader opens several connections per stream, and each one was being given a small slice of the
+              line by the server: 238 MB came down at 2.8 MB/s over 12 connections, 0.24 MB/s each, while a single
+              connection on its own reached 3.2 MB/s. The line was never the limit; the number of connections was.
+            - It now starts at 8 and adds more while each step still buys speed, up to 24 for the picture and 12 for
+              the sound, and stops at the line's real ceiling instead of guessing. Against a server that gives every
+              connection the same allowance, the same code went from 2.24 MB/s to 3.55 MB/s; on a 238 MB video that
+              is about 90 seconds down to about 50, if the line allows it.
+            - The timing file's per-connection numbers were also wrong: each connection's bytes were divided by the
+              age of the whole job, so the first connection always looked like the slowest. The next log will tell
+              the truth, and it now says every time the pool grows and why it stopped.
+
+            Wrong length in the list:
+            - The container was right all along (1:27:15); the list showed the phone's media index, which had
+              recorded 5:00:35. A finished download now writes its real length and picture size with the file, and a
+              row the index got wrong is corrected from the file itself and written back.
+
+            Quran:
+            - Tapping القرآن opens on the page you stopped at, and the فهرس button in the reader opens the surah list.
 
             What to check on the phone:
-            - type in the search box on the Downloads page when you have a lot of files: does the list keep up with
-              the typing;
-            - open the Downloads page: does it show the list shape instead of a "no files" flash;
-            - the Subscriptions tab, signed in: does it open in about half the time;
-            - a download is untouched: paste a link, the details, the quality sheet, the progress, and the finished
-              file should behave exactly as before.
+            - a video download: does the picture show, with the sound in step, and does it seek;
+            - a song download: is the cover there in the player and on the lock screen;
+            - the same video again: how long the download takes, and send the timing file if it is still slow;
+            - the Downloads list: is the length of the video right;
+            - القرآن: does it open where you left it.
 
-            What is not proved here: the numbers above are counts of work and thread changes, not stopwatch timings
-            from your phone. The Subscriptions change is the same code shape the Music tab already ships, and I could
-            not run a signed-in feed from here.
+            What is not proved here: the merge is tested on this machine's own fixtures and the speed is measured
+            against a local server that throttles each connection the way your log does, not against YouTube from
+            your phone.
           # A -test tag is a prerelease: the app's own updater reads /releases/latest, which skips
           # prereleases, so a test build is never offered to everyone as an update.
           prerelease: ${{ contains(github.ref_name, '-test') }}
