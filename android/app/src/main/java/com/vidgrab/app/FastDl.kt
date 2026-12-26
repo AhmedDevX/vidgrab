@@ -537,6 +537,10 @@ object FastDl {
         var vSamples = 0L; var vBytes = 0L; var vLastUs = 0L; var vDurUs = 0L
         var aSamples = 0L; var aBytes = 0L; var aLastUs = 0L; var aDurUs = 0L
         var inBytes = 0L; var outBytes = 0L
+        /** Where the merge's time went, from one sample in every 64: the extractor's read, the muxer's write, and the
+         *  advance. 94.7 s for 146 MB is 0.7 ms a sample, which is far more than either call should cost, so the next
+         *  log has to say which of the three is paying it instead of guessing from the total. */
+        var readUs = 0L; var writeUs = 0L; var advanceUs = 0L; var timed = 0L
 
         /** A track that stopped more than two seconds before its own declared duration lost samples. */
         fun vShort() = vDurUs > 0 && vLastUs < vDurUs - 2_000_000
@@ -550,6 +554,8 @@ object FastDl {
         fun text(): String = "mux v=" + vSamples + " samples/" + vBytes + "B to " + (vLastUs / 1000) + "ms of " + (vDurUs / 1000) +
             "ms a=" + aSamples + " samples/" + aBytes + "B to " + (aLastUs / 1000) + "ms of " + (aDurUs / 1000) +
             "ms in=" + inBytes + "B out=" + outBytes + "B" +
+            (if (timed > 0) " per-sample(us) read=" + readUs / timed + " write=" + writeUs / timed +
+                " advance=" + advanceUs / timed + " of " + timed + " timed" else "") +
             (if (vShort()) " VIDEO SHORT" else "") + (if (aShort()) " AUDIO SHORT" else "") + (if (tooSmall()) " OUTPUT SMALL" else "")
     }
 
@@ -743,24 +749,45 @@ object FastDl {
         val info = MediaCodec.BufferInfo()
         var vDone = false
         var aDone = false
+        // One getSampleTime per sample, not two: the track that was not read keeps the time it already had. Each of
+        // these is a call into the extractor, and at 135,000 samples the ones that answer the same question twice are
+        // worth removing.
+        var vT = ve.sampleTime
+        var aT = ae.sampleTime
+        var k = 0L
         while (!vDone || !aDone) {
-            val vT = if (vDone) Long.MAX_VALUE else ve.sampleTime
-            val aT = if (aDone) Long.MAX_VALUE else ae.sampleTime
-            val video = vT <= aT
+            val video = aDone || (!vDone && vT <= aT)
             val ex = if (video) ve else ae
             val outTrack = if (video) vo else ao
+            val clock = report != null && (k and 63L) == 0L
+            val t0 = if (clock) System.nanoTime() else 0L
             val n = ex.readSampleData(buf, 0)
+            val t1 = if (clock) System.nanoTime() else 0L
             if (n < 0) { if (video) vDone = true else aDone = true; continue }
             info.offset = 0
             info.size = n
             info.presentationTimeUs = ex.sampleTime
             info.flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
             muxer.writeSampleData(outTrack, buf, info)
+            val t2 = if (clock) System.nanoTime() else 0L
+            ex.advance()
+            if (clock) {
+                val t3 = System.nanoTime()
+                val r = report
+                if (r != null) {
+                    r.readUs += (t1 - t0) / 1000
+                    r.writeUs += (t2 - t1) / 1000
+                    r.advanceUs += (t3 - t2) / 1000
+                    r.timed++
+                }
+            }
+            if (video) vT = if (vDone) Long.MAX_VALUE else ve.sampleTime
+            else aT = if (aDone) Long.MAX_VALUE else ae.sampleTime
             report?.let { r ->
                 if (video) { r.vSamples++; r.vBytes += n; r.vLastUs = info.presentationTimeUs }
                 else { r.aSamples++; r.aBytes += n; r.aLastUs = info.presentationTimeUs }
             }
-            ex.advance()
+            k++
         }
     }
 
