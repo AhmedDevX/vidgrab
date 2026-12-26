@@ -376,42 +376,33 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            WAGHA 1.6.56-test
+            WAGHA 1.6.57-test
 
-            Two things he reported on 1.6.55: the picture still stuttered on a downloaded video, and a song was saved as a file called "a", with no name.
+            This build changes nothing about what the app does. It adds one measurement, so that the next log answers a question
+            the last three builds could only guess at.
 
-            The stutter:
-            - The merge that joins the picture and the sound was writing all of the video bytes and then all of the audio
-              bytes. A player that reads both tracks in time order then jumps between the two halves of the file for every
-              sample: on a 250 MB pair that is 111,247 jumps over a megabyte and 13.8 TB of total seek distance, against no
-              jump over a megabyte and 27 GB for the same pair interleaved.
-            - That is also why the last build passed its own check: a desktop decoder reads one track at a time and never
-              makes those jumps, so the file it called clean is the file the phone cannot play smoothly.
-            - Every download is now merged by Android's own muxer, which writes the interleaved file the phone's player is
-              built around.
-            - The fast merge stays only as the fallback for a pair the platform muxer refuses, and it now interleaves its
-              payload too, so neither path can produce the split layout again.
-            - The cost: the platform muxer is slower, about a millisecond per sample on his phone, so a long video can spend
-              a couple of minutes merging after the bytes arrive. The log now carries "fastdl mux ms=", so the next log says
-              what it really cost.
+            Why it exists:
+            - 1.6.56 fixed the stutter. The merge was writing all of the video and then all of the sound, so the player jumped
+              between the two halves of the file for every sample; it now merges with Android's own muxer, and the picture plays
+              clean on the phone.
+            - What that fix cost is the merge time: 94.7 s for a 146 MB video, against 39 s to download it. That is 0.7 ms a
+              sample, far more than the muxer should cost. The guess is that the time is in how the app feeds it, but a guess is
+              not a number, and this build is only here to get the number.
 
-            The song saved as "a":
-            - The new m4a path named its output "a.<ext>", a temp name, and the step that shortens a name will not rename a
-              one-letter stem, so the temp name is what got saved, and the extension went with it.
-            - The file is named from the song's own title now, with the video id as the fallback and the extension taken from
-              the stream. The cover and the title and artist tags are still written, and they are written to the renamed file.
+            What it adds:
+            - The merge's log line now carries a per-sample breakdown, taken from one sample in every 64 so a long video cannot
+              flood the log: "per-sample(us) read= write= advance=".
+            - read is the extractor handing over a sample, write is MediaMuxer taking it, advance is stepping to the next one.
+              The three together are the whole merge loop, so whichever is large is where the 94 seconds went.
+            - One change that is not a measurement: the loop asks the extractor for a timestamp once per sample instead of twice.
+              Same work, one call less, and nothing about the file it writes changes.
 
-            What to check on the phone:
-            - download a long video and watch past the middle: the picture should not stutter, and the length should still be
-              right;
-            - download a song: the file should carry the song's name and .m4a, and the artist should still show on the
-              Artists page;
-            - send the "fastdl mux ms=" line from one video, which tells us what the platform muxer costs on this phone.
+            What to send back:
+            - the line that starts "fastdl mux ms=" from one video download. It carries the total and the breakdown, and that
+              single line decides whether the fast merge comes back as the default or the platform muxer stays.
 
-            What is not proved here: Android's own muxer could not be run off the phone, so its output is not checked here.
-            What is checked is the structure and the decode of the fallback merge on a pair built to the same shape, and the
-            layout numbers above. The merge time on his phone is unknown for this size, and the song naming has not run on a
-            phone yet.
+            What is not proved here: nothing new is claimed. The merge is the same path that played clean on 1.6.56, the
+            container it writes is unchanged, and this build has not been run on a phone.
           # A -test tag is a prerelease. The app's updater reads /releases/latest for a normal install, which skips
           # prereleases, so a test build is never offered to everyone; a phone that is itself on a -test build reads
           # the release list instead (Updater.API_LIST).
