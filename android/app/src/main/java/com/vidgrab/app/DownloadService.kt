@@ -1067,15 +1067,20 @@ class DownloadService : Service() {
             // because the fast-mode toggle was off. Known streams now win over the toggle; it only decides the case
             // where nothing is known yet.
             val knownStreams = playerFile != null || YtFast.cached(url) != null
+            // An audio job whose sound is already an m4a stream needs no conversion, so the extractor adds nothing but
+            // its own start-up: 6.95 s before the first byte on his phone, measured in three separate logs. The range
+            // downloader fetches that stream itself instead. MP3 still needs the extractor, which does the converting.
+            val audioFast = audioOnly && audioFmt == "m4a" && YtFast.cached(url) != null
             DlTiming.mark(job, "range downloader: " + when {
                 !fastEligible(url) -> "skipped, not a single-video link"
                 subs != null -> "skipped, this job also fetches subtitles"
+                audioOnly && audioFast -> "used, the sound is an m4a stream the read already holds"
                 audioOnly -> "skipped, audio-only job"
                 knownStreams -> "used, streams already known (fast-mode setting ignored)"
                 DlPrefs.fastDl(this) -> "used, fast mode on"
                 else -> "skipped, fast mode off and no streams known"
             })
-            if (subs == null && !audioOnly && (knownStreams || DlPrefs.fastDl(this)) && fastEligible(url)) {
+            if (subs == null && (if (audioOnly) audioFast else (knownStreams || DlPrefs.fastDl(this))) && fastEligible(url)) {
                 // The links in a saved read are bound to the address that minted them and carry their own expiry, so a
                 // read that is old enough, or whose links have expired, can only be refused. That is arithmetic on what
                 // is already in hand, so it costs nothing before the first byte; the re-read it causes is the only way
@@ -1477,6 +1482,111 @@ class DownloadService : Service() {
         return out
     }
 
+    /** The one sound track an audio job takes: the video's own audio before an automatic dub, then the phone's
+     *  language, then the track the site marks default, and the highest bitrate last. The same order pickStreams uses
+     *  for the sound half of a video download. */
+    private fun pickAudio(info: YtFast.Info, job: Job?): YtFast.Stream? {
+        val all = info.streams.filter { it.height <= 0 && it.size > 0 }
+        val audio = all.filter { !it.isAutoDub }.ifEmpty { all }
+        val want = java.util.Locale.getDefault().language
+        val pick = audio.filter { it.trackName.contains("original", true) }.maxByOrNull { it.bitrateKbps }
+            ?: audio.filter { it.lang.equals(want, true) }.maxByOrNull { it.bitrateKbps }
+            ?: audio.filter { it.isDefault }.maxByOrNull { it.bitrateKbps }
+            ?: audio.maxByOrNull { it.bitrateKbps }
+        job?.let { j -> DlTiming.mark(j, "fastdl read audio=" + all.joinToString(",") { it.itag.toString() + "/" + it.bitrateKbps + "k/" + (it.lang.ifEmpty { "-" }) }.take(200) +
+            " picked=" + (pick?.itag?.toString() ?: "-")) }
+        return pick
+    }
+
+    /** An m4a download with no extractor in front of it. The read already holds the stream's URL, so the bytes come
+     *  over the same range pool the video path uses, in the same ladder of ways to ask, and nothing is remuxed or
+     *  converted: the one thing this removes is the extractor's start-up, which was 6.95 s before the first byte on
+     *  his phone and 0.15 s of work on a desktop. Every failure returns null so the caller runs yt-dlp exactly as it
+     *  did before, with the reason in the timeline. */
+    private fun tryFastAudio(job: Job, url: String, tmpDir: File, info: YtFast.Info): File? {
+        val a = pickAudio(info, job) ?: run {
+            DlTiming.mark(job, "fastdl audio: no m4a stream in the read")
+            return null
+        }
+        val conns = DlPrefs.fastConns(this)
+        val maxConns = DlPrefs.fastMaxConns(this)
+        val chunkName = DlPrefs.fastChunk(this)
+        val chunk = FastDl.chunkBytes(chunkName)
+        val dir = File(tmpDir, "fast").apply { mkdirs() }
+        val out = File(dir, "a." + a.ext.ifBlank { "m4a" })
+        val done = java.util.concurrent.atomic.AtomicLong(0)
+        val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
+        val lastSampleAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val lastUiAt = java.util.concurrent.atomic.AtomicLong(0)
+        val onBytes: (Long) -> Unit = { n ->
+            val d = done.addAndGet(n)
+            if (job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
+            val now = System.currentTimeMillis()
+            val prev = lastUiAt.get()
+            if (now - prev >= 250 && lastUiAt.compareAndSet(prev, now)) {
+                val dt = (now - lastSampleAt.getAndSet(now)).coerceAtLeast(50)
+                val bps = (d - lastBytes.getAndSet(d)) * 1000.0 / dt
+                job.percent = (d * 100.0 / a.size).toFloat().coerceIn(0f, 99.9f)
+                job.detail = getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(a.size), speedText(bps))
+                publish()
+                notifyProgress(job, job.percent.toInt(), false)
+            }
+        }
+        val gate: () -> Unit = {
+            while (job.paused) {
+                if (job.cancelled()) throw FastDl.Fail("cancelled")
+                Thread.sleep(200)
+            }
+        }
+        val cancelled: () -> Boolean = { job.cancelled() }
+        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
+        val stats = FastDl.Stats()
+        val onRetry = { msg: String, wait: Long, attempt: Int ->
+            DlTiming.mark(job, "fastdl retry after=$msg wait=${wait}ms attempt=$attempt")
+        }
+        val seenCodes = java.util.Collections.synchronizedSet(HashSet<Int>())
+        val onCode: (Int) -> Unit = { c -> if (seenCodes.add(c)) DlTiming.mark(job, "fastdl range code=$c") }
+        job.path = "range"
+        job.curPhase = 1
+        job.percent = 0f
+        job.pctFloor = 0f
+        job.detail = getString(R.string.fast_dl_start)
+        publish()
+        DlTiming.mark(job, "fastdl audio start a=" + a.itag + " " + a.size + "B conns=" + conns + " chunk=" + chunkName)
+        val started = System.currentTimeMillis()
+        var err: Throwable? = null
+        for (mode in FastDl.Mode.values()) {
+            try {
+                FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), out, conns, chunk, onBytes, onCode, gate, cancelled, budget,
+                    stats = stats, onRetry = onRetry, mode = mode,
+                    maxWorkers = if (budget != null) conns else maxConns)
+                err = null
+                break
+            } catch (t: Throwable) {
+                err = t
+                if (job.cancelled()) throw FastDl.Fail("cancelled")
+                DlTiming.mark(job, "fastdl audio mode " + mode.name + " failed: " + (t.message ?: t.toString()).take(120))
+                out.delete()
+                done.set(0); lastBytes.set(0); lastSampleAt.set(System.currentTimeMillis())
+                job.doneBytes = 0L; job.percent = 0f; job.pctFloor = 0f
+            }
+        }
+        if (err != null) {
+            dir.deleteRecursively()
+            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
+            job.detail = ""; job.totalBytes = 0L; job.doneBytes = 0L
+            DlTiming.mark(job, "fastdl audio fell back: " + (err.message ?: err.toString()).take(200))
+            return null
+        }
+        job.doneBytes = done.get()
+        job.totalBytes = a.size
+        job.aStatsNote = stats.summary(started)
+        DlTiming.mark(job, "fastdl a " + job.aStatsNote)
+        DlTiming.mark(job, "fastdl audio fetched ms=" + (System.currentTimeMillis() - started).coerceAtLeast(1) + " bytes=" + out.length())
+        job.percent = 100f
+        return out
+    }
+
     private fun tryFast(job: Job, url: String, tmpDir: File): File? {
         val info = try { YtFast.cached(url) ?: YtFast.info(url) } catch (_: Exception) { null }
         if (info == null) {
@@ -1489,6 +1599,8 @@ class DownloadService : Service() {
             // range downloader move the bytes instead of handing the whole file to one yt-dlp connection.
             return extractorFast(job, url, tmpDir)
         }
+        // An audio job takes one stream and stops: there is nothing to join, so the whole pool goes to that stream.
+        if (job.audioOnly) return tryFastAudio(job, url, tmpDir, info)
         val pair = pickStreams(info, job.format, job)
         if (pair == null) {
             DlTiming.mark(job, "fastdl no-stream -f=" + job.format)
@@ -1824,12 +1936,23 @@ class DownloadService : Service() {
                 c.connectTimeout = 10_000
                 c.readTimeout = 15_000
                 c.setRequestProperty("User-Agent", "Mozilla/5.0")
-                if (c.responseCode != 200) { c.disconnect(); return }
-                c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-                c.disconnect()
+                if (c.responseCode != 200) {
+                    // No picture is no reason to leave the song without its tags: the cover step carries on without it.
+                    c.disconnect()
+                } else {
+                    c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                    c.disconnect()
+                }
             }
-            val why = CoverArt.embed(audio, tmp)
-            DlTiming.mark(job, "cover embed " + (if (why.isEmpty()) "ok " + tmp.length() + "B" else "skipped: " + why))
+            // The extractor's --embed-metadata used to write the song's tags for us, and the Artists and Albums pages
+            // read them. This path has no extractor, so the same two fields are written beside the picture.
+            val info = try { YtFast.cached(url) } catch (_: Throwable) { null }
+            val tags = LinkedHashMap<String, String>()
+            info?.title?.takeIf { it.isNotBlank() }?.let { tags["\u00a9nam"] = it }
+            info?.uploader?.takeIf { it.isNotBlank() }?.let { tags["\u00a9ART"] = it }
+            val why = CoverArt.embed(audio, tmp, tags)
+            DlTiming.mark(job, "cover embed " + (if (why.isEmpty()) (if (tmp.exists()) "ok " + tmp.length() + "B" else "tags only") else "skipped: " + why) +
+                (if (tags.isEmpty()) "" else " tags=" + tags.size))
         } catch (_: Throwable) {}
     }
 

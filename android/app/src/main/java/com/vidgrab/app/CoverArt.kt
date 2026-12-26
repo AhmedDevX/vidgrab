@@ -85,10 +85,11 @@ object CoverArt {
      * Writes [jpg] into [audio] as its cover picture and returns "" when it worked, or the reason it did not. The file
      * is only replaced once the whole new copy has been written next to it, so a failure leaves the audio as it was.
      */
-    fun embed(audio: File, jpg: File): String {
-        val img = try { jpg.readBytes() } catch (t: Throwable) { return "cover unreadable" }
-        if (img.size < 100) return "cover empty"
-        if (img.size > 8_000_000) return "cover too large"
+    fun embed(audio: File, jpg: File, tags: Map<String, String> = emptyMap()): String {
+        val img = try { jpg.readBytes() } catch (t: Throwable) { null }
+        if (img == null && tags.isEmpty()) return "cover unreadable"
+        if (img != null && img.size < 100) return "cover empty"
+        if (img != null && img.size > 8_000_000) return "cover too large"
         val raf = try { RandomAccessFile(audio, "r") } catch (t: Throwable) { return "audio unreadable" }
         val tmp = File(audio.parentFile, audio.name + ".covr")
         try {
@@ -97,7 +98,20 @@ object CoverArt {
             val moov = top.firstOrNull { it.type == "moov" } ?: return "no moov"
             val kids = boxes(raf, moov.bodyStart, moov.end)
             val moovBody = readAt(raf, moov.bodyStart, moov.bodySize.toInt())
-            val covr = box("covr", box("data", byteArrayOf(0, 0, 0, if (isPng(img)) 14 else 13, 0, 0, 0, 0) + img))
+            // A picture that could not be fetched is not a reason to lose the song's tags: the cover is written only
+            // when there is one, and the tags go in either way.
+            val covr = if (img == null) ByteArray(0) else
+                box("covr", box("data", byteArrayOf(0, 0, 0, if (isPng(img)) 14 else 13, 0, 0, 0, 0) + img))
+            // The song's own tags, written beside the picture. The extractor's --embed-metadata used to supply them, and
+            // the phone's Artists and Albums pages group on them: a download that arrives without them loses its artist.
+            // A data atom with type 1 is UTF-8 text, the same shape as the cover's data atom above.
+            val tagItems = java.io.ByteArrayOutputStream()
+            for ((k, v) in tags) {
+                if (k.length != 4 || v.isBlank()) continue
+                tagItems.write(box(k, box("data", byteArrayOf(0, 0, 0, 1, 0, 0, 0, 0) + v.toByteArray(Charsets.UTF_8))))
+            }
+            val withTags = tagItems.toByteArray() + covr
+            if (withTags.isEmpty()) return "nothing to write"
             val hdlr = full("hdlr", 0, 0, byteArrayOf(0, 0, 0, 0) + "mdir".toByteArray(Charsets.ISO_8859_1) +
                 "appl".toByteArray(Charsets.ISO_8859_1) + ByteArray(9))
             // An m4a from the extractor usually carries udta/meta/ilst already (ffmpeg writes the encoder tag there),
@@ -106,7 +120,7 @@ object CoverArt {
             val udta = kids.firstOrNull { it.type == "udta" }
             val udtaBody: ByteArray
             if (udta == null) {
-                udtaBody = full("meta", 0, 0, hdlr + box("ilst", covr))
+                udtaBody = full("meta", 0, 0, hdlr + box("ilst", withTags))
             } else {
                 val uk = boxes(raf, udta.bodyStart, udta.end)
                 val meta = uk.firstOrNull { it.type == "meta" }
@@ -126,7 +140,7 @@ object CoverArt {
                         out.write(readAt(raf, k.start, k.size.toInt()))
                     }
                     if (!hadHdlr) out.write(hdlr)
-                    out.write(box("ilst", ilstBytes + covr))
+                    out.write(box("ilst", ilstBytes + withTags))
                     // Rebuild the udta with the meta replaced by the one that now carries the cover.
                     val before = java.io.ByteArrayOutputStream()
                     for (k in uk) {
@@ -137,7 +151,7 @@ object CoverArt {
                 } else {
                     val withMeta = java.io.ByteArrayOutputStream()
                     withMeta.write(readAt(raf, udta.bodyStart, udta.bodySize.toInt()))
-                    withMeta.write(full("meta", 0, 0, hdlr + box("ilst", covr)))
+                    withMeta.write(full("meta", 0, 0, hdlr + box("ilst", withTags)))
                     udtaBody = withMeta.toByteArray()
                 }
             }
