@@ -129,7 +129,10 @@ public final class Bench {
             this.muxer = muxer;
             this.vo = vo;
             this.ao = ao;
-            writer = new Thread(this::drain, "mux-writer");
+            // No lambda: this is compiled against android.jar, which has no LambdaMetafactory on its bootclasspath.
+            writer = new Thread(new Runnable() {
+                @Override public void run() { drain(); }
+            }, "mux-writer");
             writer.start();
         }
 
