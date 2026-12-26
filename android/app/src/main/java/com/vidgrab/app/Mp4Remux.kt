@@ -548,26 +548,22 @@ object Mp4Remux {
         }
     } catch (_: Throwable) { true }
 
-    /** The fast merge: on, and here is the story so nobody turns it off, or back on, without it.
+    /** The fast merge: the FALLBACK, not the default. It runs only when the platform muxer refuses a pair.
      *
-     *  It was switched off on 20 December 2026. His 513 MB, 50-minute download merged in 3,705 ms with both tracks
-     *  counted to their declared end (75,972 video samples to 3,038,840 of 3,038,880 ms, 130,876 audio samples to
-     *  3,038,911 of 3,038,934 ms) and the video still broke partway through playback. The cause was a missing ctts box:
-     *  the merge read each fragment's per-sample composition time offset and stepped over it, so a stream with B-frames
-     *  lost the difference between decode order and presentation order. Every count and the duration stayed right, which
-     *  is exactly why the sample tables could not show it and only a decode could.
+     *  Why it is no longer the default (26 December 2026): 1.6.55 shipped it as the default and his phone played a
+     *  stuttering picture while ffmpeg decoded the same file cleanly. Its output had every count right and still had
+     *  one structural difference from a muxed file: it wrote all of the video payload and then all of the audio
+     *  payload, so a player reading both tracks in time order jumped between the two ends of a 250 MB file for every
+     *  sample. That is now fixed here (the spans are interleaved), but the platform muxer stays the default because its
+     *  file is the one the phone's own player is built around, and this path is only a way to produce a file at all
+     *  when MediaMuxer cannot take the pair.
      *
-     *  What made it safe to turn back on: a fragmented pair WITH B-frames (x264 veryfast, has_b_frames=2) merged and
-     *  then decoded end to end, before and after the ctts fix. Before: ffmpeg reported non-monotonic dts twice and the
-     *  presentation times were scrambled. After: nothing reported, 1,800 of 1,800 frames, first frame timestamp
-     *  matching the source. Then a 10-minute 720p pair, 150 MB of video and 9 MB of audio: decoded end to end with
-     *  nothing reported, 18,000 of 18,000 frames, 600 s.
-     *
-     *  Rules for the next person: never prove a merge correct from sample counts or durations, because they were right
-     *  while the file was broken; prove it by decoding a long file that has B-frames, all the way to the end. And if it
-     *  is ever switched off again, the platform merge is the fallback that works, only slowly (about 0.9 ms per sample,
-     *  so minutes on a long video).
-     */
+     *  The history that made it safe to turn on: it was switched off on 20 December 2026 after a 513 MB download merged
+     *  with both tracks counted to their declared end and still broke partway through playback; the cause was a missing
+     *  ctts box, because the merge read each fragment's per-sample composition offset and stepped over it. Proved by
+     *  decoding a fragmented pair WITH B-frames (x264 veryfast, has_b_frames=2) end to end before and after, and then a
+     *  10-minute 720p pair: 18,000 of 18,000 frames. Never prove a merge correct from sample counts or durations; they
+     *  were right while the file was broken. */
     const val ENABLED = true
 
     /** A track that ends more than two seconds before the duration the source declares lost samples on the way here.
@@ -607,10 +603,30 @@ object Mp4Remux {
             // walking to the end of a 238 MB file first. The stco entries are 4 bytes each whatever they hold, so the
             // moov is laid out once with placeholder offsets to learn its size, then again with the real ones.
             val moovSize = box("moov", moovBody).size.toLong()
+            // The payload is laid out interleaved, one span from each input in turn. That is how a muxer writes an MP4
+            // and how a player reads one: 1.6.55 wrote every video span and then every audio span, so a player that
+            // follows both tracks in time order jumped between the two halves of a 250 MB file for every sample, while
+            // a desktop decoder reads one track at a time and never saw it. Both inputs cover the same stretch of
+            // time, so keeping the written fractions equal keeps the two tracks at the same point in the file.
+            val order = ArrayList<Long>()
+            run {
+                val vTotal = v.spans.sumOf { it.bodySize }
+                val aTotal = a.spans.sumOf { it.bodySize }
+                var vi = 0; var ai = 0; var vDone = 0L; var aDone = 0L
+                while (vi < v.spans.size || ai < a.spans.size) {
+                    val takeVideo = ai >= a.spans.size ||
+                        (vi < v.spans.size && (aTotal <= 0L || vDone * aTotal <= aDone * vTotal))
+                    if (takeVideo) { order.add(vi.toLong()); vDone += v.spans[vi].bodySize; vi++ }
+                    else { order.add((1L shl 32) or ai.toLong()); aDone += a.spans[ai].bodySize; ai++ }
+                }
+            }
             val mdatStart = ftyp.size + moovSize
             var at = mdatStart + 8
-            for (i in v.spans.indices) { v.newStarts[i] = at; at += v.spans[i].bodySize }
-            for (i in a.spans.indices) { a.newStarts[i] = at; at += a.spans[i].bodySize }
+            for (k in order) {
+                val i = (k and 0xffffffffL).toInt()
+                if (k ushr 32 == 0L) { v.newStarts[i] = at; at += v.spans[i].bodySize }
+                else { a.newStarts[i] = at; at += a.spans[i].bodySize }
+            }
             val vTrak2 = rebuildTrak(v, 1, movieScale)
             val aTrak2 = rebuildTrak(a, 2, movieScale)
             val moov = box("moov", mvhdBytes + vTrak2 + aTrak2)
@@ -624,8 +640,10 @@ object Mp4Remux {
                 put32(mh, 0, 8L + mdatBody)
                 System.arraycopy("mdat".toByteArray(Charsets.ISO_8859_1), 0, mh, 4, 4)
                 o.write(mh)
-                copy(v, v.spans, o)
-                copy(a, a.spans, o)
+                for (k in order) {
+                    val i = (k and 0xffffffffL).toInt()
+                    if (k ushr 32 == 0L) copy(v, listOf(v.spans[i]), o) else copy(a, listOf(a.spans[i]), o)
+                }
                 o.fd.sync()
             }
             val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length())

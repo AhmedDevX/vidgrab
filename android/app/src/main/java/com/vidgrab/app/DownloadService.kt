@@ -1513,7 +1513,15 @@ class DownloadService : Service() {
         val chunkName = DlPrefs.fastChunk(this)
         val chunk = FastDl.chunkBytes(chunkName)
         val dir = File(tmpDir, "fast").apply { mkdirs() }
-        val out = File(dir, "a." + a.ext.ifBlank { "m4a" })
+        // The file is named from the read's own title, the way the video path names its own. 1.6.55 handed the
+        // download on as "a.m4a" (the temp name), the shortening step will not rename a one-letter stem, and the
+        // song landed in Downloads as "a". A blank title falls back to the video id, never to an empty name, and the
+        // extension always comes from the stream the bytes actually came from.
+        val ext = a.ext.ifBlank { "m4a" }
+        val audioName = info.title.ifBlank { info.id }
+            .replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64)
+            .ifBlank { info.id.trim() }.ifBlank { "audio" }
+        val out = File(dir, audioName + "." + ext)
         val done = java.util.concurrent.atomic.AtomicLong(0)
         val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
         val lastSampleAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
@@ -1824,49 +1832,58 @@ class DownloadService : Service() {
         fun inputScan(): String = "fastdl inputs video " + FastDl.trackEnd(vf, "video/") +
             " fragmented=" + AudioFix.fragmented(vf) + " | audio " + FastDl.trackEnd(af, "audio/") +
             " fragmented=" + AudioFix.fragmented(af)
-        // The merge copies the two payloads and rewrites the sample tables, which is seconds on a file that takes the
-        // platform muxer minutes: that muxer costs about a millisecond per sample, and a long video is hundreds of
-        // thousands of samples. A file whose tables cannot be read (a fragmented one, for now) is refused by Mp4Remux
-        // and the platform merge below still produces a correct file.
+        // The platform muxer costs about a millisecond per sample on his phone, so minutes on a long video, while the
+        // fast merge copies the two payloads and rewrites the sample tables in seconds. The platform muxer is still
+        // the one that runs first: see below.
+        // The merge runs the platform muxer first, every time.
+        //
+        // 1.6.55 shipped the fast merge as the default and his phone still played a stuttering picture, while ffmpeg
+        // decoded the same file without a complaint. The difference is layout, not counts: the fast merge writes one
+        // input's payload after the other (219 MB of video and then 30 MB of audio on a 250 MB pair), so a player that
+        // reads both tracks in time order jumps between the two ends of the file for every sample, while a desktop
+        // decoder reads one track at a time and never sees it. MediaMuxer writes the interleaved file the platform's
+        // own player is built around, which is the property that matters here, so it is the default from now on. The
+        // fast merge stays only as the fallback for a file the platform muxer refuses: a slow correct file beats a
+        // fast broken one.
         val muxReport = FastDl.MuxReport()
         var ok = false
-        val remuxAt = System.currentTimeMillis()
-        if (!Mp4Remux.ENABLED) DlTiming.mark(job, "fastdl merge: the platform merge (the fast merge is off until a full-length decode passes)")
-        if (Mp4Remux.ENABLED) try {
-            val r = Mp4Remux.merge(vf, af, out)
-            // The remux's own counts are the guard: a file whose last fragments never arrived merges into a short file
-            // that looks fine, because the movie duration is built from the tracks' own ends. Compared with the
-            // duration the source declares, which costs nothing: it is already in the player info.
-            val declaredMs = info.seconds * 1000L
-            if (Mp4Remux.shortOf(r.vEndUs, declaredMs) || Mp4Remux.shortOf(r.aEndUs, declaredMs)) {
-                DlTiming.mark(job, "fastdl remux short: video to " + (r.vEndUs / 1000) + "ms audio to " +
-                    (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared (using the platform merge)")
-                try { out.delete() } catch (_: Throwable) {}
-            } else {
-                // A merged file whose tables add up can still open to sound only: that is what 1.6.52 shipped. So the
-                // first samples of each track are actually decoded before the file is kept, and a file that will not
-                // show a picture goes to the platform merge instead of to the Downloads folder.
-                val undecodable = FastDl.decodeCheck(out)
-                if (undecodable.isNotEmpty()) {
-                    DlTiming.mark(job, "fastdl remux would not decode (" + undecodable.take(120) + "): using the platform merge")
+        ok = FastDl.mux(vf, af, out, muxReport)
+        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
+        if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
+        if (!ok && Mp4Remux.ENABLED) {
+            DlTiming.mark(job, "fastdl merge: the platform muxer refused it, trying the fast merge")
+            val remuxAt = System.currentTimeMillis()
+            try {
+                val r = Mp4Remux.merge(vf, af, out)
+                // The remux's own counts are the guard: a file whose last fragments never arrived merges into a short
+                // file that looks fine, because the movie duration is built from the tracks' own ends. Compared with
+                // the duration the source declares, which costs nothing: it is already in the player info.
+                val declaredMs = info.seconds * 1000L
+                if (Mp4Remux.shortOf(r.vEndUs, declaredMs) || Mp4Remux.shortOf(r.aEndUs, declaredMs)) {
+                    DlTiming.mark(job, "fastdl remux short: video to " + (r.vEndUs / 1000) + "ms audio to " +
+                        (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared (no merge left)")
                     try { out.delete() } catch (_: Throwable) {}
                 } else {
-                ok = true
-                DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
-                    " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
-                    " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes)
+                    // A merged file whose tables add up can still open to sound only: that is what 1.6.52 shipped. So
+                    // the first samples of each track are actually decoded before the file is kept, and a file that
+                    // will not show a picture is refused instead of going to the Downloads folder.
+                    val undecodable = FastDl.decodeCheck(out)
+                    if (undecodable.isNotEmpty()) {
+                        DlTiming.mark(job, "fastdl remux would not decode (" + undecodable.take(120) + ")")
+                        try { out.delete() } catch (_: Throwable) {}
+                    } else {
+                        ok = true
+                        DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
+                            " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
+                            " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes)
+                    }
                 }
+            } catch (e: Throwable) {
+                DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(120))
             }
-        } catch (e: Throwable) {
-            DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(120) + " (using the platform merge)")
         }
-        if (!ok) {
-            ok = FastDl.mux(vf, af, out, muxReport)
-            DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
-            if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
-            // Both merges are gone, so now the scan is worth its cost.
-            if (!ok) DlTiming.mark(job, inputScan())
-        }
+        // Both merges are gone, so now the scan is worth its cost.
+        if (!ok) DlTiming.mark(job, inputScan())
         dir.deleteRecursively()
         if (!ok || out.length() <= 0) {
             out.delete()
