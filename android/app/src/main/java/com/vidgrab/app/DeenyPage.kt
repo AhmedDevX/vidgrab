@@ -68,7 +68,7 @@ class DeenyPage(
         }
         val lp = { LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(14) } }
         col.addView(big(R.string.deeny_azkar) { showAzkarList() }, lp())
-        col.addView(big(R.string.deeny_quran) { showSurahList() }, lp())
+        col.addView(big(R.string.deeny_quran) { openQuran() }, lp())
         col.addView(big(R.string.deeny_shaarawy) { askMode(SHAARAWY_MODE, R.string.deeny_shaarawy) { showHadithList(it) } }, lp())
         col.addView(big(R.string.deeny_kids) { askMode(KIDS_MODE, R.string.deeny_kids) { showKidsChannels(it) } }, lp())
         col.addView(big(R.string.deeny_reminder) { showReminderSettings() }, lp())
@@ -605,6 +605,17 @@ class DeenyPage(
         }.start()
     }
 
+    /** Tapping Quran continues where he stopped: the reader opens on the page he was last on. The surah list is one
+     *  tap away inside the reader, on the فهرس button, so picking a surah is not lost by opening on the last page. */
+    private fun openQuran() {
+        val p = prefs.getInt("quran_page", 0)
+        if (p < 1 || p > 604) { showSurahList(); return }
+        Thread {
+            val d = try { loadQuran() } catch (e: Throwable) { CrashLog.write(ctx, Thread.currentThread(), e); null }
+            ui.post { if (d == null) showSurahList() else showReader(d, p) }
+        }.start()
+    }
+
     private fun showSurahList() {
         val (dlg, body) = screen(ctx.getString(R.string.deeny_quran))
         dlg.show()
@@ -748,7 +759,10 @@ class DeenyPage(
             text = label; textSize = 15f; paint.isFakeBoldText = true; gravity = Gravity.CENTER; setTextColor(Ui.primaryText(ctx))
             background = glassBg(18); setOnClickListener { onClick() }
         }
+        var self: android.app.Dialog? = null
         val (dlg, body) = screen(title(startPage), extra = { head ->
+            head.addView(hdrBtn("فهرس") { self?.dismiss(); showSurahList() },
+                LinearLayout.LayoutParams(px(58), px(36)).apply { marginEnd = px(8) })
             if (pdf == null) {
                 head.addView(hdrBtn("A\u2212") { maxSp = (maxSp - 2).coerceIn(16, 44); prefs.edit().putInt("quran_max", maxSp).apply(); adapter.notifyDataSetChanged() },
                     LinearLayout.LayoutParams(px(46), px(36)).apply { marginEnd = px(8) })
@@ -756,6 +770,7 @@ class DeenyPage(
                     LinearLayout.LayoutParams(px(46), px(36)))
             }
         }, scroll = false)
+        self = dlg
         body.setPadding(0, 0, 0, 0)
         body.addView(pager, LinearLayout.LayoutParams(-1, -1))
         pager.setCurrentItem((startPage - 1).coerceIn(0, 603), false)

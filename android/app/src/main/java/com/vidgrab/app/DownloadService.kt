@@ -1191,6 +1191,9 @@ class DownloadService : Service() {
             val siteTitle = produced0.nameWithoutExtension
             val produced = shortenName(produced0, tmpDir, !audioOnly, url)
             job.outBytes = produced.length()
+            // The cover goes into the file itself before it is copied, so the song in Downloads already has it. The
+            // thumbnail run further down happens after the copy and can only leave a picture next to the file.
+            if (audioOnly) embedCover(job, url, produced)
             val savedName = copyToDownloads(produced)
             // The site's own title is kept with the file, because the saved name is now only a couple of words.
             try { OrganizeStore.remember(this, savedName, url, InfoCache.fresh(this, url, fastPref), siteTitle) } catch (_: Exception) {}
@@ -1808,6 +1811,26 @@ class DownloadService : Service() {
             tmpDir.deleteRecursively()
             job.tmpPath = null
         }
+    }
+
+    /** Fetches the video's own thumbnail and writes it into [audio] as the cover picture. Best effort: any failure
+     *  leaves the song exactly as it was, because a missing cover must never cost a download. */
+    private fun embedCover(job: Job, url: String, audio: File) {
+        try {
+            val id = Regex("(?:v=|youtu\\.be/|/shorts/|/embed/)([A-Za-z0-9_-]{11})").find(url)?.groupValues?.get(1) ?: return
+            val tmp = File(audio.parentFile, "cover-" + id + ".jpg")
+            if (!tmp.exists() || tmp.length() <= 0) {
+                val c = java.net.URL("https://i.ytimg.com/vi/" + id + "/mqdefault.jpg").openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 10_000
+                c.readTimeout = 15_000
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")
+                if (c.responseCode != 200) { c.disconnect(); return }
+                c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                c.disconnect()
+            }
+            val why = CoverArt.embed(audio, tmp)
+            DlTiming.mark(job, "cover embed " + (if (why.isEmpty()) "ok " + tmp.length() + "B" else "skipped: " + why))
+        } catch (_: Throwable) {}
     }
 
     /** The second yt-dlp run of an audio download: thumbnail and lyrics into the temp folder, then the copies the

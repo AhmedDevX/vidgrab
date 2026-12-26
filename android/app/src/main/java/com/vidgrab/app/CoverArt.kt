@@ -96,30 +96,56 @@ object CoverArt {
             val top = boxes(raf, 0, len)
             val moov = top.firstOrNull { it.type == "moov" } ?: return "no moov"
             val kids = boxes(raf, moov.bodyStart, moov.end)
-            // An m4a out of the extractor usually carries a udta already (ffmpeg writes one for the encoder tag), so
-            // the cover goes inside it; a udta that already has a cover is left alone.
-            val udta = kids.firstOrNull { it.type == "udta" }
-            if (udta != null) {
-                val uk = boxes(raf, udta.bodyStart, udta.end)
-                if (uk.any { k -> k.type == "meta" && hasCover(raf, k) }) return "already tagged"
-            }
             val moovBody = readAt(raf, moov.bodyStart, moov.bodySize.toInt())
-            // Everything that sits after the moov moves by the size of what is added, so absolute chunk offsets in the
-            // moov itself have to move with it. A fragmented file keeps its offsets relative to each moof, which moves
-            // whole, so nothing to do there.
             val covr = box("covr", box("data", byteArrayOf(0, 0, 0, if (isPng(img)) 14 else 13, 0, 0, 0, 0) + img))
-            val ilst = box("ilst", covr)
             val hdlr = full("hdlr", 0, 0, byteArrayOf(0, 0, 0, 0) + "mdir".toByteArray(Charsets.ISO_8859_1) +
                 "appl".toByteArray(Charsets.ISO_8859_1) + ByteArray(9))
-            val meta = full("meta", 0, 0, hdlr + ilst)
-            val newMoov = if (udta != null) {
-                // That udta, plus the cover, in place: its other boxes are kept.
-                val keep = readAt(raf, udta.bodyStart, udta.bodySize.toInt())
-                val at = (udta.start - moov.bodyStart).toInt()
-                box("moov", moovBody.copyOfRange(0, at) + box("udta", keep + meta) +
-                    moovBody.copyOfRange(at + udta.size.toInt(), moovBody.size))
+            // An m4a from the extractor usually carries udta/meta/ilst already (ffmpeg writes the encoder tag there),
+            // so the cover joins that ilst instead of a second meta being nested beside it. A file that already has a
+            // covr is left alone: the first picture wins.
+            val udta = kids.firstOrNull { it.type == "udta" }
+            val udtaBody: ByteArray
+            if (udta == null) {
+                udtaBody = full("meta", 0, 0, hdlr + box("ilst", covr))
             } else {
-                box("moov", moovBody + box("udta", meta))
+                val uk = boxes(raf, udta.bodyStart, udta.end)
+                val meta = uk.firstOrNull { it.type == "meta" }
+                if (meta != null) {
+                    val mk = boxes(raf, meta.bodyStart + 4, meta.end)
+                    if (mk.any { it.type == "ilst" } && boxes(raf, mk.first { it.type == "ilst" }.bodyStart, mk.first { it.type == "ilst" }.end).any { it.type == "covr" }) {
+                        return "already tagged"
+                    }
+                    val head = readAt(raf, meta.bodyStart, 4)
+                    val out = java.io.ByteArrayOutputStream()
+                    out.write(head)
+                    var hadHdlr = false
+                    var ilstBytes = ByteArray(0)
+                    for (k in mk) {
+                        if (k.type == "ilst") { ilstBytes = readAt(raf, k.bodyStart, k.bodySize.toInt()); continue }
+                        if (k.type == "hdlr") hadHdlr = true
+                        out.write(readAt(raf, k.start, k.size.toInt()))
+                    }
+                    if (!hadHdlr) out.write(hdlr)
+                    out.write(box("ilst", ilstBytes + covr))
+                    // Rebuild the udta with the meta replaced by the one that now carries the cover.
+                    val before = java.io.ByteArrayOutputStream()
+                    for (k in uk) {
+                        if (k.type == "meta") before.write(box("meta", out.toByteArray()))
+                        else before.write(readAt(raf, k.start, k.size.toInt()))
+                    }
+                    udtaBody = before.toByteArray()
+                } else {
+                    val withMeta = java.io.ByteArrayOutputStream()
+                    withMeta.write(readAt(raf, udta.bodyStart, udta.bodySize.toInt()))
+                    withMeta.write(full("meta", 0, 0, hdlr + box("ilst", covr)))
+                    udtaBody = withMeta.toByteArray()
+                }
+            }
+            val newMoov = if (udta == null) box("moov", moovBody + box("udta", udtaBody))
+            else {
+                val at = (udta.start - moov.bodyStart).toInt()
+                box("moov", moovBody.copyOfRange(0, at) + box("udta", udtaBody) +
+                    moovBody.copyOfRange(at + udta.size.toInt(), moovBody.size))
             }
             val delta = (newMoov.size - moov.size).toLong()
             if (delta > 0) {
