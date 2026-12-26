@@ -503,7 +503,7 @@ jobs:
           # if/then/fi cannot survive here. The checks live in tools/emulator-smoke.sh.
           # Two scripts in one line: the launch verdict, then real screenshots of the selection panel in each theme.
           # The smoke exit code is kept and returned, so the screenshots can never turn a red launch green.
-          script: bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk; SMOKE=$?; bash tools/emulator-screens.sh; bash tools/mux-bench.sh; bash tools/net-transfer.sh emulator-apk/app-x86_64.apk emulator-debug-apk/app-x86_64-debug.apk || true; exit $SMOKE
+          script: bash tools/mux-bench.sh; bash tools/emulator-smoke.sh emulator-apk/app-x86_64.apk; SMOKE=$?; bash tools/emulator-screens.sh; bash tools/net-transfer.sh emulator-apk/app-x86_64.apk emulator-debug-apk/app-x86_64-debug.apk || true; exit $SMOKE
 
       - name: Keep what the launch test saw
         if: always()

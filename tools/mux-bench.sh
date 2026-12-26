@@ -13,6 +13,12 @@ if [ -z "$AJ" ] || [ -z "$D8" ]; then
   echo "mux-bench: no android.jar or d8 under $SDK"; exit 0
 fi
 
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "mux-bench: installing ffmpeg"
+  sudo apt-get update -qq >/dev/null 2>&1
+  sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || { echo "mux-bench: no ffmpeg, cannot build the pair"; exit 0; }
+fi
+
 WORK="$(mktemp -d)"
 echo "mux-bench: pair in $WORK"
 ffmpeg -y -v error -f lavfi -i "testsrc2=size=1280x720:rate=30000/1001" -t 120 \
