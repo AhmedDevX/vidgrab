@@ -376,62 +376,46 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            WAGHA 1.6.53-test
+            WAGHA 1.6.54-test
 
-            Every video played sound with no picture. That is fixed, and so is the cover on songs, the download
-            speed, and the wrong length the list showed.
+            The Quran keeps named wirds now, and the update you tap inside the app is the small one.
 
-            No picture on any video:
-            - The file was joined by the app's own fast merge, and it wrote both tracks with the same track number.
-              Each downloaded stream is a one-track file that calls its track 1, and the merge never renumbered them,
-              so the finished file had a picture and a sound track both called 1. A phone keys its tracks by that
-              number, so the sound track took the picture's place: audio played, the screen stayed black. Every other
-              tool read the file as perfect, which is why it looked fine from here.
-            - The picture track is now 1 and the sound track 2, each track states its real length (a stream from
-              YouTube carries 0 there), and the file's index is written in front of the media instead of behind it,
-              so a player opens and seeks without walking the whole file first.
-            - The merge now checks its own work before the file is kept: two tracks, two different numbers, one
-              picture and one sound, the counts it wrote, every chunk inside the media data, and a length that
-              matches the tracks. It then decodes the first frames of both tracks. If either check fails the job
-              joins the file the old way, which is slower but known to play, instead of saving one that shows nothing.
+            Wirds (أوراد):
+            - A single remembered page was not what you asked for. The reader now keeps a list of wirds you make:
+              stand on a page, tap حفظ الصفحة, and type a name like ورد الجمعة. It stays saved until you delete it.
+            - Two buttons sit under the page: أورادي (n) opens the list, and حفظ الصفحة saves the page you are on.
+              Tapping a wird in the list opens its page.
+            - Every wird can be renamed (تغيير الاسم) and deleted (حذف) from its own row. A name another wird already
+              uses is refused, so two rows never read the same, and saving a name you already have moves that wird to
+              the page you are on instead of adding a second one.
+            - The Quran still opens where you stopped reading when you pick no wird.
 
-            Cover on songs:
-            - The thumbnail was saved as a separate picture next to the song, never inside it. It is now written into
-              the m4a as its cover, so the phone's player and the lock screen show the video's picture.
-
-            Speed:
-            - The downloader opens several connections per stream, and each one was being given a small slice of the
-              line by the server: 238 MB came down at 2.8 MB/s over 12 connections, 0.24 MB/s each, while a single
-              connection on its own reached 3.2 MB/s. The line was never the limit; the number of connections was.
-            - It now starts at 8 and adds more while each step still buys speed, up to 24 for the picture and 12 for
-              the sound, and stops at the line's real ceiling instead of guessing. Against a server that gives every
-              connection the same allowance, the same code went from 2.24 MB/s to 3.55 MB/s; on a 238 MB video that
-              is about 90 seconds down to about 50, if the line allows it.
-            - The timing file's per-connection numbers were also wrong: each connection's bytes were divided by the
-              age of the whole job, so the first connection always looked like the slowest. The next log will tell
-              the truth, and it now says every time the pool grows and why it stopped.
-
-            Wrong length in the list:
-            - The container was right all along (1:27:15); the list showed the phone's media index, which had
-              recorded 5:00:35. A finished download now writes its real length and picture size with the file, and a
-              row the index got wrong is corrected from the file itself and written back.
-
-            Quran:
-            - Tapping القرآن opens on the page you stopped at, and the فهرس button in the reader opens the surah list.
+            The small update:
+            - The app asked GitHub for the latest stable release, and every build you install is a test build, so it
+              never saw one: the update sheet never appeared and the patch that was already being published was never
+              used. On a test build it now looks at the release list itself, so Settings > Check for updates offers
+              the next test build.
+            - A release is now published only after its patch is attached to it. On v1.6.52-test the patch went up 25
+              minutes after the APK, so anyone updating in that window got the whole 97 MB file. The patch from the
+              build before is about 1 MB.
+            - The install is still a normal APK install, the same as before: the phone downloads the patch, rebuilds
+              the APK, checks it against the SHA-256 published with the release, and only then hands it to the
+              installer. A patch that fails or does not match falls back to the full file.
 
             What to check on the phone:
-            - a video download: does the picture show, with the sound in step, and does it seek;
-            - a song download: is the cover there in the player and on the lock screen;
-            - the same video again: how long the download takes, and send the timing file if it is still slow;
-            - the Downloads list: is the length of the video right;
-            - القرآن: does it open where you left it.
+            - القرآن: save two wirds on different pages, open each one from أورادي, rename one, delete one;
+            - الإعدادات > تحديث: does it offer the next build, and does it say the small file rather than the whole one.
 
-            What is not proved here: the merge is tested on this machine's own fixtures and the speed is measured
-            against a local server that throttles each connection the way your log does, not against YouTube from
-            your phone.
-          # A -test tag is a prerelease: the app's own updater reads /releases/latest, which skips
-          # prereleases, so a test build is never offered to everyone as an update.
+            What is not proved here: the wirds are tested as data and the screens are not, and no patch is applied to
+            a real installed APK from this machine.
+          # A -test tag is a prerelease. The app's updater reads /releases/latest for a normal install, which skips
+          # prereleases, so a test build is never offered to everyone; a phone that is itself on a -test build reads
+          # the release list instead (Updater.API_LIST).
           prerelease: ${{ contains(github.ref_name, '-test') }}
+          # Draft until the deltas job has attached the patches and the publish job below has flipped this. A phone
+          # that saw the release before its patch existed downloaded the whole 97 MB APK: that window was 25 minutes
+          # on v1.6.52-test, which is exactly when he taps update.
+          draft: true
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip
@@ -582,6 +566,24 @@ jobs:
           fi
           echo "Making deltas from: ${TAGS[*]}"
           python3 tools/release_deltas.py "$GITHUB_REF_NAME" "${TAGS[@]}"
+
+  # The release stays a draft until this runs, so a phone never sees a release whose patch is not there yet. It runs
+  # even when the deltas job failed or was skipped: a release with no patch is a whole-file update, which is what he
+  # had before, and is better than a release that never appears.
+  publish:
+    name: Publish the release after its deltas
+    needs: [release, deltas]
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Take the release out of draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName \
+            --jq '"published " + .tagName + " draft=" + (.isDraft|tostring) + " prerelease=" + (.isPrerelease|tostring)'
 
   # Draws app screens to PNGs so they can be looked at, instead of only asserted about. It runs only when the dispatch
   # asks for it, it is not a release path, and the images are the artifact. Robolectric's native graphics draws the

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -30,6 +31,10 @@ object Updater {
     /** Ceiling for an update download whose size the release did not state (APK or delta). */
     private const val MAX_UPDATE_BYTES = 2_000_000_000L
     private const val API = "https://api.github.com/repos/AhmedDevX/vidgrab/releases/latest"
+    /** The release list, used instead of [API] when the installed build is itself a -test build. /releases/latest
+     *  skips prereleases, and every build he installs is a prerelease, so that endpoint could never see the update
+     *  he is being told about: the in-app update never offered one, and the small delta was never reached. */
+    private const val API_LIST = "https://api.github.com/repos/AhmedDevX/vidgrab/releases?per_page=20"
     private var checked = false
 
     class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long,
@@ -68,8 +73,44 @@ object Updater {
     const val ERR_RATE = 2
     const val ERR_OTHER = 3
 
-    private fun fetchLatest(): Fetch = try {
-        val c = (URL(API).openConnection() as HttpURLConnection).apply {
+    /** A release object as the app needs it: the APK for this phone's ABI, its size, and every asset by name. */
+    private fun releaseOf(j: JSONObject): Release {
+        val suffix = apkSuffix(Build.SUPPORTED_ABIS)
+        var url: String? = null; var size = 0L; var apkName: String? = null; var apkDigest: String? = null
+        val all = HashMap<String, Pair<String, Long>>()
+        val assets = j.optJSONArray("assets")
+        if (assets != null) for (i in 0 until assets.length()) {
+            val a = assets.getJSONObject(i)
+            val name = a.optString("name")
+            all[name] = Pair(a.optString("browser_download_url"), a.optLong("size"))
+            if (suffix != null && name.endsWith(suffix)) {
+                url = a.optString("browser_download_url"); size = a.optLong("size"); apkName = name
+                apkDigest = a.optString("digest").lowercase().removePrefix("sha256:").takeIf { Regex("[0-9a-f]{64}").matches(it) }
+            }
+        }
+        return Release(j.optString("tag_name"), j.optString("html_url"), url, size, all, apkName, apkDigest)
+    }
+
+    /** The newest release in a list, drafts left out. Prereleases count: a phone on a -test build is offered the next
+     *  -test build, which is the only kind he installs. */
+    fun newestOf(a: JSONArray): JSONObject? {
+        var best: JSONObject? = null
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            if (o.optBoolean("draft")) continue
+            val tag = o.optString("tag_name")
+            if (tag.isEmpty()) continue
+            val held = best
+            if (held == null || isNewer(tag, held.optString("tag_name"))) best = o
+        }
+        return best
+    }
+
+    /** [current] decides which endpoint is asked: a -test build looks at the release list, anything else keeps to
+     *  /releases/latest so a test build is never offered to a normal install. */
+    private fun fetchLatest(current: String): Fetch = try {
+        val testBuild = current.contains("-test", ignoreCase = true)
+        val c = (URL(if (testBuild) API_LIST else API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000; readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "VidGrab-app")
@@ -77,21 +118,11 @@ object Updater {
         val code = c.responseCode
         if (code == 403 || code == 429) Fetch(null, ERR_RATE)
         else if (code != 200) Fetch(null, ERR_OTHER) else {
-            val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            val suffix = apkSuffix(Build.SUPPORTED_ABIS)
-            var url: String? = null; var size = 0L; var apkName: String? = null; var apkDigest: String? = null
-            val all = HashMap<String, Pair<String, Long>>()
-            val assets = j.optJSONArray("assets")
-            if (assets != null) for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                val name = a.optString("name")
-                all[name] = Pair(a.optString("browser_download_url"), a.optLong("size"))
-                if (suffix != null && name.endsWith(suffix)) {
-                    url = a.optString("browser_download_url"); size = a.optLong("size"); apkName = name
-                    apkDigest = a.optString("digest").lowercase().removePrefix("sha256:").takeIf { Regex("[0-9a-f]{64}").matches(it) }
-                }
-            }
-            Fetch(Release(j.optString("tag_name"), j.optString("html_url"), url, size, all, apkName, apkDigest), ERR_NONE)
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            if (testBuild) {
+                val o = newestOf(JSONArray(body))
+                if (o == null) Fetch(null, ERR_OTHER) else Fetch(releaseOf(o), ERR_NONE)
+            } else Fetch(releaseOf(JSONObject(body)), ERR_NONE)
         }
     } catch (_: java.net.UnknownHostException) { Fetch(null, ERR_OFFLINE)
     } catch (_: java.net.SocketTimeoutException) { Fetch(null, ERR_OFFLINE)
@@ -116,10 +147,10 @@ object Updater {
         val old = button?.text
         button?.isEnabled = false; button?.text = act.getString(R.string.update_checking)
         act.lifecycleScope.launch {
-            val f = withContext(Dispatchers.IO) { fetchLatest() }
+            val current = currentVersion(act)
+            val f = withContext(Dispatchers.IO) { fetchLatest(current) }
             button?.isEnabled = true; button?.text = old
             if (act.isFinishing || act.isDestroyed) return@launch
-            val current = currentVersion(act)
             val rel = f.rel
             if (rel == null || rel.tag.isEmpty()) {
                 val msg = when (f.err) {
@@ -144,8 +175,8 @@ object Updater {
         if (checked) return
         checked = true
         act.lifecycleScope.launch {
-            val rel = withContext(Dispatchers.IO) { fetchLatest() }.rel ?: return@launch
             val current = currentVersion(act)
+            val rel = withContext(Dispatchers.IO) { fetchLatest(current) }.rel ?: return@launch
             if (rel.tag.isEmpty() || !isNewer(rel.tag, current)) return@launch
             if (act.isFinishing || act.isDestroyed) return@launch
             offer(act, rel, current)

@@ -2,6 +2,12 @@
 
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
+## v1.6.54
+
+- The Quran keeps named wirds. A single remembered page was not what he asked for: the reader now holds a list he makes, each entry a name he typed and the page it stands on. حفظ الصفحة under the page saves the page he is on, أورادي (n) lists them, and tapping one opens its page. Every entry can be renamed and deleted from its own row. A name another wird already uses is refused, and saving a name he already has moves that wird instead of adding a second one. The reader still opens where he stopped reading when he picks no wird. The list is one preference value (JSON), so a name can hold any character, and a value that no longer parses reads as an empty list instead of breaking the screen.
+- The in-app update finds the builds he actually installs. The updater asked `/releases/latest`, which skips prereleases, and every build he installs is a `-test` prerelease, so the sheet never appeared and the small patch that was already being published was never reached. A phone on a `-test` build now reads the release list and picks the newest by version number; a normal install still reads `/releases/latest`, so a test build is never offered to anyone else.
+- A release is published only after its patch is attached. The release is created as a draft and a `publish` job takes it out of draft once the deltas job has run, so a phone never sees a release whose patch is not there yet. On v1.6.52-test the patch went up 25 minutes after the APK; the patch from the build before it is about 1 MB against a 97 MB APK.
+
 ## v1.6.18
 
 - Remove from list is where it was looked for. It was only reachable by holding a file and using the selection bar; it is now in the file's own three-dot menu, next to Rename and Share. It removes the file from this list only, keyed on name and size, and the bar at the top of the list puts it back for a few seconds. The file itself is never touched.

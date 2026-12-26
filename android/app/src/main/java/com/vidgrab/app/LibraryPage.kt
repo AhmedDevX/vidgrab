@@ -304,6 +304,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private var wasRunning = false
     /** True while a pull-to-refresh is running, so a second pull does not stack another scan on top. */
     private var pullBusy = false
+    /** The line at the top of the Downloads list that says a pull is rescanning, and the bar inside it. */
+    private var pullIndicator: View? = null
+    private var pullBar: GlowProgress? = null
     private var showTrash = false
     // Multi-select: long-press a row to start, tap rows to add or remove.
     private var selecting = false
@@ -1028,6 +1031,22 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         // A ScrollView takes exactly one direct child, so both go into one column and the column goes into the scroll.
         root.removeView(runningBox)
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        // The pull has its own line at the very top of the list, so the gesture answers where the finger was. It is the
+        // same bar the download rows use, sweeping while the rescan runs, and it takes no room when nothing is pulled.
+        val pullRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, (10 * dp).toInt(), 0, (8 * dp).toInt())
+        }
+        val pullBarView = GlowProgress(context).apply { setIndeterminate(true) }
+        pullBar = pullBarView
+        pullRow.addView(pullBarView, LinearLayout.LayoutParams((120 * dp).toInt(), (10 * dp).toInt()))
+        pullRow.addView(TextView(context).apply {
+            text = context.getString(R.string.lib_refreshing); textSize = 12.5f
+            setTextColor(Ui.secondaryText(context)); setPadding((10 * dp).toInt(), 0, 0, 0)
+        })
+        pullIndicator = pullRow
+        column.addView(pullRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         column.addView(runningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         scroller.addView(column, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1048,8 +1067,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (pullBusy) return
         pullBusy = true
         val label = context.getString(R.string.lib_refreshing)
+        // The line at the top of the list is the answer to the gesture; the toast stays only for the empty list, where
+        // there is no list to put it on top of.
+        pullIndicator?.visibility = View.VISIBLE
+        pullBar?.setIndeterminate(true)
         if (empty.visibility == View.VISIBLE) { empty.text = label; }
-        else { Toast.makeText(context.applicationContext, label, Toast.LENGTH_SHORT).show() }
         Thread {
             var failed = false
             try {
@@ -1059,6 +1081,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             } catch (_: Throwable) { failed = true }
             ui.post {
                 pullBusy = false
+                pullIndicator?.visibility = View.GONE
+                if (empty.visibility == View.VISIBLE) empty.text = context.getString(R.string.lib_empty)
                 try { refresh() } catch (_: Throwable) { failed = true }
                 if (failed) {
                     // Never leave the old list looking like a fresh one.

@@ -268,6 +268,14 @@ class DeenyPage(
 
     private fun toArabicDigits(n: Int): String = n.toString().map { '\u0660' + (it - '0') }.joinToString("")
 
+    /** The small pill buttons the Quran screens use: the surah index, the text sizes, and the wird controls. */
+    private fun hdrBtn(label: String, onClick: () -> Unit) = TextView(ctx).apply {
+        text = label; textSize = 15f; paint.isFakeBoldText = true; gravity = Gravity.CENTER; setTextColor(Ui.primaryText(ctx))
+        background = glassBg(18); setOnClickListener { onClick() }
+    }
+
+    private fun toast(text: String) = android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_SHORT).show()
+
     private fun failed(body: LinearLayout) {
         body.removeAllViews()
         body.addView(TextView(ctx).apply {
@@ -616,6 +624,132 @@ class DeenyPage(
         }.start()
     }
 
+    // ------------------------------------------------------------- saved wirds (أوراد)
+    // He reads in wirds: he stands on a page, saves it under a name he chose, keeps several of them, and picks one
+    // when he opens the Quran. The last page he read is still remembered separately, so the reader opens there when
+    // he picks no wird.
+    private fun wirds() = QuranWirds.parse(prefs.getString(QuranWirds.KEY, null))
+
+    private fun setWirds(list: List<QuranWirds.Wird>) {
+        prefs.edit().putString(QuranWirds.KEY, QuranWirds.encode(list)).apply()
+    }
+
+    private fun wirdsLabel() = ctx.getString(R.string.quran_wirds_count, toArabicDigits(wirds().size))
+
+    /** The surah a page falls in, for the line under a wird's name. */
+    private fun surahAtPage(d: QData?, page: Int): String {
+        if (d == null) return ""
+        return try {
+            val i = d.pageStart[page.coerceIn(1, QuranWirds.PAGES)].coerceAtMost(d.sura.size - 1)
+            d.surahs[d.sura[i] - 1].name
+        } catch (_: Throwable) { "" }
+    }
+
+    /** Saves the page he is standing on under a name he types. A name he already used moves to this page, so saving
+     *  the same wird again updates it instead of leaving two rows reading the same. */
+    private fun askSaveWird(page: Int, after: () -> Unit) {
+        val here = QuranWirds.atPage(wirds(), page)
+        val field = android.widget.EditText(ctx).apply {
+            setSingleLine(); setSelectAllOnFocus(true); textSize = 16f
+            setText(here?.name ?: "")
+            hint = ctx.getString(R.string.quran_wird_name_hint)
+            setTextColor(Ui.primaryText(ctx)); setHintTextColor(Ui.secondaryText(ctx))
+            background = glassBg(14); setPadding(px(14), px(12), px(14), px(12))
+        }
+        val msg = if (here != null) ctx.getString(R.string.quran_wird_here, here.name)
+            else ctx.getString(R.string.quran_wird_save_msg, toArabicDigits(page))
+        GlassDialog.build(ctx, ctx.getString(R.string.quran_wird_save_title), msg,
+            ctx.getString(android.R.string.ok), {
+                val name = QuranWirds.cleanName(field.text.toString())
+                if (name.isEmpty()) {
+                    // The sheet closes on OK, so an empty name opens it again rather than losing the tap.
+                    toast(ctx.getString(R.string.quran_wird_need_name))
+                    askSaveWird(page, after)
+                } else {
+                    setWirds(QuranWirds.put(wirds(), name, page))
+                    toast(ctx.getString(R.string.quran_wird_saved, name))
+                    after()
+                }
+            }, ctx.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check).also {
+            it.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        }.dialog.show()
+    }
+
+    /** The saved wirds: tap one to open its page, or rename and delete it from its own row. */
+    private fun showWirds(d: QData?, onPick: (Int) -> Unit) {
+        val (dlg, body) = screen(ctx.getString(R.string.quran_wirds))
+        fun fill() {
+            body.removeAllViews()
+            val list = wirds()
+            if (list.isEmpty()) body.addView(note(ctx.getString(R.string.quran_wird_none)))
+            list.forEachIndexed { i, w ->
+                val card = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(px(16), px(12), px(16), px(10)); background = glassBg()
+                    setOnClickListener { dlg.dismiss(); onPick(w.page) }
+                }
+                card.addView(TextView(ctx).apply {
+                    text = w.name; textSize = 19f; paint.isFakeBoldText = true; setTextColor(Ui.primaryText(ctx))
+                })
+                card.addView(TextView(ctx).apply {
+                    text = ctx.getString(R.string.quran_wird_line, toArabicDigits(w.page), surahAtPage(d, w.page))
+                    textSize = 13f; setTextColor(Ui.secondaryText(ctx))
+                })
+                val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(8), 0, 0) }
+                actions.addView(hdrBtn(ctx.getString(R.string.quran_wird_rename)) { askRenameWird(i) { fill() } },
+                    LinearLayout.LayoutParams(0, px(34), 1f).apply { marginEnd = px(8) })
+                actions.addView(hdrBtn(ctx.getString(R.string.quran_wird_delete)) { askDeleteWird(i) { fill() } },
+                    LinearLayout.LayoutParams(0, px(34), 1f))
+                card.addView(actions, LinearLayout.LayoutParams(-1, -2))
+                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
+            }
+            body.addView(note(ctx.getString(R.string.quran_wird_hint)))
+        }
+        fill()
+        dlg.show()
+    }
+
+    private fun askRenameWird(index: Int, after: () -> Unit) {
+        val list = wirds()
+        val w = list.getOrNull(index) ?: return
+        val field = android.widget.EditText(ctx).apply {
+            setSingleLine(); setSelectAllOnFocus(true); textSize = 16f
+            setText(w.name)
+            setTextColor(Ui.primaryText(ctx)); setHintTextColor(Ui.secondaryText(ctx))
+            background = glassBg(14); setPadding(px(14), px(12), px(14), px(12))
+        }
+        GlassDialog.build(ctx, ctx.getString(R.string.quran_wird_rename), null,
+            ctx.getString(android.R.string.ok), {
+                val name = QuranWirds.cleanName(field.text.toString())
+                when {
+                    name.isEmpty() -> {
+                        toast(ctx.getString(R.string.quran_wird_need_name))
+                        askRenameWird(index, after)
+                    }
+                    QuranWirds.nameTaken(list, name, index) -> toast(ctx.getString(R.string.quran_wird_name_taken))
+                    else -> {
+                        setWirds(QuranWirds.rename(list, index, name))
+                        toast(ctx.getString(R.string.quran_wird_renamed))
+                        after()
+                    }
+                }
+            }, ctx.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check).also {
+            it.body.addView(field, LinearLayout.LayoutParams(-1, -2))
+        }.dialog.show()
+    }
+
+    private fun askDeleteWird(index: Int, after: () -> Unit) {
+        val list = wirds()
+        val w = list.getOrNull(index) ?: return
+        GlassDialog.build(ctx, ctx.getString(R.string.quran_wird_delete),
+            ctx.getString(R.string.quran_wird_delete_ask, w.name),
+            ctx.getString(R.string.quran_wird_delete), {
+                setWirds(QuranWirds.remove(list, index))
+                toast(ctx.getString(R.string.quran_wird_deleted))
+                after()
+            }, ctx.getString(android.R.string.cancel), null, badge = R.drawable.ic_close).dialog.show()
+    }
+
     private fun showSurahList() {
         val (dlg, body) = screen(ctx.getString(R.string.deeny_quran))
         dlg.show()
@@ -625,6 +759,7 @@ class DeenyPage(
                 if (d == null) { failed(body); return@post }
                 val cont = prefs.getInt("quran_page", 1).coerceIn(1, 604)
                 body.addView(row(ctx.getString(R.string.quran_continue, toArabicDigits(cont))) { showReader(d, cont) })
+                if (wirds().isNotEmpty()) body.addView(row(wirdsLabel(), 17f) { dlg.dismiss(); showWirds(d) { page -> showReader(d, page) } })
                 body.addView(row(ctx.getString(R.string.quran_listen), 17f) { showReciters() })
                 body.addView(row(ctx.getString(R.string.quran_pdf_import), 15f) { askPdfSource() })
                 if (pdfFile().exists() && prefs.getInt("quran_pdf_pages", 0) == 0) try {
@@ -755,10 +890,6 @@ class DeenyPage(
             val i = d.pageStart[page].coerceAtMost(d.sura.size - 1)
             return ctx.getString(R.string.quran_surah_word, d.surahs[d.sura[i] - 1].name) + "  \u2022  " + ctx.getString(R.string.quran_page_word, toArabicDigits(page))
         }
-        fun hdrBtn(label: String, onClick: () -> Unit) = TextView(ctx).apply {
-            text = label; textSize = 15f; paint.isFakeBoldText = true; gravity = Gravity.CENTER; setTextColor(Ui.primaryText(ctx))
-            background = glassBg(18); setOnClickListener { onClick() }
-        }
         var self: android.app.Dialog? = null
         val (dlg, body) = screen(title(startPage), extra = { head ->
             head.addView(hdrBtn("فهرس") { self?.dismiss(); showSurahList() },
@@ -772,7 +903,21 @@ class DeenyPage(
         }, scroll = false)
         self = dlg
         body.setPadding(0, 0, 0, 0)
-        body.addView(pager, LinearLayout.LayoutParams(-1, -1))
+        body.addView(pager, LinearLayout.LayoutParams(-1, 0, 1f))
+        // The wird controls sit under the page instead of in the header, so a swipe never lands on them and the header
+        // keeps its room for the surah index and the two text sizes.
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(px(10), px(8), px(10), px(10))
+        }
+        val wirdsBtn = hdrBtn(wirdsLabel()) {
+            showWirds(d) { page -> pager.setCurrentItem((page - 1).coerceIn(0, 603), true) }
+        }
+        bar.addView(wirdsBtn, LinearLayout.LayoutParams(0, px(40), 1f).apply { marginEnd = px(8) })
+        bar.addView(hdrBtn(ctx.getString(R.string.quran_save_page)) {
+            askSaveWird(pager.currentItem + 1) { wirdsBtn.text = wirdsLabel() }
+        }, LinearLayout.LayoutParams(0, px(40), 1f))
+        body.addView(bar, LinearLayout.LayoutParams(-1, -2))
         pager.setCurrentItem((startPage - 1).coerceIn(0, 603), false)
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
