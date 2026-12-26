@@ -204,6 +204,9 @@ object Mp4Remux {
         val newStarts: LongArray,
         /** Samples read from the fragments, or null when the file has a plain sample table. */
         val samples: List<Sample>?,
+        /** The first sample's presentation time in media ticks: the decode time it lands on plus its composition
+         *  offset. Zero for a plain sample table, whose own edit list is left alone. */
+        val firstPts: Long = 0,
     )
 
     private fun open(file: File): Input {
@@ -248,8 +251,19 @@ object Mp4Remux {
         if (fragmented) {
             val samples = fragmentSamples(raf, top, moov, trak)
             val dur = samples.sumOf { it.dur }
+            // Where the picture or the sound actually starts on the presentation timeline. A stream with B-frames
+            // decodes its first sample at 0 but shows it two frames later, and that difference is what an edit list
+            // exists to state. The output needs it, because the input's own edit list cannot be reused.
+            var dts = 0L
+            var earliest = Long.MAX_VALUE
+            for (s in samples) {
+                val pts = dts + s.cts
+                if (pts < earliest) earliest = pts
+                dts += s.dur
+            }
+            val firstPts = if (earliest == Long.MAX_VALUE || earliest < 0L) 0L else earliest
             return Input(file, raf, moov, trak, stbl, handler, timescale, samples.size.toLong(),
-                if (timescale > 0) dur * 1_000_000L / timescale else 0L, spans, LongArray(spans.size), samples)
+                if (timescale > 0) dur * 1_000_000L / timescale else 0L, spans, LongArray(spans.size), samples, firstPts)
         }
         return Input(file, raf, moov, trak, stbl, handler, timescale, sampleCount, endUs, spans, LongArray(spans.size), null)
     }
@@ -313,7 +327,24 @@ object Mp4Remux {
             newMdia = rebuild(inp.raf, mdia, mapOf("minf" to newMinf))
         }
         val replace = HashMap<String, ByteArray>()
+        val drop = HashSet<String>()
         replace["mdia"] = newMdia
+        if (samples != null) {
+            // The input's edit list describes the timeline of the sample table that was just thrown away, so it is
+            // rebuilt here rather than copied. A DASH init states segment_duration 0 ("unknown") and media_time
+            // 1024; a player that reads that against the new table starts the picture late or shows nothing while
+            // every count and the movie length still add up. That is what 1.6.54 shipped.
+            val stated = elstMediaTime(inp.raf, inp.trak)
+            val mediaTime = if (stated != null && stated >= 0L) stated else inp.firstPts
+            if (mediaTime > 0L) {
+                val dur = if (movieScale > 0) inp.endUs * movieScale / 1_000_000L else 0L
+                replace["edts"] = box("edts", box("elst", elstBox(dur, mediaTime)))
+            } else {
+                // No edit is the same statement as "start at the media's first sample": an empty edit would hold the
+                // track back by a gap instead, which is the one thing that must never be carried over.
+                drop.add("edts")
+            }
+        }
         val tkhd = path(inp.raf, inp.trak, "tkhd")
         if (tkhd != null) {
             val b = readAt(inp.raf, tkhd.start, tkhd.size.toInt())
@@ -325,12 +356,41 @@ object Mp4Remux {
             if (ver == 1 && durAt + 8 <= b.size) put64(b, durAt, dur) else if (durAt + 4 <= b.size) put32(b, durAt, dur)
             replace["tkhd"] = b
         }
-        return rebuild(inp.raf, inp.trak, replace)
+        return rebuild(inp.raf, inp.trak, replace, drop)
     }
 
-    /** Copy [box] with some of its children replaced; children not named are copied byte for byte. */
-    private fun rebuild(raf: RandomAccessFile, box: Box, replace: Map<String, ByteArray>): ByteArray {
-        val kids = boxes(raf, box.bodyStart, box.end)
+    /** The media time the track's first edit starts at, or null when it has no edit list. A negative value is an empty
+     *  edit: a gap in front of the media, not a place to start reading it. */
+    private fun elstMediaTime(raf: RandomAccessFile, trak: Box): Long? {
+        val edts = child(raf, trak, "edts") ?: return null
+        val elst = child(raf, edts, "elst") ?: return null
+        if (elst.bodySize < 20L) return null
+        val b = readAt(raf, elst.bodyStart, minOf(elst.bodySize, 32L).toInt())
+        if (u32(b, 4) < 1L) return null
+        return if (b[0].toInt() == 1) {
+            if (b.size < 24) null else ByteBuffer.wrap(b).getLong(16)
+        } else {
+            ByteBuffer.wrap(b).getInt(12).toLong()
+        }
+    }
+
+    /** One edit that plays the media from [mediaTime] for [duration] movie ticks: the entry ffmpeg writes, and the one
+     *  every player reads. Version 0, because 32-bit fields are what the platform parsers expect. */
+    private fun elstBox(duration: Long, mediaTime: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        writeU32(out, 0)
+        writeU32(out, 1)
+        writeU32(out, duration)
+        writeU32(out, mediaTime and 0xffffffffL)
+        writeU32(out, 0x00010000)      // media_rate 1.0
+        return out.toByteArray()
+    }
+
+    /** Copy [box] with some of its children replaced; children not named are copied byte for byte, and children named
+     *  in [drop] are left out. */
+    private fun rebuild(raf: RandomAccessFile, box: Box, replace: Map<String, ByteArray>,
+                        drop: Set<String> = emptySet()): ByteArray {
+        val kids = boxes(raf, box.bodyStart, box.end).filter { it.type !in drop }
         var size = box.header.toLong()
         for (k in kids) size += if (replace.containsKey(k.type)) replace[k.type]!!.size.toLong() else k.size
         if (size > Int.MAX_VALUE) throw Fail("box too large")
@@ -634,6 +694,26 @@ object Mp4Remux {
                     if (at2 + (if (wide) 8 else 4) > co.size) throw Fail("truncated chunk offsets")
                     val off = if (wide) u64(co, at2) else u32(co, at2)
                     if (off < mdat.bodyStart || off >= mdat.end) throw Fail("a chunk points outside the media data")
+                }
+                // An edit list carried over from the input holds the track back or starts it past its own media, and
+                // every count above still adds up while a player shows a late picture or none at all. So the edit, if
+                // there is one, must be a single real edit that starts inside the track.
+                val edts = child(raf, trak, "edts")
+                if (edts != null) {
+                    val elst = child(raf, edts, "elst") ?: throw Fail("a track has an edit box with no edit list")
+                    val eb = readAt(raf, elst.bodyStart, minOf(elst.bodySize, 32L).toInt())
+                    if (eb.size < 20 || u32(eb, 4) != 1L) throw Fail("a track's edit list is not one entry")
+                    val mt = if (eb[0].toInt() == 1) ByteBuffer.wrap(eb).getLong(16) else ByteBuffer.wrap(eb).getInt(12).toLong()
+                    if (mt < 0L) throw Fail("a track carries an empty edit")
+                    val sttsBox = child(raf, stbl, "stts") ?: throw Fail("a track has no time table")
+                    val sb = readAt(raf, sttsBox.bodyStart, sttsBox.bodySize.toInt())
+                    var ticks = 0L
+                    val entries = u32(sb, 4).toInt()
+                    for (k in 0 until entries) {
+                        if (8 + 8 * (k + 1) > sb.size) break
+                        ticks += u32(sb, 8 + 8 * k) * u32(sb, 12 + 8 * k)
+                    }
+                    if (mt >= ticks) throw Fail("an edit starts past the end of its track")
                 }
             }
             if (!video || !audio) throw Fail("merged file is missing a picture or a sound track")
