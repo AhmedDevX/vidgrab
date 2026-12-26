@@ -376,44 +376,42 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            WAGHA 1.6.55-test
+            WAGHA 1.6.56-test
 
-            Two things he reported: the picture runs late and stutters on a downloaded video, and a song takes
-            thirteen seconds to arrive.
+            Two things he reported on 1.6.55: the picture still stuttered on a downloaded video, and a song was saved as a file called "a", with no name.
 
-            The late picture:
-            - The merge that joins the picture and the sound was copying the edit list out of the source file. That
-              list belongs to the sample table the merge rebuilds, so in the finished file it told the player to hold
-              the picture back or to start it at nothing, while the length and every count still read correct. That is
-              why 1.6.53 fixed the missing picture and left a late, stuttering one.
-            - The merge now writes its own edit list from the samples it actually wrote: one edit, the track's real
-              length, and the media time the track really starts at. An empty edit from the source is dropped, never
-              copied.
-            - The file is checked before it is handed over: an output that carries an empty edit, more than one edit,
-              or an edit that starts past the end of its track is refused and the platform merge runs instead.
-            - Proved by decoding, not by counting: a 120 second pair merges to 3,600 of 3,600 frames with no error and
-              presentation times identical to ffmpeg's own merge of the same pair, both tracks starting at 0.000. The
-              1.6.54 merge of that pair reads 0 frames. A ten minute 720p pair merges in 271 ms to 18,000 of 18,000
-              frames over 600.000 seconds, frames evenly spaced.
+            The stutter:
+            - The merge that joins the picture and the sound was writing all of the video bytes and then all of the audio
+              bytes. A player that reads both tracks in time order then jumps between the two halves of the file for every
+              sample: on a 250 MB pair that is 111,247 jumps over a megabyte and 13.8 TB of total seek distance, against no
+              jump over a megabyte and 27 GB for the same pair interleaved.
+            - That is also why the last build passed its own check: a desktop decoder reads one track at a time and never
+              makes those jumps, so the file it called clean is the file the phone cannot play smoothly.
+            - Every download is now merged by Android's own muxer, which writes the interleaved file the phone's player is
+              built around.
+            - The fast merge stays only as the fallback for a pair the platform muxer refuses, and it now interleaves its
+              payload too, so neither path can produce the split layout again.
+            - The cost: the platform muxer is slower, about a millisecond per sample on his phone, so a long video can spend
+              a couple of minutes merging after the bytes arrive. The log now carries "fastdl mux ms=", so the next log says
+              what it really cost.
 
-            The song that took thirteen seconds:
-            - The transfer was 3.2 seconds. The other 6.95 seconds were the bundled downloader starting a fresh python
-              process before it printed a line, on a job whose own log says the sound needed no converting.
-            - An m4a song now skips that step: the links the app already holds are fetched directly over several
-              connections, the same way a video is, and nothing is converted. Every failure falls back to the old path.
-            - MP3 still goes through the old path, because it really does convert.
-            - The song keeps its tags: title and artist are written into the file beside the cover, so the Artists and
-              Albums pages still group it, and a cover that cannot be fetched no longer costs the tags.
+            The song saved as "a":
+            - The new m4a path named its output "a.<ext>", a temp name, and the step that shortens a name will not rename a
+              one-letter stem, so the temp name is what got saved, and the extension went with it.
+            - The file is named from the song's own title now, with the video id as the fallback and the extension taken from
+              the stream. The cover and the title and artist tags are still written, and they are written to the renamed file.
 
             What to check on the phone:
-            - download one video and watch the start: the picture should come with the sound, with no lag and no
-              stutter, and the length should still be right;
-            - download one song as M4A and check the log line: "range downloader: used, the sound is an m4a stream the
-              read already holds" and a first byte in the hundreds of milliseconds instead of 8,300;
-            - check that the song shows its artist on the Artists page.
+            - download a long video and watch past the middle: the picture should not stutter, and the length should still be
+              right;
+            - download a song: the file should carry the song's name and .m4a, and the artist should still show on the
+              Artists page;
+            - send the "fastdl mux ms=" line from one video, which tells us what the platform muxer costs on this phone.
 
-            What is not proved here: the merge fix was proved on real DASH files built here, not on a file off his
-            phone, and the audio path has not run on a phone yet.
+            What is not proved here: Android's own muxer could not be run off the phone, so its output is not checked here.
+            What is checked is the structure and the decode of the fallback merge on a pair built to the same shape, and the
+            layout numbers above. The merge time on his phone is unknown for this size, and the song naming has not run on a
+            phone yet.
           # A -test tag is a prerelease. The app's updater reads /releases/latest for a normal install, which skips
           # prereleases, so a test build is never offered to everyone; a phone that is itself on a -test build reads
           # the release list instead (Updater.API_LIST).
