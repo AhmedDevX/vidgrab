@@ -856,8 +856,24 @@ class PlayerActivity : AppCompatActivity() {
                 }
             })
         }
-        if (!video) buildCover(root, name)
+        if (!video) { buildCover(root, name); addFace(root, name) }
         buildPanel(root, p, video, pv, top)
+    }
+
+    private var face: PlayerFace? = null
+
+    /** The chosen shape, laid over the player. Playback stays with the activity and the service. */
+    private fun addFace(root: FrameLayout, name: String) {
+        val f = PlayerFace(this, Skin.shape(this), name)
+        f.onBack = { finish() }
+        f.onPlayPause = { PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() } }
+        f.onSeek = { frac ->
+            PlaybackBridge.player?.let { p -> if (p.duration > 0) p.seekTo((p.duration * frac).toLong()) }
+        }
+        f.onNext = { manualNext() }
+        f.onPrev = { manualPrev() }
+        face = f
+        root.addView(f.view, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun buildCover(root: FrameLayout, name: String) {
@@ -1205,7 +1221,13 @@ class PlayerActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
         if (uri != null) artExec.execute {
             val art = try { Covers.loadCover(this, uri, name, 900) } catch (_: Exception) { null }
-            art?.let { b -> Skin.dominant(b)?.let { c -> runOnUiThread { applySongPal(c) } } }
+            art?.let { b ->
+                val c = Skin.dominant(b)
+                runOnUiThread {
+                    if (c != null) applySongPal(c)
+                    face?.setCover(b, songPal ?: Skin.themeFallback(this@PlayerActivity))
+                }
+            }
             if (art != null) runOnUiThread {
                 if (curUri() != uri.toString() && intent.data != uri) return@runOnUiThread
                 // Cover-matched colours: the screen takes a dark tint of the artwork's average colour.
