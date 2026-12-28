@@ -994,7 +994,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openTab(idx: Int, fromPager: Boolean = false) {
         pagerHost?.current = idx
-        miniBarView?.post { updateMiniBar() }
+        miniBar?.root?.post { updateMiniBar() }
         when (idx) {
             0 -> showOnly(tabPages[0], 0, !fromPager)
             1 -> { showOnly(tabPages[1], 1, !fromPager); afterSlide(fromPager) { library?.refresh() } }
@@ -1153,88 +1153,80 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------- mini player
     // One bar above the bottom tab bar, on every page. It stays while a song keeps playing; tap reopens the player, long press stops.
 
-    private var miniBarView: View? = null
-    private var miniBarTitle: TextView? = null
-    private var miniBarPlay: ImageView? = null
-    private var miniBarShuf: ImageView? = null
-    private var miniBarArt: ImageView? = null
-    private val miniBarTick = object : Runnable { override fun run() { updateMiniBar(); miniBarView?.postDelayed(this, 1000) } }
+    private var miniBar: MiniBar? = null
+    private val artCache = HashMap<String, Bitmap?>()
+    private val miniBarTick = object : Runnable { override fun run() { updateMiniBar(); miniBar?.root?.postDelayed(this, 1000) } }
 
     private fun buildMiniBar() {
-        val dp = resources.displayMetrics.density
-        fun px(n: Int) = (n * dp).toInt()
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(px(12), px(10), px(12), px(10))
-            background = GradientDrawable().apply {
-                cornerRadius = 30 * dp
-                colors = intArrayOf(Ui.goldLight(this@MainActivity), Ui.goldDeep(this@MainActivity)); orientation = GradientDrawable.Orientation.LEFT_RIGHT
-            }
-            elevation = 12 * dp
-            visibility = View.GONE
+        val mb = MiniBar(this, Skin.shape(this))
+        mb.onTap = { reopenPlayerFromBar() }
+        mb.onLongTap = {
+            PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
+            PlaybackBridge.player = null
+            stopService(Intent(this, PlaybackService::class.java))
+            updateMiniBar()
         }
-        val artBox = FrameLayout(this).apply { background = Ui.tile(this@MainActivity); clipToOutline = true }
-        artBox.addView(ImageView(this).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(this@MainActivity)) },
-            FrameLayout.LayoutParams(px(20), px(20), android.view.Gravity.CENTER))
-        val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
-        artBox.addView(art, FrameLayout.LayoutParams(-1, -1))
-        bar.addView(artBox, LinearLayout.LayoutParams(px(56), px(56)))
-        val t = TextView(this).apply {
-            textSize = 16f; paint.isFakeBoldText = true; maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Ui.ink(this@MainActivity))
+        mb.onPlay = {
+            PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() }
+            updateMiniBar()
         }
-        bar.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(10) })
-        fun ctrl(res: Int, onClick: () -> Unit) = ImageView(this).apply {
-            setImageResource(res); setColorFilter(Ui.ink(this@MainActivity))
-            setPadding(px(8), px(8), px(8), px(8))
-            setOnClickListener { onClick() }
-        }
-        val shuf = ctrl(R.drawable.ic_shuffle) {
+        mb.onShuffle = {
             val on = !prefs.getBoolean("play_shuffle", false)
             prefs.edit().putBoolean("play_shuffle", on).putBoolean("autoplay_next", true).putBoolean("loop_video", false).apply()
             updateMiniBar()
         }
-        val play = ctrl(R.drawable.ic_pause) {
-            PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() }
-            updateMiniBar()
+        mb.onSeekFraction = { f ->
+            val pl = PlaybackBridge.player
+            if (pl != null && pl.duration > 0) pl.seekTo((pl.duration * f).toLong())
         }
-        bar.addView(shuf)
-        bar.addView(play)
-        bar.setOnClickListener { reopenPlayerFromBar() }
-        bar.setOnLongClickListener {
-            PlaybackBridge.player?.let { try { it.pause(); it.release() } catch (_: Exception) { } }
-            PlaybackBridge.player = null
-            stopService(Intent(this, PlaybackService::class.java))
-            updateMiniBar(); true
-        }
-        // In-flow just above the tab bar, so it shows on every page without covering content.
+        miniBar = mb
         val host = findViewById<android.widget.FrameLayout>(R.id.navHost)
         val parent = host.parent as LinearLayout
-        parent.addView(bar, parent.indexOfChild(host), LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(2), px(16), px(6)) })
-        miniBarView = bar; miniBarTitle = t; miniBarPlay = play; miniBarShuf = shuf; miniBarArt = art
-        bar.postDelayed(miniBarTick, 1000)
+        parent.addView(mb.root, parent.indexOfChild(host), mb.root.layoutParams ?: LinearLayout.LayoutParams(-1, -2))
+        mb.root.postDelayed(miniBarTick, 1000)
+    }
+
+    /** Switching the shape in Settings rebuilds the bar in place; nothing else about playback changes. */
+    private fun refreshMiniBarShape() {
+        val cur = miniBar ?: return
+        if (cur.shape == Skin.shape(this)) return
+        (cur.root.parent as? android.view.ViewGroup)?.removeView(cur.root)
+        buildMiniBar()
+        updateMiniBar()
     }
 
     private fun updateMiniBar() {
-        val bar = miniBarView ?: return
-        val p = PlaybackBridge.player ?: run { bar.visibility = View.GONE; return }
+        if (miniBar != null && miniBar?.shape != Skin.shape(this)) { refreshMiniBarShape(); return }
+        val bar = miniBar ?: return
+        val p = PlaybackBridge.player ?: run { bar.root.visibility = View.GONE; return }
         // The song bar shows only on the Downloads page (1) and the Player page (2); Home, YouTube, Share and Settings hide it.
-        if (lastNavIdx != 1 && lastNavIdx != 2) { bar.visibility = View.GONE; return }
-        bar.visibility = View.VISIBLE
+        if (lastNavIdx != 1 && lastNavIdx != 2) { bar.root.visibility = View.GONE; return }
+        bar.root.visibility = View.VISIBLE
         val title = PlaybackBridge.title
-        if (miniBarTitle?.text?.toString() != title) {
-            miniBarTitle?.text = title
-            miniBarArt?.setImageBitmap(null); miniBarArt?.visibility = View.GONE
-            val uriS = PlaybackBridge.uri
-            if (uriS.isNotEmpty()) Thread {
-                val bmp = Covers.loadCover(this, Uri.parse(uriS), title, 120)
-                if (bmp != null) runOnUiThread {
-                    if (PlaybackBridge.title == title) { miniBarArt?.setImageBitmap(bmp); miniBarArt?.visibility = View.VISIBLE }
-                }
+        val uriS = PlaybackBridge.uri
+        var pal = Skin.themeFallback(this)
+        val cached = if (title.isEmpty()) null else artCache[title]
+        if (cached != null) {
+            val c = Skin.dominant(cached)
+            if (c != null) pal = Skin.fromCover(c, Skin.dark(this))
+        } else if (uriS.isNotEmpty() && title.isNotEmpty() && !artCache.containsKey(title)) {
+            artCache[title] = null
+            Thread {
+                val bmp = Covers.loadCover(this, Uri.parse(uriS), title, 160)
+                runOnUiThread { artCache[title] = bmp; updateMiniBar() }
             }.start()
+            if (bar.shape == 5) Skin.waveAsync(this, uriS, 48) { v -> MiniBar.waveCache[title] = v; updateMiniBar() }
+        } else if (bar.shape == 5 && uriS.isNotEmpty() && title.isNotEmpty() && MiniBar.waveCache[title] == null) {
+            Skin.waveAsync(this, uriS, 48) { v -> MiniBar.waveCache[title] = v; updateMiniBar() }
         }
-        miniBarPlay?.setImageResource(if (p.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
-        miniBarShuf?.alpha = if (prefs.getBoolean("play_shuffle", false)) 1f else 0.45f
+        bar.bind(MiniBar.State(
+            title = title,
+            art = artCache[title],
+            playing = p.isPlaying,
+            posMs = runCatching { p.currentPosition }.getOrDefault(0L),
+            durMs = runCatching { p.duration }.getOrDefault(0L),
+            shuffle = prefs.getBoolean("play_shuffle", false),
+            pal = pal))
     }
 
     /** Tap on the mini bar: reopen the full player where the song is, like the old in-page mini player did. */
@@ -2213,6 +2205,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The seven player shapes, built under the theme choices so a change is one tap and no recreate. */
+    private fun buildShapePicker(parent: android.view.ViewGroup, after: android.view.View) {
+        val dp = resources.displayMetrics.density
+        fun px(n: Int) = (n * dp).toInt()
+        if (parent.findViewWithTag<android.view.View>("shapePicker") != null) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "shapePicker"
+            setPadding(px(16), px(14), px(16), px(4))
+        }
+        box.addView(TextView(this).apply {
+            text = "شكل المشغل"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Ui.gold(this@MainActivity))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        val names = listOf("1 شريط", "2 حبّة", "3 بطاقة", "4 غلاف", "5 موجة", "6 جهاز", "7 خط")
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, px(10), 0, 0)
+        }
+        val chips = ArrayList<TextView>()
+        fun paint() {
+            val cur = Skin.shape(this@MainActivity)
+            chips.forEachIndexed { i, v ->
+                val on = (i + 1) == cur
+                v.background = GradientDrawable().apply {
+                    cornerRadius = 14 * dp
+                    setColor(if (on) Ui.gold(this@MainActivity) else android.graphics.Color.TRANSPARENT)
+                    setStroke(px(1).coerceAtLeast(1), if (on) Ui.gold(this@MainActivity) else Ui.strokeStrong(this@MainActivity))
+                }
+                v.setTextColor(if (on) Ui.ink(this@MainActivity) else Ui.gold(this@MainActivity))
+            }
+        }
+        names.forEachIndexed { i, label ->
+            val v = TextView(this).apply {
+                text = label
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = android.view.Gravity.CENTER
+                setPadding(px(8), px(7), px(8), px(7))
+                setOnClickListener {
+                    Skin.setShape(this@MainActivity, i + 1)
+                    paint()
+                    refreshMiniBarShape()
+                }
+            }
+            chips.add(v)
+            row.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = px(4) })
+        }
+        paint()
+        box.addView(row)
+        val idx = parent.indexOfChild(after)
+        parent.addView(box, (idx + 1).coerceAtMost(parent.childCount))
+    }
+
     private fun setupSettings() {
         when (prefs.getString("theme", "dark")) {
             "light" -> findViewById<RadioButton>(R.id.themeLight).isChecked = true
@@ -2266,6 +2314,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+        (findViewById<android.view.ViewGroup>(R.id.themeGroup).parent as? android.view.ViewGroup)?.let { parent ->
+            buildShapePicker(parent, findViewById(R.id.themeGroup))
         }
         findViewById<RadioGroup>(R.id.langGroup).setOnCheckedChangeListener { _, id ->
             val tag = if (id == R.id.langAr) "ar" else "en"

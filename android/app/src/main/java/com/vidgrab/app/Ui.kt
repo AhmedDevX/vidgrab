@@ -12,6 +12,9 @@ import androidx.core.content.ContextCompat
 /** Shared look for v9: dark navy-violet gradient with soft colour glows,
  *  translucent cards. Layering and transparency only; no real blur. */
 object Ui {
+    /** Set by the player while a song is open: the song's cover colour, so every control follows the track. */
+    @Volatile var accentOverride: Int? = null
+
     fun themeName(ctx: Context): String =
         ctx.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).getString("theme", "dark") ?: "dark"
 
@@ -116,11 +119,11 @@ object Ui {
         }
         return 0xFFD9BC90.toInt()
     }
-    fun gold(ctx: Context): Int = if (sky(ctx)) 0xFF34B1EB.toInt() else custom(ctx)?.let { lifted(it) } ?: 0xFFD9BC90.toInt()
-    fun goldTop(ctx: Context): Int = if (sky(ctx)) 0xFF34B1EB.toInt() else custom(ctx)?.let { lifted(it) } ?: 0xFFD8BC92.toInt()
-    fun goldLight(ctx: Context): Int = if (sky(ctx)) 0xFF6FC8F0.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.2f) } ?: 0xFFE3C99F.toInt()
-    fun goldDeep(ctx: Context): Int = if (sky(ctx)) 0xFF4E88EC.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.25f) } ?: 0xFFB98F6A.toInt()
-    fun goldDeeper(ctx: Context): Int = if (sky(ctx)) 0xFF2F6BC8.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.45f) } ?: 0xFF8A6D4F.toInt()
+    fun gold(ctx: Context): Int = accentOverride ?: if (sky(ctx)) 0xFF34B1EB.toInt() else custom(ctx)?.let { lifted(it) } ?: 0xFFD9BC90.toInt()
+    fun goldTop(ctx: Context): Int = accentOverride ?: if (sky(ctx)) 0xFF34B1EB.toInt() else custom(ctx)?.let { lifted(it) } ?: 0xFFD8BC92.toInt()
+    fun goldLight(ctx: Context): Int = accentOverride?.let { mixc(it, Color.WHITE, 0.2f) } ?: if (sky(ctx)) 0xFF6FC8F0.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.WHITE, 0.2f) } ?: 0xFFE3C99F.toInt()
+    fun goldDeep(ctx: Context): Int = accentOverride?.let { mixc(it, Color.BLACK, 0.25f) } ?: if (sky(ctx)) 0xFF4E88EC.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.25f) } ?: 0xFFB98F6A.toInt()
+    fun goldDeeper(ctx: Context): Int = accentOverride?.let { mixc(it, Color.BLACK, 0.45f) } ?: if (sky(ctx)) 0xFF2F6BC8.toInt() else custom(ctx)?.let { mixc(lifted(it), Color.BLACK, 0.45f) } ?: 0xFF8A6D4F.toInt()
     fun alpha(c: Int, a: Int): Int = (c and 0x00FFFFFF) or (a shl 24)
     fun orb(ctx: Context): Drawable {
         val glow = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(alpha(goldTop(ctx), 0x55), alpha(goldTop(ctx), 0))).apply { shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = 90f * ctx.resources.displayMetrics.density }

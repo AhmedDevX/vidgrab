@@ -1184,6 +1184,16 @@ class PlayerActivity : AppCompatActivity() {
     private fun curName(): String = queueNames.getOrNull(queueIdx) ?: intent.getStringExtra(EXTRA_NAME) ?: ""
 
     /** Shows the cover, title and lyrics of one track (also used when the song changes). */
+    private var songPal: Skin.Pal? = null
+
+    /** The screen wears the song: derived from the same bitmap the cover view shows. */
+    private fun applySongPal(cover: Int) {
+        val pal = Skin.fromCover(cover, Skin.dark(this))
+        songPal = pal
+        Ui.accentOverride = pal.accent
+        rootView?.background = Skin.background(pal)
+    }
+
     private fun showTrack(uri: Uri?, name: String) {
         val cover = coverBox ?: return
         titleTv?.text = name
@@ -1195,6 +1205,7 @@ class PlayerActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(px(120), px(120), Gravity.CENTER))
         if (uri != null) artExec.execute {
             val art = try { Covers.loadCover(this, uri, name, 900) } catch (_: Exception) { null }
+            art?.let { b -> Skin.dominant(b)?.let { c -> runOnUiThread { applySongPal(c) } } }
             if (art != null) runOnUiThread {
                 if (curUri() != uri.toString() && intent.data != uri) return@runOnUiThread
                 // Cover-matched colours: the screen takes a dark tint of the artwork's average colour.
@@ -2816,6 +2827,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        Ui.accentOverride = null
         try { resumeDialog?.dismiss() } catch (_: Exception) {}
         player?.let { if (kindNow == FileKind.VIDEO) rememberPos(it) }
         // Only the newest screen may clear this: an older one destroyed late would make the service and the new screen both advance the queue.
