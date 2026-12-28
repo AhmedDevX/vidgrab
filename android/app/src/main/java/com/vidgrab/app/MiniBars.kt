@@ -222,18 +222,24 @@ class MiniBar(private val ctx: Context, val shape: Int) {
     // ---------------------------------------------------------------- 4 art strip
     private fun artStrip(): View {
         val pal = Skin.themeFallback(ctx)
-        val row = bar()
-        row.setPadding(px(12), 0, px(12), 0)
-        row.background = roundRect(pal.card, 16f, pal.cardStroke)
-        // the artwork itself is the background; the cover sits sharp at the edge
-        artBox = ImageView(ctx).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.55f
-        }.also { row.addView(it, LinearLayout.LayoutParams(-1, px(66))) }
+        // The artwork is the bar: the cover fills it, a veil keeps the text readable, the cover sits sharp at the edge.
+        val frame = FrameLayout(ctx).apply {
+            background = roundRect(pal.card, 16f, pal.cardStroke)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(2), px(12), px(6)) }
+            elevation = 8 * dp
+        }
+        val fill = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.55f }
+        artBox = fill
+        frame.addView(fill, FrameLayout.LayoutParams(-1, -1))
+        val veil = View(ctx).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(pal.top and 0x00FFFFFF, pal.top or 0xC0000000.toInt()))
+        }
+        frame.addView(veil, FrameLayout.LayoutParams(-1, -1))
         val overlay = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(12), 0, px(12), 0)
+            setPadding(px(14), 0, px(14), 0)
         }
         titleView = tv("", 14.5f, pal.ink)
         overlay.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
@@ -247,21 +253,6 @@ class MiniBar(private val ctx: Context, val shape: Int) {
             addView(cover, FrameLayout.LayoutParams(-1, -1))
         }
         overlay.addView(holder, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(10) })
-        // stack: art fill under the row of text
-        val stack = FrameLayout(ctx).apply {
-            addView(row.getChildAt(0) as View)  // the art fill
-        }
-        // simpler and more predictable: rebuild as a FrameLayout
-        val frame = FrameLayout(ctx).apply {
-            background = roundRect(pal.card, 16f, pal.cardStroke)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(2), px(12), px(6)) }
-            elevation = 8 * dp
-        }
-        val fill = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0.5f }
-        artBox = fill
-        frame.addView(fill, FrameLayout.LayoutParams(-1, -1))
-        val veil = View(ctx).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(pal.top and 0x00FFFFFF, pal.top or 0xC0000000.toInt())) }
-        frame.addView(veil, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, px(66)))
         root0 = frame
         return frame
