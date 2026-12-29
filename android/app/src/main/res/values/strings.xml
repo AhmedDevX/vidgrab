@@ -353,6 +353,17 @@
     <string name="sleep_off">Turn off the sleep timer</string>
     <string name="sleep_min">%1$d minutes</string>
     <string name="sleep_set">Music will pause in %1$d minutes</string>
+    <string name="queue_next">Next up</string>
+    <string name="queue_end">Nothing after this song.</string>
+    <string name="player_shape_title">Player shape</string>
+    <string name="player_shape_original">The original</string>
+    <string name="player_shape_glass">Glass</string>
+    <string name="player_shape_halves">Halves</string>
+    <string name="player_shape_vinyl">Vinyl</string>
+    <string name="player_shape_queue">Queue</string>
+    <string name="player_shape_wave">Wave</string>
+    <string name="player_shape_device">Device</string>
+    <string name="player_shape_line">Line</string>
     <string name="song_options">Song options</string>
     <string name="eq_title">Equalizer and volume booster</string>
     <string name="eq_preset">Preset: %1$s</string>

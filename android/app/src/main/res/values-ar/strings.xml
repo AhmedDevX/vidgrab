@@ -353,6 +353,17 @@
     <string name="sleep_off">إلغاء مؤقت النوم</string>
     <string name="sleep_min">%1$d دقيقة</string>
     <string name="sleep_set">الموسيقى هتقف بعد %1$d دقيقة</string>
+    <string name="queue_next">اللي بعده</string>
+    <string name="queue_end">مفيش حاجة بعد الأغنية دي.</string>
+    <string name="player_shape_title">شكل المشغل</string>
+    <string name="player_shape_original">الأصلي</string>
+    <string name="player_shape_glass">زجاج</string>
+    <string name="player_shape_halves">نصين</string>
+    <string name="player_shape_vinyl">أسطوانة</string>
+    <string name="player_shape_queue">قائمة</string>
+    <string name="player_shape_wave">موجة</string>
+    <string name="player_shape_device">جهاز</string>
+    <string name="player_shape_line">خط</string>
     <string name="song_options">خيارات الأغنية</string>
     <string name="eq_title">المعادل ورفع الصوت</string>
     <string name="eq_preset">النمط: %1$s</string>

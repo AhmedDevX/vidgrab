@@ -2205,7 +2205,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** The seven player shapes, built under the theme choices so a change is one tap and no recreate. */
+    /** The player shapes: the one the app already had, then the seven faces, under the theme choices. */
     private fun buildShapePicker(parent: android.view.ViewGroup, after: android.view.View) {
         val dp = resources.displayMetrics.density
         fun px(n: Int) = (n * dp).toInt()
@@ -2216,21 +2216,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(px(16), px(14), px(16), px(4))
         }
         box.addView(TextView(this).apply {
-            text = "شكل المشغل"
+            text = getString(R.string.player_shape_title)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(Ui.gold(this@MainActivity))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
-        val names = listOf("1 شريط", "2 حبّة", "3 بطاقة", "4 غلاف", "5 موجة", "6 جهاز", "7 خط")
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, px(10), 0, 0)
-        }
+        val names = intArrayOf(
+            R.string.player_shape_original,
+            R.string.player_shape_glass, R.string.player_shape_halves, R.string.player_shape_vinyl,
+            R.string.player_shape_queue, R.string.player_shape_wave, R.string.player_shape_device,
+            R.string.player_shape_line)
         val chips = ArrayList<TextView>()
         fun paint() {
             val cur = Skin.shape(this@MainActivity)
             chips.forEachIndexed { i, v ->
-                val on = (i + 1) == cur
+                val on = i == cur
                 v.background = GradientDrawable().apply {
                     cornerRadius = 14 * dp
                     setColor(if (on) Ui.gold(this@MainActivity) else android.graphics.Color.TRANSPARENT)
@@ -2239,24 +2239,33 @@ class MainActivity : AppCompatActivity() {
                 v.setTextColor(if (on) Ui.ink(this@MainActivity) else Ui.gold(this@MainActivity))
             }
         }
-        names.forEachIndexed { i, label ->
-            val v = TextView(this).apply {
-                text = label
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                gravity = android.view.Gravity.CENTER
-                setPadding(px(8), px(7), px(8), px(7))
-                setOnClickListener {
-                    Skin.setShape(this@MainActivity, i + 1)
-                    paint()
-                    refreshMiniBarShape()
-                }
+        // Eight chips do not fit one row on a phone: two rows of four, each chip the same width.
+        for (rowStart in intArrayOf(0, 4)) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, if (rowStart == 0) px(10) else px(6), 0, 0)
             }
-            chips.add(v)
-            row.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = px(4) })
+            for (i in rowStart until (rowStart + 4).coerceAtMost(names.size)) {
+                val v = TextView(this).apply {
+                    text = getString(names[i])
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    gravity = android.view.Gravity.CENTER
+                    setPadding(px(4), px(7), px(4), px(7))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setOnClickListener {
+                        Skin.setShape(this@MainActivity, i)
+                        paint()
+                        refreshMiniBarShape()
+                    }
+                }
+                chips.add(v)
+                row.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > rowStart) marginStart = px(4) })
+            }
+            box.addView(row)
         }
         paint()
-        box.addView(row)
         val idx = parent.indexOfChild(after)
         parent.addView(box, (idx + 1).coerceAtMost(parent.childCount))
     }

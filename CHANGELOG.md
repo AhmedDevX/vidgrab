@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.6.58
+
+- Seven shapes for the music player, picked in Settings next to the theme choices and kept until changed. Each one is a whole screen, not a skin over the old one: the cover, the title, the times, the seek, the transport and the words are laid out differently in each, and the colours come from the song's own cover. "الأصلي" is the player the app already had, and it is what a phone that never picked a shape keeps seeing.
+- The bar above the tab bar follows the same choice, in seven shapes of its own: a flat strip, a glass pill, a two-row card, an artwork strip, a waveform bar, a small device and a bare line with the progress on the very top edge.
+- Every shape carries the same controls as the built-in player: play and pause, previous and next, a seek line you can drag, shuffle, the five-way play mode, the words, the speed and the queue, plus the song menu behind the three dots. The queue shape lists what is coming next, not just what is playing, and tapping a row plays it.
+- The player takes the song's colour: the cover is reduced to one colour (a 16x16 saturation-weighted average) and that colour becomes the background gradient, the accent on the buttons, the fill of the seek line and the rim of the dial, in both the dark and the light theme.
+- The waveform shape draws the song's real envelope. The first time a song is opened the audio is decoded once, off the main thread, reduced to 48 RMS buckets normalised to the file's own peak and cached next to the app's data, so the second open is instant. Dragging the wave seeks; the played part is drawn in the accent.
+- The minimal shape has the phone's own music volume as a line under the seek, so a quiet song can be raised without leaving the player.
+- The player now blocks the pull-to-close gesture where it would fight the content: dragging inside the words or inside the next-up list scrolls them instead of throwing the screen away.
+- Fix: the words were unreachable from any of the new shapes. Each shape now has its own lyrics screen, with the current line picked out and followed, and Back closes it instead of leaving the player.
+
 Short summaries of each version, taken from the repository history. Versions between v1.0 and v1.4.5 were pushed as the commit titles below.
 
 ## v1.6.54

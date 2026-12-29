@@ -452,6 +452,7 @@ class PlayerActivity : AppCompatActivity() {
                     queueIdx = PlaybackBridge.queueIdx
                     nameView?.text = PlaybackBridge.title
                     if (kindNow == FileKind.AUDIO) showTrack(Uri.parse(queueUris[queueIdx]), PlaybackBridge.title)
+                    face?.setQueue(queueNames, queueIdx)
                     refreshHeart()
                     queueAdapter?.notifyDataSetChanged()
                     navRefresh()
@@ -856,8 +857,14 @@ class PlayerActivity : AppCompatActivity() {
                 }
             })
         }
-        if (!video) { buildCover(root, name); addFace(root, name) }
+        if (!video) {
+            buildCover(root, name)
+            // Shape 0 is the built-in layout: it is left exactly as it was, so a phone that never picked a
+            // shape sees the player it already knows.
+            if (Skin.shape(this) >= 1) addFace(root, name)
+        }
         buildPanel(root, p, video, pv, top)
+        if (face != null) hideClassicForFace()
     }
 
     private var face: PlayerFace? = null
@@ -865,15 +872,44 @@ class PlayerActivity : AppCompatActivity() {
     /** The chosen shape, laid over the player. Playback stays with the activity and the service. */
     private fun addFace(root: FrameLayout, name: String) {
         val f = PlayerFace(this, Skin.shape(this), name)
-        f.onBack = { finish() }
+        f.onBack = { if (!f.closeLyricsIfOpen()) finish() }
         f.onPlayPause = { PlaybackBridge.player?.let { if (it.isPlaying) it.pause() else it.play() } }
         f.onSeek = { frac ->
             PlaybackBridge.player?.let { p -> if (p.duration > 0) p.seekTo((p.duration * frac).toLong()) }
         }
         f.onNext = { manualNext() }
         f.onPrev = { manualPrev() }
+        f.onMore = { showSongMenu() }
+        f.onQueue = { showQueue() }
+        f.onPlayAt = { i -> playAt(i, true) }
+        f.onShuffle = { toggleShuffleFromFace() }
+        f.onCycleMode = { cycleModeFromFace() }
         face = f
+        f.setModes(playMode() == MODE_SHUFFLE, playMode())
+        f.setQueue(queueNames, queueIdx)
+        f.setLyrics(lyricLines)
         root.addView(f.view, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    /** The face is the whole screen for songs: the built-in cover, title, icons and panel would draw over it. */
+    private fun hideClassicForFace() {
+        for (v in listOfNotNull(coverBox, titleTv, iconRowView, topRef, panelRef)) v.visibility = View.GONE
+    }
+
+    /** The face's shuffle button runs the panel's own switch, so the two can never disagree. */
+    private fun toggleShuffleFromFace() {
+        val on = playMode() != MODE_SHUFFLE
+        savePlayMode(if (on) MODE_SHUFFLE else MODE_ORDER)
+        modeRefresh()
+        face?.setModes(playMode() == MODE_SHUFFLE, playMode())
+    }
+
+    /** The face's mode button runs the same five-way cycle the panel's button does. */
+    private fun cycleModeFromFace() {
+        val cycle = intArrayOf(MODE_ORDER, MODE_ALL, MODE_REPEAT, MODE_SHUFFLE, MODE_ONCE)
+        savePlayMode(cycle[(cycle.indexOf(playMode()) + 1) % cycle.size])
+        modeRefresh()
+        face?.setModes(playMode() == MODE_SHUFFLE, playMode())
     }
 
     private fun buildCover(root: FrameLayout, name: String) {
@@ -1247,6 +1283,8 @@ class PlayerActivity : AppCompatActivity() {
         val box = lyricBox ?: return
         val text = if (uri != null) Covers.lyricsText(this, uri, name) else null
         lyricLines = if (text != null) Covers.parseLrc(text) else emptyList()
+        face?.setLyrics(lyricLines)
+        face?.setSong(name)
         // No words on the phone: try the online lookup once per song, on Wi-Fi (unmetered) only.
         if (text == null && uri != null && prefs.getBoolean("lyrics_online_auto", true) && !onlineTried.contains(name)) fetchLyricsOnline(true)
         fun lyricText(s: String, big: Boolean) = TextView(this).apply {
@@ -1328,6 +1366,8 @@ class PlayerActivity : AppCompatActivity() {
     private fun canStartDrag(): Boolean {
         // While the queue sheet is open a downward pull belongs to the song rows, not to the screen.
         if (queueSheet != null) return false
+        // The same for a face: its words and its next-up list scroll under the finger.
+        if (face?.blocksPull(dragStartX, dragStartY) == true) return false
         // The lyrics search page: dragging inside it (selecting text, scrolling the page) never moves the screen.
         // Only a drag that starts on its header strip (title, hint) can still pull the screen down.
         lyricsSheet?.let { sh ->
@@ -1942,6 +1982,7 @@ class PlayerActivity : AppCompatActivity() {
         PlaybackBridge.queueUris = queueUris; PlaybackBridge.queueNames = queueNames; PlaybackBridge.queueIdx = queueIdx
         shuffleLeft.clear(); history.clear()
         navRefresh()
+        face?.setQueue(queueNames, queueIdx)
     }
 
     private fun moveQueue(from: Int, to: Int) {

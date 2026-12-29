@@ -42,13 +42,15 @@ object Skin {
 
     const val PREFS = "vidgrab_settings"
     const val SHAPE_KEY = "player_shape"
+
+    /** Shape 0 is the player and bar the app already had; 1 to 7 are the shapes in [PlayerFace] and [MiniBar]. */
     const val SHAPE_COUNT = 7
 
     fun shape(ctx: Context): Int =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(SHAPE_KEY, 1).coerceIn(1, SHAPE_COUNT)
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(SHAPE_KEY, 0).coerceIn(0, SHAPE_COUNT)
 
     fun setShape(ctx: Context, n: Int) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(SHAPE_KEY, n.coerceIn(1, SHAPE_COUNT)).apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(SHAPE_KEY, n.coerceIn(0, SHAPE_COUNT)).apply()
     }
 
     fun dark(ctx: Context): Boolean {

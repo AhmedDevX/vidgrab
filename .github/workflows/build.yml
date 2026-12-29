@@ -376,41 +376,36 @@ jobs:
         with:
           name: VidGrab ${{ github.ref_name }}
           body: |
-            WAGHA 1.6.57-test
+            WAGHA 1.6.58 — the music player in seven shapes
 
-            This build changes nothing about what the app does. It adds one measurement, so that the next log answers a question
-            the last three builds could only guess at.
+            What is in this build:
+            - The music player now has seven shapes, picked in Settings under the theme choices and kept until
+              changed: زجاج, نصين, أسطوانة, قائمة, موجة, جهاز and خط. Each is a whole screen, not a skin over the
+              old one — the cover, the title, the times, the seek, the buttons and the words sit differently in
+              each — and the eighth choice, الأصلي, is the player the app already had. A phone that never picks
+              a shape keeps the old player, so nothing changes until you choose.
+            - The bar above the tab bar follows the same choice, in seven shapes of its own.
+            - Every shape takes the song's colour: the cover is reduced to one colour, and that colour becomes
+              the background, the accent on the buttons, the seek fill and the dial's rim, in both themes.
+            - Every shape carries the full set of controls: play, previous, next, a seek line you can drag,
+              shuffle, the five-way play mode, the words, the speed, the queue and the song menu behind the
+              three dots. The قائمة shape lists what is coming next and plays a row when you tap it.
+            - The موجة shape draws the song's real waveform. The audio is decoded once per song, off the main
+              thread, and cached, so the second open is instant. Dragging the wave seeks.
+            - The خط shape puts the phone's own music volume on a line under the seek.
+            - The words are reachable from every shape now, in a screen of its own with the current line picked
+              out and followed; Back closes it instead of leaving the player.
 
-            Why it exists:
-            - 1.6.56 fixed the stutter. The merge was writing all of the video and then all of the sound, so the player jumped
-              between the two halves of the file for every sample; it now merges with Android's own muxer, and the picture plays
-              clean on the phone.
-            - What that fix cost is the merge time: 94.7 s for a 146 MB video, against 39 s to download it. That is 0.7 ms a
-              sample, far more than the muxer should cost. The guess is that the time is in how the app feeds it, but a guess is
-              not a number, and this build is only here to get the number.
-
-            What it adds:
-            - The merge's log line now carries a per-sample breakdown, taken from one sample in every 64 so a long video cannot
-              flood the log: "per-sample(us) read= write= advance=".
-            - read is the extractor handing over a sample, write is MediaMuxer taking it, advance is stepping to the next one.
-              The three together are the whole merge loop, so whichever is large is where the 94 seconds went.
-            - One change that is not a measurement: the loop asks the extractor for a timestamp once per sample instead of twice.
-              Same work, one call less, and nothing about the file it writes changes.
-
-            What to send back:
-            - the line that starts "fastdl mux ms=" from one video download. It carries the total and the breakdown, and that
-              single line decides whether the fast merge comes back as the default or the platform muxer stays.
-
-            What is not proved here: nothing new is claimed. The merge is the same path that played clean on 1.6.56, the
-            container it writes is unchanged, and this build has not been run on a phone.
-          # A -test tag is a prerelease. The app's updater reads /releases/latest for a normal install, which skips
-          # prereleases, so a test build is never offered to everyone; a phone that is itself on a -test build reads
-          # the release list instead (Updater.API_LIST).
-          prerelease: ${{ contains(github.ref_name, '-test') }}
-          # Draft until the deltas job has attached the patches and the publish job below has flipped this. A phone
-          # that saw the release before its patch existed downloaded the whole 97 MB APK: that window was 25 minutes
-          # on v1.6.52-test, which is exactly when he taps update.
-          draft: true
+            What to check on the phone:
+            - Settings → theme choices → each shape, then open a song and reopen it: does the player come back
+              in that shape, with the cover and the song's colours;
+            - the words button on each shape: do the lyrics open, follow the line, and close with Back;
+            - the قائمة shape with a list of songs: is the next-up list right, and does tapping a row play it;
+            - the موجة shape: does the wave appear (the first open of a long song may take a second) and does
+              dragging it seek;
+            - the bar above the tab bar: does it change shape with the same pick;
+            - الأصلي: is the old player exactly as it was;
+            - install this over the version already on the phone without uninstalling it.
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip

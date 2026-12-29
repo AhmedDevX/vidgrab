@@ -61,6 +61,8 @@ class MiniBar(private val ctx: Context, val shape: Int) {
 
     init {
         root = when (shape) {
+            0 -> classic()
+            1 -> flatStrip()
             2 -> pill()
             3 -> card()
             4 -> artStrip()
@@ -123,6 +125,33 @@ class MiniBar(private val ctx: Context, val shape: Int) {
         track.addView(fill, FrameLayout.LayoutParams(0, px(height)))
         progressTrack = track; progressFill = fill
         return track
+    }
+
+    // ---------------------------------------------------------------- 0 the bar the app already had
+    private fun classic(): View {
+        val row = bar()
+        row.setPadding(px(12), px(10), px(12), px(10))
+        row.background = GradientDrawable().apply {
+            cornerRadius = 30 * dp
+            colors = intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx))
+            orientation = GradientDrawable.Orientation.LEFT_RIGHT
+        }
+        row.elevation = 12 * dp
+        val artBox = FrameLayout(ctx).apply { background = Ui.tile(ctx); clipToOutline = true }
+        artBox.addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_note); setColorFilter(Ui.ink(ctx)) },
+            FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+        val img = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+        artBox.addView(img, FrameLayout.LayoutParams(-1, -1))
+        artView = img
+        row.addView(artBox, LinearLayout.LayoutParams(px(56), px(56)))
+        titleView = tv("", 16f, Ui.ink(ctx)).apply { setPadding(px(10), 0, 0, 0) }
+        row.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+        shufView = icon(R.drawable.ic_shuffle, Ui.ink(ctx), 22, 8).apply { setOnClickListener { onShuffle?.invoke() } }
+        row.addView(shufView)
+        playView = icon(R.drawable.ic_pause, Ui.ink(ctx), 22, 8).apply { setOnClickListener { onPlay?.invoke() } }
+        row.addView(playView)
+        root0 = row
+        return row
     }
 
     // ---------------------------------------------------------------- 1 flat strip
@@ -384,15 +413,28 @@ class MiniBar(private val ctx: Context, val shape: Int) {
     }
 
     private fun restyle(p: Skin.Pal) {
+        if (shape == 0) {
+            // The original bar keeps the theme's own gold, not the song's colour: it is the bar he already knows.
+            root0?.background = GradientDrawable().apply {
+                cornerRadius = 30 * dp
+                colors = intArrayOf(Ui.goldLight(ctx), Ui.goldDeep(ctx))
+                orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            }
+            titleView?.setTextColor(Ui.ink(ctx))
+            return
+        }
         when (shape) {
             1 -> { root0?.background = GradientDrawable().apply { setColor(p.card); setStroke(px(1).coerceAtLeast(1), p.cardStroke) } }
-            2, 3, 5, 6 -> { root0?.background = roundRect(p.card, if (shape == 3) 18f else 20f, p.cardStroke) }
+            2 -> { root0?.background = roundRect(p.card, 28f, p.cardStroke) }
+            3 -> { root0?.background = roundRect(p.card, 18f, p.cardStroke) }
+            5 -> { root0?.background = roundRect(p.card, 18f, p.cardStroke) }
+            6 -> { root0?.background = roundRect(p.card, 22f, p.cardStroke) }
             4 -> { root0?.background = roundRect(p.card, 16f, p.cardStroke) }
             7 -> { root0?.background = GradientDrawable().apply { setColor(p.bottom) } }
         }
         titleView?.setTextColor(p.ink)
         timeView?.setTextColor(p.sub)
-        (playView?.drawable as? GradientDrawable)?.setColor(p.accent)
+        (playView?.background as? GradientDrawable)?.setColor(p.accent)
         wave?.accent = p.accent; wave?.muted = p.track; wave?.needle = p.ink
     }
 
