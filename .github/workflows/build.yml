@@ -143,6 +143,7 @@ jobs:
           ./gradlew :app:testReleaseUnitTest \
             --tests "com.vidgrab.app.SpeedMeterTest" \
             --tests "com.vidgrab.app.PageBuildTest" \
+          --tests "com.vidgrab.app.PacksPickerTest" \
             --tests "com.vidgrab.app.LaunchSmokeTest" \
             --tests "com.vidgrab.app.DlRangeTest" \
             --tests "com.vidgrab.app.ThemeContrastTest" \
@@ -375,37 +376,26 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: VidGrab ${{ github.ref_name }}
+          # The release is created as a draft and published by the job below once the deltas are attached, so a
+          # phone never sees a release whose small update is not there yet.
+          draft: true
           body: |
-            WAGHA 1.6.58 — the music player in seven shapes
+            WAGHA 1.6.61: the offline translation screen stops blocking the app
 
             What is in this build:
-            - The music player now has seven shapes, picked in Settings under the theme choices and kept until
-              changed: زجاج, نصين, أسطوانة, قائمة, موجة, جهاز and خط. Each is a whole screen, not a skin over the
-              old one — the cover, the title, the times, the seek, the buttons and the words sit differently in
-              each — and the eighth choice, الأصلي, is the player the app already had. A phone that never picks
-              a shape keeps the old player, so nothing changes until you choose.
-            - The bar above the tab bar follows the same choice, in seven shapes of its own.
-            - Every shape takes the song's colour: the cover is reduced to one colour, and that colour becomes
-              the background, the accent on the buttons, the seek fill and the dial's rim, in both themes.
-            - Every shape carries the full set of controls: play, previous, next, a seek line you can drag,
-              shuffle, the five-way play mode, the words, the speed, the queue and the song menu behind the
-              three dots. The قائمة shape lists what is coming next and plays a row when you tap it.
-            - The موجة shape draws the song's real waveform. The audio is decoded once per song, off the main
-              thread, and cached, so the second open is instant. Dragging the wave seeks.
-            - The خط shape puts the phone's own music volume on a line under the seek.
-            - The words are reachable from every shape now, in a screen of its own with the current line picked
-              out and followed; Back closes it instead of leaving the player.
+            - The offline translation screen no longer stands in the way. It has a clear Skip button, the language
+              list scrolls inside the card so the buttons are always on the screen, and it comes up once, on the
+              first launch only: an update does not bring it back.
+            - Tapping a language now starts its download at once. The row says it is downloading while it runs, then
+              says the language is on the phone, or says it failed and to try again.
+            - Nothing else changes: downloads, the player, the vault and the share screens are the 1.6.60 code.
 
             What to check on the phone:
-            - Settings → theme choices → each shape, then open a song and reopen it: does the player come back
-              in that shape, with the cover and the song's colours;
-            - the words button on each shape: do the lyrics open, follow the line, and close with Back;
-            - the قائمة shape with a list of songs: is the next-up list right, and does tapping a row play it;
-            - the موجة shape: does the wave appear (the first open of a long song may take a second) and does
-              dragging it seek;
-            - the bar above the tab bar: does it change shape with the same pick;
-            - الأصلي: is the old player exactly as it was;
-            - install this over the version already on the phone without uninstalling it.
+            - open the app: does the translation screen appear with a Skip button at the bottom;
+            - scroll the language list: do the rows move while the buttons stay where they are;
+            - tap a language: does its row say it is downloading, and then that it is on the phone;
+            - tap Skip, close the app and open it again: the screen must not come back;
+            - install this over 1.6.60 without uninstalling it.
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip
