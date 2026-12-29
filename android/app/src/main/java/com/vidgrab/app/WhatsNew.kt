@@ -15,7 +15,11 @@ object WhatsNew {
 
     /** Newest first. Version names are the app's versionName (the tag without the "v"). */
     private val entries = listOf(
-        Entry("1.6.59", listOf(R.string.wn_1659_1, R.string.wn_1659_2, R.string.wn_1659_3)),
+        Entry("1.6.61", listOf(R.string.wn_1661_1, R.string.wn_1661_2)),
+        // The speed work shipped as 1.6.60: 1.6.59 never produced an APK (its build failed), so its notes belong to
+        // the version that actually reached the phone. Without this row the popup found no entry for the running
+        // version at all and showed nothing.
+        Entry("1.6.60", listOf(R.string.wn_1659_1, R.string.wn_1659_2, R.string.wn_1659_3)),
         Entry("1.6.50-test", listOf(R.string.wn_1650_1)),
         Entry("1.6.49-test", listOf(R.string.wn_1649_1)),
         Entry("1.6.48-test", listOf(R.string.wn_1648_1)),
