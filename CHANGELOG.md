@@ -1,6 +1,12 @@
 # Changelog
 
-## v1.6.59
+## v1.6.61
+
+- The offline translation screen no longer blocks the app. It has a Skip button, the language list scrolls inside the card so the buttons are always on screen, and the answer is recorded on every way out, so the screen comes up on the first launch only and not again after an update.
+- Tapping a language starts its download at once: the row says it is downloading, then that the language is on the phone, or that it failed so it can be tried again. A pack that cannot be downloaded now always answers instead of leaving the row waiting.
+- Nothing else changed: downloads, the player, the vault and the share screens are the 1.6.60 code.
+
+## v1.6.60
 
 - A TikTok link starts in about a second instead of nine. His 1.6.58 log had 8,835 ms between the run starting and yt-dlp printing "Downloading 1 format(s)", on a 980 KiB file that then took 9 ms. That run had `saved_info=true`, so it made no page request at all: the whole of it was the bundled Python starting up and importing yt-dlp (the same saved-info run costs 0.23 s on a desktop, and prints the same line). Nothing in yt-dlp's options can make its own start-up cheaper, so the app now reads the page itself: one request for the page, which returns every quality with its exact byte size, the title, the cover and the media addresses, then the media over the same range pool the video path uses. The read was checked against the video in that log (id 7724471117825510657): three qualities, the H.265 720p one 1,003,929 bytes, which is the byte count the log reports.
 - The media host only serves a URL to the session that minted it, so the cookies the page sets travel with the read: without them the CDN answers 403, with them 206 to a byte range. The session is kept between runs, so a second download of the day does not pay for a second handshake.
