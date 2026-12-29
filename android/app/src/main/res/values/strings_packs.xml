@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="packs_skip">Skip</string>
+    <string name="packs_row_waiting">Downloading...</string>
+    <string name="packs_row_failed">Could not download. Check the connection and try again.</string>
+    <string name="wn_1661_1">The offline translation screen no longer blocks the app. It has a Skip button, the language list scrolls inside the card so the buttons are always on screen, and it comes up once, on the first launch only - not again after an update.</string>
+    <string name="wn_1661_2">Tapping a language now starts its download straight away: the row shows that it is downloading, then says the language is on the phone, or says it failed so you can try again.</string>
+</resources>
