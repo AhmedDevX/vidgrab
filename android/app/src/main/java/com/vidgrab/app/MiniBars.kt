@@ -194,7 +194,7 @@ class MiniBar(private val ctx: Context, val shape: Int) {
         titleView = tv("", 15f, pal.ink).apply { setPadding(px(12), 0, px(8), 0) }
         row.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
         // play inside a progress ring: the ring is a dial the user can also drag to seek
-        val ring = FrameLayout(ctx).apply {
+        val ringBox = FrameLayout(ctx).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.TRANSPARENT)
@@ -202,14 +202,14 @@ class MiniBar(private val ctx: Context, val shape: Int) {
             }
         }
         val dv = DialView(ctx).apply {
-            accent = pal.accent; ring = pal.track; face = Color.TRANSPARENT; edge = Color.TRANSPARENT
+            accent = pal.accent; this.ring = pal.track; face = Color.TRANSPARENT; edge = Color.TRANSPARENT
             onCenter = { onPlay?.invoke() }
         }
         dial = dv
-        ring.addView(dv, FrameLayout.LayoutParams(-1, -1))
+        ringBox.addView(dv, FrameLayout.LayoutParams(-1, -1))
         playView = icon(R.drawable.ic_pause, pal.ink, 16, 2)
-        ring.addView(playView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        row.addView(ring, LinearLayout.LayoutParams(px(48), px(48)))
+        ringBox.addView(playView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        row.addView(ringBox, LinearLayout.LayoutParams(px(48), px(48)))
         root0 = row
         return row
     }
