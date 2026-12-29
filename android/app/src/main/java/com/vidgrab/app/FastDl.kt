@@ -30,7 +30,18 @@ import java.util.concurrent.atomic.AtomicLongArray
 object FastDl {
 
     /** One stream: where it is, which user agent it expects, and how many bytes it holds (0 when unknown). */
-    class Part(val url: String, val ua: String, val size: Long, val ext: String)
+    class Part(
+        val url: String,
+        val ua: String,
+        val size: Long,
+        val ext: String,
+        /** The site the link belongs to, for a host that refuses a request without it. Empty for YouTube's own
+         *  links, which never asked for one. */
+        val referer: String = "",
+        /** The session's cookies, for a host whose media URL is only served to the session that minted it (TikTok
+         *  answers 403 without them and 206 with them). Empty for every other site. */
+        val cookie: String = "",
+    )
 
     /**
      * The ways of asking for the same file, in the order the ported engine tries them. A refusal or a stall moves one
@@ -360,6 +371,8 @@ object FastDl {
             c.instanceFollowRedirects = true
             c.setRequestProperty("User-Agent", part.ua.ifBlank { "Mozilla/5.0" })
             c.setRequestProperty("Accept-Encoding", "identity")
+            if (part.referer.isNotBlank()) c.setRequestProperty("Referer", part.referer)
+            if (part.cookie.isNotBlank()) c.setRequestProperty("Cookie", part.cookie)
             when (mode) {
                 Mode.RANGED_HEADER -> c.setRequestProperty("Range", "bytes=$from-$to")
                 // Their second rung: the same request with the range in the query instead of the header.
@@ -462,6 +475,8 @@ object FastDl {
                 c.instanceFollowRedirects = true
                 c.setRequestProperty("User-Agent", part.ua.ifBlank { "Mozilla/5.0" })
                 c.setRequestProperty("Accept-Encoding", "identity")
+                if (part.referer.isNotBlank()) c.setRequestProperty("Referer", part.referer)
+                if (part.cookie.isNotBlank()) c.setRequestProperty("Cookie", part.cookie)
                 if (!whole) c.setRequestProperty("Range", "bytes=$from-${r[1]}")
                 val code = c.responseCode
                 onCode(code)

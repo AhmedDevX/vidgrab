@@ -23,6 +23,13 @@ object Prefetch {
     fun enqueue(ctx: Context, url: String) {
         val app = ctx.applicationContext
         if (!enabled(app) || !unmetered(app) || !url.startsWith("http")) return
+        // A TikTok link is read by the app itself, so the prefetch reads it that way too: starting the engine for it
+        // would spend seconds to produce nothing the native read does not already have.
+        if (TikTok.isTikTok(url)) {
+            if (TikTok.cached(url) != null || !seen.add(url)) return
+            Thread { try { TikTok.read(app, url) } catch (_: Throwable) {} }.apply { isDaemon = true; start() }
+            return
+        }
         val fast = Engine.fastModeEnabled(app)
         if (InfoCache.fresh(app, url, fast) != null || !seen.add(url)) return
         queue.offer(app to url)

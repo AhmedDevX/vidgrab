@@ -279,6 +279,28 @@ class Mp4RemuxTest {
         assertTrue("merge refuses a fragmented input", threw)
     }
 
+    /** The stutter guard, measured on the merged file itself.
+     *
+     *  1.6.55 wrote all of the video payload and then all of the audio payload. Every count was right, ffmpeg decoded
+     *  it cleanly, and his phone stuttered, because a player that follows both tracks in time order jumped between the
+     *  two ends of a 250 MB file for every sample. A merge that writes the payload in time order has many runs of
+     *  alternating tracks; one that writes the two payloads end to end has a single switch. That number is what this
+     *  pins, so the layout cannot quietly go back to two halves. */
+    @Test
+    fun thePayloadIsWrittenInTimeOrderNotInTwoHalves() {
+        val v = fixture("fx_v_frag.mp4")
+        val a = fixture("fx_a_frag.m4a")
+        val out = File.createTempFile("interleaved-", ".mp4").also { it.deleteOnExit() }
+        Mp4Remux.merge(v, a, out)
+        val outV = readTrack(out, "vide")
+        val outA = readTrack(out, "soun")
+        // The merged tables carry one chunk per sample, so these are the samples' own offsets.
+        val order = (outV.chunks.map { it to 0 } + outA.chunks.map { it to 1 }).sortedBy { it.first }
+        var switches = 0
+        for (i in 1 until order.size) if (order[i].second != order[i - 1].second) switches++
+        assertTrue("the payload is written in " + switches + " runs: two halves would be 1", switches >= 3)
+    }
+
     private fun assertArrayEqualsHex(what: String, expected: ByteArray, actual: ByteArray) {
         assertEquals(what + " length", expected.size, actual.size)
         for (i in expected.indices) {

@@ -2696,6 +2696,26 @@ class MainActivity : AppCompatActivity() {
         }
         readingUrl = url
         val jobFast = lifecycleScope.launch(Dispatchers.IO) {
+            // A TikTok link is read by the app itself: one page request gives the qualities, the sizes, the title and
+            // the media URLs the download takes. No extractor is started for it, which is the whole of the wait his
+            // 1.6.58 log shows (8,835 ms before the first byte on a 980 KiB file).
+            if (TikTok.isTikTok(url)) {
+                val ti = try { TikTok.cached(url) ?: TikTok.read(this@MainActivity, url) } catch (_: Throwable) { null }
+                val fmts = ti?.let { i -> try { TikTok.fmts(i) } catch (_: Throwable) { null } }
+                if (ti != null && fmts != null) runOnUiThread {
+                    if (isFinishing || isDestroyed || my != infoSeq) return@runOnUiThread
+                    if (sizesApplied.compareAndSet(false, true)) {
+                        applySizes(fmts, ti.seconds, topAny = ti.topHeight)
+                        if (ti.title.isNotBlank()) {
+                            infoText.text = if (ti.seconds > 0) "${ti.title} - ${ti.seconds / 60} min" else ti.title
+                            lastReadTitle = ti.title.trim()
+                        }
+                        openSheet()
+                    }
+                }
+                fastWindowClosed.set(true)
+                return@launch
+            }
             // The read runs on its own thread because the HTTP calls inside it cannot be interrupted. It is waited
             // for in two windows: FAST_READ_LIMIT_MS, during which the yt-dlp read defers to it, then up to
             // FAST_READ_CEILING_MS, during which it can still fill the rows if the yt-dlp read has not. A late
@@ -2722,6 +2742,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val jobYt = lifecycleScope.launch {
+            // The TikTok read above is the whole read for that site: it has no subtitle list to fill in, and the rows
+            // are already on screen, so the extractor is not started to repeat the same answer in eight seconds.
+            if (TikTok.isTikTok(url)) {
+                jobFast.join()
+                if (sizesApplied.get()) { openSheet(); return@launch }
+            }
             var ytFmts: List<Fmt>? = null
             var ytDur = 0L
             var dnsFailed = false

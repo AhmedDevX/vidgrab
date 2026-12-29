@@ -236,21 +236,62 @@ object QualityPicker {
         // so the rows fill in a few hundred milliseconds and do not wait for yt-dlp to start and read the page.
         // The yt-dlp read below still runs, for the subtitle list; it only fills the sizes when this one came back empty.
         val sizesFromPlayer = java.util.concurrent.atomic.AtomicBoolean(false)
+        // A TikTok link is read here, in one page request, and that read is the whole sheet: the site has no subtitle
+        // list to wait for and the download takes the same streams. The gate lets the yt-dlp read below know whether
+        // this one answered, instead of both starting and the second one spending seconds to say nothing.
+        val ttLink = TikTok.isTikTok(url)
+        val ttGate = java.util.concurrent.CountDownLatch(1)
         Thread {
-            val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@Thread
-            val texts = try {
-                val fmts = YtFast.fmts(fi)
-                Array(QUALITIES.size) { i -> rowSizeText(act, fmts, QUALITIES[i], fi.seconds, fi.topHeight) }
-            } catch (_: Exception) { return@Thread }
-            sizesFromPlayer.set(true)
-            act.runOnUiThread {
-                if (alive && !act.isFinishing) texts.forEachIndexed { i, t -> opts[i]?.size?.text = t.replace(' ', '\u00A0') }
+            try {
+                if (ttLink) {
+                    val ti = try { TikTok.cached(url) ?: TikTok.read(act, url) } catch (_: Throwable) { null }
+                    val texts = ti?.let {
+                        try {
+                            val fmts = TikTok.fmts(it)
+                            Array(QUALITIES.size) { i -> rowSizeText(act, fmts, QUALITIES[i], it.seconds, it.topHeight) }
+                        } catch (_: Exception) { null }
+                    }
+                    if (ti != null && texts != null) {
+                        sizesFromPlayer.set(true)
+                        act.runOnUiThread {
+                            if (alive && !act.isFinishing) {
+                                texts.forEachIndexed { i, t -> opts[i]?.size?.text = t.replace(' ', '\u00A0') }
+                                // Nothing is left to wait for, so the subtitle row stops saying it is checking.
+                                done = true; info = null; sel = null; refresh()
+                            }
+                        }
+                    }
+                    return@Thread
+                }
+                val fi = try { YtFast.info(url) } catch (_: Exception) { null } ?: return@Thread
+                val texts = try {
+                    val fmts = YtFast.fmts(fi)
+                    Array(QUALITIES.size) { i -> rowSizeText(act, fmts, QUALITIES[i], fi.seconds, fi.topHeight) }
+                } catch (_: Exception) { return@Thread }
+                sizesFromPlayer.set(true)
+                act.runOnUiThread {
+                    if (alive && !act.isFinishing) texts.forEachIndexed { i, t -> opts[i]?.size?.text = t.replace(' ', '\u00A0') }
+                }
+            } finally {
+                ttGate.countDown()
             }
         }.start()
 
         // Read the link now (one yt-dlp run); the download reuses the saved result.
         Thread {
             var result: SubInfo? = null
+            // A TikTok link whose own read answered needs no extractor: the sizes are on screen and there is no
+            // subtitle list to fill in, so starting Python here would only compete with the download for the phone.
+            if (ttLink) {
+                try { ttGate.await(8, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+                if (sizesFromPlayer.get()) {
+                    act.runOnUiThread {
+                        done = true; info = null; sel = null
+                        if (alive && !act.isFinishing) refresh()
+                    }
+                    return@Thread
+                }
+            }
             try {
                 // A saved read is used before the engine is even started: starting it can take seconds on its own.
                 val fastNow = Engine.fastModeEnabled(act)

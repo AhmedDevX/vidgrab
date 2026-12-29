@@ -207,7 +207,61 @@ object Mp4Remux {
         /** The first sample's presentation time in media ticks: the decode time it lands on plus its composition
          *  offset. Zero for a plain sample table, whose own edit list is left alone. */
         val firstPts: Long = 0,
-    )
+    ) {
+        /** Where each sample of a fragmented input lands in the output, once the layout is decided. Null until then,
+         *  and always null for a plain sample table, whose chunk offsets are mapped through [newStarts] instead. */
+        var sampleOffsets: LongArray? = null
+    }
+
+    /** One contiguous run of one input's bytes that will sit at one place in the output: about a second of one track,
+     *  or, for a plain sample table, one whole media span. */
+    private class Piece(val inp: Input, val src: Long, val len: Long,
+                        val firstSample: Int, val count: Int, val startUs: Long)
+
+    /** How much media one piece holds. A player reads a few seconds ahead of the point it is playing, so a second is
+     *  enough for the two tracks to stay within one piece of each other in the file, and it keeps the number of reads
+     *  and writes in the thousands instead of the hundreds of thousands a per-sample copy would need. */
+    private const val WINDOW_US = 1_000_000L
+
+    /** The samples of one track grouped into pieces of about [windowUs], each a contiguous run of the input. A piece
+     *  ends early where the source stops being contiguous, so a file whose samples are not laid out in order is still
+     *  copied correctly instead of silently scrambled. */
+    private fun windows(inp: Input, windowUs: Long): List<Piece> {
+        val s = inp.samples ?: return emptyList()
+        val scale = if (inp.mdhdTimescale > 0) inp.mdhdTimescale else 1
+        val windowTicks = maxOf(windowUs * scale / 1_000_000L, 1L)
+        val out = ArrayList<Piece>()
+        var i = 0
+        var ticksSoFar = 0L
+        while (i < s.size) {
+            var j = i + 1
+            var ticks = s[i].dur
+            var len = s[i].size
+            var end = s[i].offset + s[i].size
+            while (j < s.size && ticks < windowTicks && s[j].offset == end) {
+                ticks += s[j].dur
+                len += s[j].size
+                end = s[j].offset + s[j].size
+                j++
+            }
+            out.add(Piece(inp, s[i].offset, len, i, j - i, ticksSoFar * 1_000_000L / scale))
+            for (k in i until j) ticksSoFar += s[k].dur
+            i = j
+        }
+        return out
+    }
+
+    /** The two tracks' pieces in one order: whichever comes first in time, the picture on a tie. */
+    private fun interleave(v: List<Piece>, a: List<Piece>): List<Piece> {
+        val out = ArrayList<Piece>(v.size + a.size)
+        var i = 0
+        var j = 0
+        while (i < v.size || j < a.size) {
+            val takeVideo = j >= a.size || (i < v.size && v[i].startUs <= a[j].startUs)
+            if (takeVideo) out.add(v[i++]) else out.add(a[j++])
+        }
+        return out
+    }
 
     private fun open(file: File): Input {
         val raf = RandomAccessFile(file, "r")
@@ -493,7 +547,8 @@ object Mp4Remux {
         val stcoOut = java.io.ByteArrayOutputStream()
         writeU32(stcoOut, 0)
         writeU32(stcoOut, n.toLong())
-        for (sm in samples) writeU32(stcoOut, mapOffset(inp, sm.offset))
+        val offs = inp.sampleOffsets
+        for (i in samples.indices) writeU32(stcoOut, offs?.get(i) ?: mapOffset(inp, samples[i].offset))
 
         val parts = ArrayList<ByteArray>()
         parts.add(stsd)
@@ -548,22 +603,25 @@ object Mp4Remux {
         }
     } catch (_: Throwable) { true }
 
-    /** The fast merge: the FALLBACK, not the default. It runs only when the platform muxer refuses a pair.
+    /** The bulk merge, and from 1.6.59 the DEFAULT: the platform muxer is the fallback.
      *
-     *  Why it is no longer the default (26 December 2026): 1.6.55 shipped it as the default and his phone played a
-     *  stuttering picture while ffmpeg decoded the same file cleanly. Its output had every count right and still had
-     *  one structural difference from a muxed file: it wrote all of the video payload and then all of the audio
-     *  payload, so a player reading both tracks in time order jumped between the two ends of a 250 MB file for every
-     *  sample. That is now fixed here (the spans are interleaved), but the platform muxer stays the default because its
-     *  file is the one the phone's own player is built around, and this path is only a way to produce a file at all
-     *  when MediaMuxer cannot take the pair.
+     *  Why the platform muxer stopped being the default (29 December 2026): it costs about a millisecond per sample on
+     *  his phone. His 1.6.58 log has 58,602 ms of a 135,548 ms download inside MediaMuxer for 240,811,828 bytes in:
+     *  271 us per sample, 43% of the whole job spent after the bytes were already on disk, for a file that only needed
+     *  two payloads copied and one index rewritten.
      *
-     *  The history that made it safe to turn on: it was switched off on 20 December 2026 after a 513 MB download merged
-     *  with both tracks counted to their declared end and still broke partway through playback; the cause was a missing
-     *  ctts box, because the merge read each fragment's per-sample composition offset and stepped over it. Proved by
-     *  decoding a fragmented pair WITH B-frames (x264 veryfast, has_b_frames=2) end to end before and after, and then a
-     *  10-minute 720p pair: 18,000 of 18,000 frames. Never prove a merge correct from sample counts or durations; they
-     *  were right while the file was broken. */
+     *  Why this path is now safe to be the default, when 1.6.55 shipped it and his phone stuttered: its output had
+     *  every count right and still had one structural difference from a muxed file. It wrote all of the video payload
+     *  and then all of the audio payload, so a player reading both tracks in time order jumped between the two ends of
+     *  a 250 MB file for every sample. It now lays the payload out in time order in runs of about a second, which is
+     *  what a muxer writes and what the phone's player reads.
+     *
+     *  The history that made it safe to turn on at all: it was switched off on 20 December 2026 after a 513 MB
+     *  download merged with both tracks counted to their declared end and still broke partway through playback; the
+     *  cause was a missing ctts box, because the merge read each fragment's per-sample composition offset and stepped
+     *  over it. Proved by decoding a fragmented pair WITH B-frames (x264 veryfast, has_b_frames=2) end to end before
+     *  and after, and then a 10-minute 720p pair: 18,000 of 18,000 frames. Never prove a merge correct from sample
+     *  counts or durations; they were right while the file was broken. */
     const val ENABLED = true
 
     /** A track that ends more than two seconds before the duration the source declares lost samples on the way here.
@@ -598,34 +656,68 @@ object Mp4Remux {
             val mvhdBytes = patchDuration(v.raf, mvhd, if (movieScale > 0) endUs * movieScale / 1_000_000L else 0L)
             patchNextTrackId(mvhdBytes, mvhd.header, mvVer, 3)
             val moovBody = mvhdBytes + vTrak + aTrak
-            val mdatBody = v.spans.sumOf { it.bodySize } + a.spans.sumOf { it.bodySize }
             // ftyp | moov | mdat: the index in front of the media, which is what a player can open and seek without
             // walking to the end of a 238 MB file first. The stco entries are 4 bytes each whatever they hold, so the
             // moov is laid out once with placeholder offsets to learn its size, then again with the real ones.
             val moovSize = box("moov", moovBody).size.toLong()
-            // The payload is laid out interleaved, one span from each input in turn. That is how a muxer writes an MP4
-            // and how a player reads one: 1.6.55 wrote every video span and then every audio span, so a player that
-            // follows both tracks in time order jumped between the two halves of a 250 MB file for every sample, while
-            // a desktop decoder reads one track at a time and never saw it. Both inputs cover the same stretch of
-            // time, so keeping the written fractions equal keeps the two tracks at the same point in the file.
-            val order = ArrayList<Long>()
-            run {
-                val vTotal = v.spans.sumOf { it.bodySize }
-                val aTotal = a.spans.sumOf { it.bodySize }
-                var vi = 0; var ai = 0; var vDone = 0L; var aDone = 0L
-                while (vi < v.spans.size || ai < a.spans.size) {
-                    val takeVideo = ai >= a.spans.size ||
-                        (vi < v.spans.size && (aTotal <= 0L || vDone * aTotal <= aDone * vTotal))
-                    if (takeVideo) { order.add(vi.toLong()); vDone += v.spans[vi].bodySize; vi++ }
-                    else { order.add((1L shl 32) or ai.toLong()); aDone += a.spans[ai].bodySize; ai++ }
+            // The payload is laid out in the order a player reads it: the two tracks' samples interleaved by time, in
+            // runs of about a second.
+            //
+            // Two shipped failures meet here. 1.6.55 wrote every video span and then every audio span, so a player that
+            // follows both tracks in time order jumped between the two halves of a 250 MB file for every sample, and
+            // the picture stuttered. 1.6.58 avoided that by handing the whole file to the platform muxer, which costs
+            // 271 us per sample on his phone: 58,602 ms of a 135,548 ms download for 240 MB, 43% of the whole job
+            // spent after the bytes were already on disk. Copying the runs in time order is two sequential reads and
+            // one sequential write with no per-sample work at all.
+            val pieces: List<Piece>
+            val perSample: Boolean
+            if (v.samples != null && a.samples != null) {
+                v.sampleOffsets = LongArray(v.samples.size)
+                a.sampleOffsets = LongArray(a.samples.size)
+                pieces = interleave(windows(v, WINDOW_US), windows(a, WINDOW_US))
+                perSample = true
+            } else {
+                // A plain sample table is not rebuilt here, so its chunks are mapped through the spans they live in.
+                // Interleaving those would mean rewriting stsc/stsz as well; the older layout is correct, just less
+                // friendly to a player, and every merged input this app sees (a DASH stream from yt-dlp) is
+                // fragmented, which is the case above.
+                val order = ArrayList<Long>()
+                run {
+                    val vTotal = v.spans.sumOf { it.bodySize }
+                    val aTotal = a.spans.sumOf { it.bodySize }
+                    var vi = 0; var ai = 0; var vDone = 0L; var aDone = 0L
+                    while (vi < v.spans.size || ai < a.spans.size) {
+                        val takeVideo = ai >= a.spans.size ||
+                            (vi < v.spans.size && (aTotal <= 0L || vDone * aTotal <= aDone * vTotal))
+                        if (takeVideo) { order.add(vi.toLong()); vDone += v.spans[vi].bodySize; vi++ }
+                        else { order.add((1L shl 32) or ai.toLong()); aDone += a.spans[ai].bodySize; ai++ }
+                    }
                 }
+                pieces = order.map { k ->
+                    val i = (k and 0xffffffffL).toInt()
+                    if (k ushr 32 == 0L) Piece(v, v.spans[i].bodyStart, v.spans[i].bodySize, 0, 0, 0L)
+                    else Piece(a, a.spans[i].bodyStart, a.spans[i].bodySize, 0, 0, 0L)
+                }
+                perSample = false
             }
             val mdatStart = ftyp.size + moovSize
             var at = mdatStart + 8
-            for (k in order) {
-                val i = (k and 0xffffffffL).toInt()
-                if (k ushr 32 == 0L) { v.newStarts[i] = at; at += v.spans[i].bodySize }
-                else { a.newStarts[i] = at; at += a.spans[i].bodySize }
+            for (p in pieces) {
+                if (perSample) {
+                    val s = p.inp.samples!!
+                    val offs = p.inp.sampleOffsets!!
+                    var delta = 0L
+                    for (k in p.firstSample until p.firstSample + p.count) {
+                        offs[k] = at + delta
+                        delta += s[k].size
+                    }
+                } else {
+                    // A span piece: where it lands is where its media data starts in the output.
+                    val idx = p.inp.spans.indexOfFirst { it.bodyStart == p.src }
+                    if (idx < 0) throw Fail("a media span was lost")
+                    p.inp.newStarts[idx] = at
+                }
+                at += p.len
             }
             val vTrak2 = rebuildTrak(v, 1, movieScale)
             val aTrak2 = rebuildTrak(a, 2, movieScale)
@@ -637,13 +729,12 @@ object Mp4Remux {
                 o.write(ftyp)
                 o.write(moov)
                 val mh = ByteArray(8)
-                put32(mh, 0, 8L + mdatBody)
+                // The media data box holds exactly what is copied into it, which is the sum of the pieces: a
+                // span's body can carry padding the samples do not cover.
+                put32(mh, 0, 8L + pieces.sumOf { it.len })
                 System.arraycopy("mdat".toByteArray(Charsets.ISO_8859_1), 0, mh, 4, 4)
                 o.write(mh)
-                for (k in order) {
-                    val i = (k and 0xffffffffL).toInt()
-                    if (k ushr 32 == 0L) copy(v, listOf(v.spans[i]), o) else copy(a, listOf(a.spans[i]), o)
-                }
+                for (p in pieces) copyRange(p.inp, p.src, p.len, o)
                 o.fd.sync()
             }
             val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length())
@@ -713,6 +804,17 @@ object Mp4Remux {
                     val off = if (wide) u64(co, at2) else u32(co, at2)
                     if (off < mdat.bodyStart || off >= mdat.end) throw Fail("a chunk points outside the media data")
                 }
+                if (cnt.toLong() == n && cnt > 1) {
+                    // One chunk per sample: those offsets are the sample offsets, and the layout writes the runs in
+                    // time order, so they must climb. A merge that mixed the runs up still passes every count above.
+                    var prev = -1L
+                    for (i in 0 until cnt) {
+                        val at2 = 8 + i * (if (wide) 8 else 4)
+                        val off = if (wide) u64(co, at2) else u32(co, at2)
+                        if (off <= prev) throw Fail("a track's samples are not in file order")
+                        prev = off
+                    }
+                }
                 // An edit list carried over from the input holds the track back or starts it past its own media, and
                 // every count above still adds up while a player shows a late picture or none at all. So the edit, if
                 // there is one, must be a single real edit that starts inside the track.
@@ -762,6 +864,19 @@ object Mp4Remux {
                 out.write(buf, 0, n)
                 left -= n
             }
+        }
+    }
+
+    /** Copies one run of one input's bytes to the current position of the output. */
+    private fun copyRange(inp: Input, src: Long, len: Long, out: RandomAccessFile) {
+        val buf = ByteArray(BUF)
+        inp.raf.seek(src)
+        var left = len
+        while (left > 0) {
+            val n = minOf(left, buf.size.toLong()).toInt()
+            inp.raf.readFully(buf, 0, n)
+            out.write(buf, 0, n)
+            left -= n
         }
     }
 }

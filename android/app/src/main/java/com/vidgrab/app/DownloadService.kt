@@ -660,7 +660,11 @@ class DownloadService : Service() {
         }
     }
 
-    private fun downloadOneInner(job: Job, url: String, subs: SubSel? = null): String {
+    private fun downloadOneInner(job: Job, url: String, subSel: SubSel? = null): String {
+            // A TikTok link has no subtitle list at all, and a subtitle request would put the whole extractor back in
+            // front of the download (the sheet offers an automatic subtitle choice before its own read ends): the
+            // native read is the only path that knows that site's streams, so a TikTok job never carries subtitles.
+            val subs: SubSel? = if (TikTok.isTikTok(url)) null else subSel
             val format = job.format; val audioOnly = job.audioOnly; val audioFmt = job.audioFmt
             job.subsNote = ""
             job.soundNote = ""
@@ -1071,7 +1075,17 @@ class DownloadService : Service() {
             // its own start-up: 6.95 s before the first byte on his phone, measured in three separate logs. The range
             // downloader fetches that stream itself instead. MP3 still needs the extractor, which does the converting.
             val audioFast = audioOnly && audioFmt == "m4a" && YtFast.cached(url) != null
+            // A TikTok link is read by the app itself (one page request), so its streams are in hand before any
+            // extractor starts: that is the whole point of the native read, and it does not depend on the fast-mode
+            // setting, which only ever decided the case where nothing was known yet.
+            val tikTok = TikTok.isTikTok(url)
+            val fastWanted = when {
+                tikTok -> !audioOnly
+                audioOnly -> audioFast
+                else -> knownStreams || DlPrefs.fastDl(this)
+            }
             DlTiming.mark(job, "range downloader: " + when {
+                tikTok -> if (audioOnly) "skipped, audio-only job" else "used, TikTok streams read by the app itself"
                 !fastEligible(url) -> "skipped, not a single-video link"
                 subs != null -> "skipped, this job also fetches subtitles"
                 audioOnly && audioFast -> "used, the sound is an m4a stream the read already holds"
@@ -1080,7 +1094,7 @@ class DownloadService : Service() {
                 DlPrefs.fastDl(this) -> "used, fast mode on"
                 else -> "skipped, fast mode off and no streams known"
             })
-            if (subs == null && (if (audioOnly) audioFast else (knownStreams || DlPrefs.fastDl(this))) && fastEligible(url)) {
+            if (subs == null && fastWanted && (fastEligible(url) || tikTok)) {
                 // The links in a saved read are bound to the address that minted them and carry their own expiry, so a
                 // read that is old enough, or whose links have expired, can only be refused. That is arithmetic on what
                 // is already in hand, so it costs nothing before the first byte; the re-read it causes is the only way
@@ -1596,6 +1610,8 @@ class DownloadService : Service() {
     }
 
     private fun tryFast(job: Job, url: String, tmpDir: File): File? {
+        // TikTok has its own reader: one page request, no Python, and the streams in hand before anything starts.
+        if (TikTok.isTikTok(url)) return tryFastTikTok(job, url, tmpDir)
         val info = try { YtFast.cached(url) ?: YtFast.info(url) } catch (_: Exception) { null }
         if (info == null) {
             DlTiming.mark(job, "fastdl no-read")
@@ -1705,8 +1721,13 @@ class DownloadService : Service() {
         // order and the trigger are theirs.
         // How many ways of asking have been tried, so a restart can say so instead of looking like a fresh start.
         var rungs = 0
-        // Counted down by the first video slice, waited on by the audio pool.
-        val vFirstSlice = java.util.concurrent.CountDownLatch(1)
+        // Counted down by the video pool's first byte, waited on by the audio pool.
+        //
+        // It used to wait for a completed video slice, and a slice is 4 MB: at the 0.09 MB/s a single connection got on
+        // his phone that is forty seconds, so the wait always timed out and the audio started 5,069 ms after the video
+        // with "video_proved=false" (his 1.6.58 log). The first byte of the video is the proof that the link works, and
+        // it arrives in a few hundred milliseconds, so that is what the audio waits for now.
+        val vFirstByte = java.util.concurrent.CountDownLatch(1)
         // The rate line every 1.5 s is a lot of lines for a 45-line head: one in eight is kept, plus every decision
         // the pool makes (a growth step and the stop), which is the part that says where a ceiling came from.
         val rateTick = java.util.concurrent.atomic.AtomicInteger(0)
@@ -1726,8 +1747,8 @@ class DownloadService : Service() {
             publish()
             val t1 = Thread {
                 try {
-                    FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk, onBytes, onCode, gate, cancelled, budget, onSlice = { i, ms ->
-                        vFirstSlice.countDown()
+                    FastDl.fetch(FastDl.Part(v.url, info.ua, v.size, v.ext), vf, conns, chunk,
+                        { n -> vFirstByte.countDown(); onBytes(n) }, onCode, gate, cancelled, budget, onSlice = { i, ms ->
                         if (i % 10 == 0) DlTiming.mark(job, "fastdl v slice$i ms=$ms")
                     }, stats = vStats, onRetry = onRetry, mode = mode,
                         maxWorkers = if (budget != null) conns else maxConns,
@@ -1737,10 +1758,12 @@ class DownloadService : Service() {
                 }
             }
             val t2 = Thread {
-                // The audio pool waits until the video pool has actually fetched a slice. In his 1.6.44 log the four
+                // The audio pool waits until the video pool has actually moved a byte. In his 1.6.44 log the four
                 // audio connections all came back with no first byte while the video pool was still being refused, so
-                // they were pure noise; a refused link now costs one pool, not two.
-                val proved = try { vFirstSlice.await(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { false }
+                // they were pure noise; a refused link now costs one pool, not two. The wait is short: the sound is
+                // usually a tenth of the file, and making it wait on a whole 4 MB video slice cost five seconds of
+                // every download.
+                val proved = try { vFirstByte.await(2, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { false }
                 DlTiming.mark(job, "fastdl a start video_proved=" + proved)
                 try {
                     FastDl.fetch(FastDl.Part(a.url, info.ua, a.size, a.ext), af, aConns, chunk, onBytes, onCode, gate, cancelled, budget, startDelayMs = 200, onSlice = { i, ms ->
@@ -1820,7 +1843,6 @@ class DownloadService : Service() {
         DlTiming.mark(job, "fastdl fetched ms=$fetchedMs bytes=${done.get()} avg=" + speedText(done.get() * 1000.0 / fetchedMs))
         val title = info.title.ifBlank { info.id }.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64).ifBlank { info.id }
         val out = File(tmpDir, title + ".mp4")
-        val muxAt = System.currentTimeMillis()
         // Muxed into a plain file in the cache and then copied once to the destination. Writing the muxer straight into
         // the destination's MediaStore descriptor measured 1372 s for 412 MB (about 300 KB/s) on a real phone, while
         // the same 412 MB came off the network and into cache in 212 s: the destination descriptor is not a writer the
@@ -1847,11 +1869,12 @@ class DownloadService : Service() {
         // fast broken one.
         val muxReport = FastDl.MuxReport()
         var ok = false
-        ok = FastDl.mux(vf, af, out, muxReport)
-        DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt) + " " + muxReport.text())
-        if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
-        if (!ok && Mp4Remux.ENABLED) {
-            DlTiming.mark(job, "fastdl merge: the platform muxer refused it, trying the fast merge")
+        // The bulk remux runs first, not the platform muxer. His 1.6.58 log put 58,602 ms of a 135,548 ms download
+        // inside MediaMuxer for 240 MB: 271 us per sample, 43% of the whole job spent after the bytes were already on
+        // disk. The remux copies the two payloads in time order and rewrites the tables, which is two sequential reads
+        // and one sequential write. MediaMuxer stays as the fallback for a file the remux refuses, because a correct
+        // file written slowly still beats no file.
+        if (Mp4Remux.ENABLED) {
             val remuxAt = System.currentTimeMillis()
             try {
                 val r = Mp4Remux.merge(vf, af, out)
@@ -1879,8 +1902,16 @@ class DownloadService : Service() {
                     }
                 }
             } catch (e: Throwable) {
-                DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(120))
+                DlTiming.mark(job, "fastdl remux refused: " + (e.message ?: e.toString()).take(160))
+                try { out.delete() } catch (_: Throwable) {}
             }
+        }
+        if (!ok) {
+            val muxAt2 = System.currentTimeMillis()
+            DlTiming.mark(job, "fastdl merge: the remux did not take it, using the platform muxer")
+            ok = FastDl.mux(vf, af, out, muxReport)
+            DlTiming.mark(job, "fastdl mux ms=" + (System.currentTimeMillis() - muxAt2) + " " + muxReport.text())
+            if (!ok && muxReport.inBytes > 0) DlTiming.mark(job, "fastdl mux rejected: " + muxReport.text())
         }
         // Both merges are gone, so now the scan is worth its cost.
         if (!ok) DlTiming.mark(job, inputScan())
@@ -1892,6 +1923,121 @@ class DownloadService : Service() {
             return null
         }
         DlTiming.mark(job, "fastdl done " + out.length() + "B in " + (System.currentTimeMillis() - started) + "ms")
+        job.detail = ""
+        return out
+    }
+
+    /** A TikTok download with no extractor in front of it. The read holds the file's own URL, so the bytes come over
+     *  the same range pool the video path uses, with the cookies the URL was minted for, and nothing is remuxed: a
+     *  TikTok stream is the picture and the sound in one file. On his 1.6.58 log the extractor spent 8,835 ms before
+     *  the first byte on a 980 KiB file, all of it its own start-up; this path is one page request and then the
+     *  media. Every failure returns null, so the caller runs yt-dlp exactly as it did before, with the reason in the
+     *  timeline. */
+    private fun tryFastTikTok(job: Job, url: String, tmpDir: File): File? {
+        val readAt = System.currentTimeMillis()
+        var info = try { TikTok.cached(url) } catch (_: Throwable) { null }
+        if (info != null) {
+            val why = TikTok.stale(info)
+            if (why != null) {
+                DlTiming.mark(job, "tiktok saved read stale (" + why + "): reading the link again")
+                TikTok.forget(url); info = null
+            }
+        }
+        if (info == null) info = try { TikTok.read(this, url) } catch (_: Throwable) { null }
+        val read = info ?: run {
+            DlTiming.mark(job, "tiktok read failed in " + (System.currentTimeMillis() - readAt) + "ms: " + TikTok.lastNote)
+            return null
+        }
+        DlTiming.mark(job, "tiktok read ms=" + (System.currentTimeMillis() - readAt) + " in_read=" + read.readMs +
+            " streams=" + read.streams.joinToString(",") { it.height.toString() + "p/" + it.codec + "/" + it.size } +
+            " top=" + read.topHeight + "p title=" + read.title.take(40))
+        val s = TikTok.pick(read, SizeEstimate.maxHeightOf(job.format)) ?: run {
+            DlTiming.mark(job, "tiktok: no stream to take")
+            return null
+        }
+        val conns = DlPrefs.fastConns(this)
+        val maxConns = DlPrefs.fastMaxConns(this)
+        val chunkName = DlPrefs.fastChunk(this)
+        val chunk = FastDl.chunkBytes(chunkName)
+        val dir = File(tmpDir, "fast").apply { mkdirs() }
+        val base = read.title.ifBlank { read.id }
+            .replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), " ").trim().take(64).ifBlank { "tiktok" }
+        val out = File(dir, base + ".mp4")
+        val total = if (s.size > 0) s.size else 0L
+        val done = java.util.concurrent.atomic.AtomicLong(0)
+        val lastBytes = java.util.concurrent.atomic.AtomicLong(0)
+        val lastSampleAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val lastUiAt = java.util.concurrent.atomic.AtomicLong(0)
+        val onBytes: (Long) -> Unit = { n ->
+            val d = done.addAndGet(n)
+            if (job.tFirst == 0L) job.tFirst = android.os.SystemClock.elapsedRealtime()
+            val now = System.currentTimeMillis()
+            val prev = lastUiAt.get()
+            if (now - prev >= 250 && lastUiAt.compareAndSet(prev, now)) {
+                val dt = (now - lastSampleAt.getAndSet(now)).coerceAtLeast(50)
+                val bps = (d - lastBytes.getAndSet(d)) * 1000.0 / dt
+                job.percent = if (total > 0) (d * 100.0 / total).toFloat().coerceIn(0f, 99.9f) else 0f
+                job.detail = if (total > 0)
+                    getString(R.string.fast_dl_detail, DlStats.bytes(d), DlStats.bytes(total), speedText(bps))
+                else getString(R.string.fast_dl_detail_unknown, DlStats.bytes(d), speedText(bps))
+                publish()
+                notifyProgress(job, job.percent.toInt(), false)
+            }
+        }
+        val gate: () -> Unit = {
+            while (job.paused) {
+                if (job.cancelled()) throw FastDl.Fail("cancelled")
+                Thread.sleep(200)
+            }
+        }
+        val cancelled: () -> Boolean = { job.cancelled() }
+        val budget = if (job.perKbps > 0) FastDl.Budget(job.perKbps * 1024L) else null
+        val stats = FastDl.Stats()
+        val onRetry = { msg: String, wait: Long, attempt: Int ->
+            DlTiming.mark(job, "tiktok retry after=$msg wait=${wait}ms attempt=$attempt")
+        }
+        val seenCodes = java.util.Collections.synchronizedSet(HashSet<Int>())
+        val onCode: (Int) -> Unit = { c -> if (seenCodes.add(c)) DlTiming.mark(job, "tiktok range code=$c") }
+        job.path = "range"
+        job.curPhase = 1
+        job.percent = 0f
+        job.pctFloor = 0f
+        job.totalBytes = total
+        job.detail = getString(R.string.fast_dl_start)
+        publish()
+        DlTiming.mark(job, "tiktok start h=" + s.height + "p codec=" + s.codec + " " + s.size + "B conns=" + conns +
+            " max=" + maxConns + " chunk=" + chunkName)
+        val started = System.currentTimeMillis()
+        var err: Throwable? = null
+        for (mode in FastDl.Mode.values()) {
+            try {
+                FastDl.fetch(FastDl.Part(s.url, TikTok.UA, s.size, "mp4", TikTok.REFERER, read.cookie),
+                    out, conns, chunk, onBytes, onCode, gate, cancelled, budget,
+                    stats = stats, onRetry = onRetry, mode = mode,
+                    maxWorkers = if (budget != null) conns else maxConns)
+                err = null
+                break
+            } catch (t: Throwable) {
+                err = t
+                if (job.cancelled()) throw FastDl.Fail("cancelled")
+                DlTiming.mark(job, "tiktok mode " + mode.name + " failed: " + (t.message ?: t.toString()).take(120))
+                out.delete()
+                done.set(0); lastBytes.set(0); lastSampleAt.set(System.currentTimeMillis())
+                job.doneBytes = 0L; job.percent = 0f; job.pctFloor = 0f
+            }
+        }
+        if (err != null || out.length() <= 0) {
+            dir.deleteRecursively()
+            job.curPhase = 0; job.percent = 0f; job.pctFloor = 0f
+            job.detail = ""; job.totalBytes = 0L; job.doneBytes = 0L
+            DlTiming.mark(job, "tiktok fell back: " + ((err?.message ?: "empty file")).take(160))
+            return null
+        }
+        job.doneBytes = done.get()
+        if (total <= 0) job.totalBytes = out.length()
+        job.vStatsNote = stats.summary(started)
+        DlTiming.mark(job, "tiktok fetched ms=" + (System.currentTimeMillis() - started) + " bytes=" + out.length() + " " + job.vStatsNote)
+        job.percent = 100f
         job.detail = ""
         return out
     }
