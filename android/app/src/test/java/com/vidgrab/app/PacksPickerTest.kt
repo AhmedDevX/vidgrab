@@ -18,6 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * The offline translation screen, as it reaches a phone.
@@ -95,6 +96,9 @@ class PacksPickerTest {
         val skip = views(card).firstOrNull { it is ViewGroup && it.isClickable && texts(it).contains(activity.getString(R.string.packs_skip)) }
         assertNotNull("no Skip button on the translation screen", skip)
         skip!!.performClick()
+        // Dialog.dismiss() delivers the dismiss listener through the main looper, so it has to run before the flag
+        // can be read back. On a phone that is the next frame.
+        ShadowLooper.idleMainLooper()
         val prefs = app().getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
         assertTrue("Skip closed the screen but did not record the answer, so it comes back on the next launch",
             prefs.getBoolean("packs_asked", false))
@@ -105,6 +109,7 @@ class PacksPickerTest {
         val card = openPicker()
         val dialog = ShadowDialog.getLatestDialog()
         dialog.dismiss()
+        ShadowLooper.idleMainLooper()
         val prefs = app().getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
         assertTrue("dismissing without pressing a button left the screen to come back after an update",
             prefs.getBoolean("packs_asked", false))
