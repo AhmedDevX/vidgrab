@@ -27,7 +27,9 @@ object TransPacks {
 
     private fun prefs(c: Context) = c.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE)
     private fun asked(c: Context) = prefs(c).getBoolean("packs_asked", false)
-    private fun markAsked(c: Context) = prefs(c).edit().putBoolean("packs_asked", true).apply()
+    // commit(), not apply(): this one flag has to be on disk before the screen closes, or a launch that ends
+    // straight after Skip brings the screen back.
+    private fun markAsked(c: Context) = prefs(c).edit().putBoolean("packs_asked", true).commit()
 
     /** Blocking (call off the main thread): the ML Kit language codes already on the phone. */
     fun downloaded(): Set<String> = try {
