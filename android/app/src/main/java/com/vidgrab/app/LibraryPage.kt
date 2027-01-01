@@ -3529,18 +3529,22 @@ private class SwipeScroll(context: Context, private val dp: Float, private val o
         var dir = 0
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { x0 = ev.x; y0 = ev.y; t0 = ev.eventTime; tracking = true }
+            // One ACTION_MOVE branch. There used to be two: the second one, the one that armed the pull, could never
+            // run, because a when() takes the first matching branch and the first ACTION_MOVE above already claimed
+            // it. That is why pull-to-refresh never fired on this page - it was not a regression, the gesture was
+            // never armed at all. Both jobs now happen here.
             MotionEvent.ACTION_MOVE -> if (tracking) {
-                val mdx = ev.x - x0; val mdy = ev.y - y0
+                val mdx = ev.x - x0
+                val mdy = ev.y - y0
                 // Claim the drag early, but only while the hub can still move in this direction; at the
                 // last section the drag falls through to the outer main-tab pager, which takes it from there.
                 if (Math.abs(mdx) > 4 * dp && Math.abs(mdx) > Math.abs(mdy)) {
                     val d = if (mdx < 0) 1 else -1
                     if (canSwipe(d)) parent?.requestDisallowInterceptTouchEvent(true)
                 }
-            }
-            MotionEvent.ACTION_MOVE -> if (tracking && !pullArmed) {
-                val mdy = ev.y - y0
-                if (scrollY <= 0 && mdy > 56 * dp && Math.abs(ev.x - x0) < 40 * dp) pullArmed = true
+                // A downward drag at the very top is the pull. Armed only there, so an ordinary scroll never asks for
+                // a rescan.
+                if (!pullArmed && scrollY <= 0 && mdy > 56 * dp && Math.abs(mdx) < 40 * dp) pullArmed = true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { tracking = false; pullArmed = false }
             MotionEvent.ACTION_UP -> if (tracking) {
