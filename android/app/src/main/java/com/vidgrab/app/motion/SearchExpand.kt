@@ -131,39 +131,81 @@ object SearchExpand {
             val pad = (10 * dp).toInt()
             setPadding(pad, pad, pad, pad)
         }
-        row.addView(icon, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
+        val iconLp = LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt())
+        row.addView(icon, iconLp)
         val fieldLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT)
         row.addView(input, fieldLp)
         page.addView(row, at, lp)
 
         fun setOpen(open: Boolean, animate: Boolean) {
-            val parentW = (page.width - (44 * dp).toInt() - 8).coerceAtLeast(0)
+            // The space the field has is the row it lives in, not the page: the row is already inset by the page's own
+            // margins, so aiming at the page width made the bar wider than its slot and it ran past the right edge.
+            // The icon slot closes as the field opens, so the bar grows out of the icon instead of sliding out from
+            // behind it and leaving an empty 44dp gap at the start.
+            val slot = (44 * dp).toInt()
+            val full = (row.width.takeIf { it > 0 } ?: (page.width - slot)).coerceAtLeast(0)
             if (!animate) {
-                fieldLp.width = if (open) parentW else 0
-                fieldLp.weight = 0f
+                iconLp.width = if (open) 0 else slot
+                icon.layoutParams = iconLp
+                icon.alpha = if (open) 0f else 1f
+                icon.visibility = if (open) View.GONE else View.VISIBLE
+                fieldLp.weight = if (open) 1f else 0f
+                fieldLp.width = 0
                 input.layoutParams = fieldLp
                 input.visibility = if (open) View.VISIBLE else View.INVISIBLE
-                icon.alpha = if (open) 0f else 1f
                 return
             }
             if (open) {
                 input.visibility = View.VISIBLE
+                icon.visibility = View.VISIBLE
                 icon.animate().alpha(0f).setDuration(120).start()
-                ValueAnimator.ofInt(0, parentW).apply {
+                ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 300
                     interpolator = DecelerateInterpolator()
-                    addUpdateListener { fieldLp.width = it.animatedValue as Int; input.layoutParams = fieldLp }
+                    addUpdateListener {
+                        val f = it.animatedValue as Float
+                        iconLp.width = (slot * (1f - f)).toInt()
+                        icon.layoutParams = iconLp
+                        fieldLp.weight = 0f
+                        fieldLp.width = (full * f).toInt()
+                        input.layoutParams = fieldLp
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            iconLp.width = 0
+                            icon.layoutParams = iconLp
+                            icon.visibility = View.GONE
+                            fieldLp.weight = 1f
+                            fieldLp.width = 0
+                            input.layoutParams = fieldLp
+                        }
+                    })
                     start()
                 }
                 input.requestFocus()
             } else {
+                icon.visibility = View.VISIBLE
                 icon.animate().alpha(1f).setDuration(180).start()
-                ValueAnimator.ofInt(input.width.coerceAtLeast(0), 0).apply {
+                val from = input.width.coerceAtLeast(0)
+                ValueAnimator.ofFloat(1f, 0f).apply {
                     duration = 240
                     interpolator = DecelerateInterpolator()
-                    addUpdateListener { fieldLp.width = it.animatedValue as Int; input.layoutParams = fieldLp }
+                    addUpdateListener {
+                        val f = it.animatedValue as Float
+                        fieldLp.weight = 0f
+                        fieldLp.width = (from * f).toInt()
+                        input.layoutParams = fieldLp
+                        iconLp.width = (slot * (1f - f)).toInt()
+                        icon.layoutParams = iconLp
+                    }
                     addListener(object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) { input.visibility = View.INVISIBLE }
+                        override fun onAnimationEnd(animation: Animator) {
+                            input.visibility = View.INVISIBLE
+                            fieldLp.width = 0
+                            input.layoutParams = fieldLp
+                            iconLp.width = slot
+                            icon.layoutParams = iconLp
+                        }
                     })
                     start()
                 }

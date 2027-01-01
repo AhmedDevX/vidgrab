@@ -195,6 +195,81 @@ if tap_label_above "Downloads" 560; then
   fi
 fi
 
+# --- the states he judges by, driven and photographed
+# The emulator job runs with disable-animations, which sets the animator duration scale to 0. Every animation in the
+# app then snaps to its last frame, so a picture of it proves nothing and a mid-animation frame cannot exist. Put the
+# scales back for these phases: this is the only way a screenshot can say anything about how the motion looks.
+say "--- driven states (animations on)"
+adb shell settings put global animator_duration_scale 1 >/dev/null 2>&1 || true
+adb shell settings put global window_animation_scale 1 >/dev/null 2>&1 || true
+adb shell settings put global transition_animation_scale 1 >/dev/null 2>&1 || true
+SIZE="$(adb shell wm size 2>/dev/null | sed 's/.*: //' | tr -d '\r')"
+SW="${SIZE%x*}"; SH="${SIZE#*x}"
+case "$SW" in ''|*[!0-9]*) SW=1080 ;; esac
+case "$SH" in ''|*[!0-9]*) SH=1920 ;; esac
+say "  device screen ${SW}x${SH}"
+
+start_app
+tap_label "Downloads" || true
+sleep 3
+list_labels
+shot "drive_1_downloads"
+
+# The search: collapsed (as in drive_1), then one tap on the icon, then the settled expanded state. The expanded frame
+# is what tells whether the bar fits the row or runs past its right edge.
+xy="$(find_label "Search files")"
+if [ -n "$xy" ]; then
+  say "  tapping the search icon at $xy"
+  adb shell input tap $xy >/dev/null 2>&1
+  sleep 2
+  shot "drive_2_search_open"
+  # Escape closes the keyboard if it came up; it does not leave the page the way Back can.
+  adb shell input keyevent 111 >/dev/null 2>&1 || true
+  sleep 1
+else
+  say "  no search icon found on the Downloads page"
+fi
+
+# The Player tab: cover art and its own search box.
+tap_label "Player" || true
+sleep 3
+list_labels
+shot "drive_3_player"
+
+# The bar after a tab switch: the pill has settled on the tab that was chosen. This is the frame to measure the pill
+# against the icon circle.
+tap_label "Downloads" || true
+sleep 2
+shot "drive_4_pill_settled"
+
+# The home Download page, for the main button as it now stands.
+tap_label "Download" || true
+sleep 2
+shot "drive_5_button"
+
+# During a scroll: the device records while the list is thrown, and the frames come out of the clip. A still frame
+# cannot show a lean that exists only while the list moves.
+say "  recording a scroll on the Downloads page"
+tap_label "Downloads" || true
+sleep 2
+adb shell screenrecord --time-limit 5 --bit-rate 8000000 /sdcard/scroll.mp4 >/dev/null 2>&1 &
+REC=$!
+sleep 1
+adb shell input swipe "$((SW/2))" "$((SH*3/4))" "$((SW/2))" "$((SH/4))" 120 >/dev/null 2>&1 || true
+adb shell input swipe "$((SW/2))" "$((SH*3/4))" "$((SW/2))" "$((SH/4))" 120 >/dev/null 2>&1 || true
+wait $REC 2>/dev/null || true
+adb pull /sdcard/scroll.mp4 /tmp/scroll.mp4 >/dev/null 2>&1 || true
+if [ -s /tmp/scroll.mp4 ] && command -v ffmpeg >/dev/null 2>&1; then
+  ffmpeg -y -i /tmp/scroll.mp4 -vf fps=8 "$SHOTS/drive_6_scroll_%02d.png" >/dev/null 2>&1 || say "  ffmpeg could not read the clip"
+  for f in "$SHOTS"/drive_6_scroll_*.png; do [ -f "$f" ] && say "  wrote $f ($(stat -c %s "$f" 2>/dev/null || echo 0) bytes)"; done
+else
+  say "  no scroll clip (ffmpeg missing or screenrecord failed)"
+fi
+# The scales go back to where the job left them, so nothing after this runs slower than it did before.
+adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
+adb shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
+adb shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
+
 for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   tag="$(echo "$theme" | tr 'A-Z ' 'a-z_')"
   say "--- theme: $theme"

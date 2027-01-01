@@ -25,10 +25,16 @@ class PillIndicator(context: Context, private val fill: Int, private val edge: I
      *  laid out yet, so the caller can keep its own mark until the pill can really be placed. */
     fun place(container: ViewGroup, row: View, target: View, widthPx: Int, heightPx: Int, animate: Boolean): Boolean {
         if (target.width <= 0 || target.height <= 0) return false
-        // Measured inside the bar, from the row that holds the tabs to the cell that was chosen. Window coordinates
-        // were the wrong instrument: the bar slides in with the page, and the pill came out above the tabs and clipped.
-        val x = row.left + target.left + (target.width - widthPx) / 2f
-        val y = row.top + target.top + (target.height - heightPx) / 2f
+        // Measured from the two views' own window positions, then taken relative to the container: whatever nesting,
+        // padding or sliding sits between them cancels out, and the pill lands on the target itself. It is now given the
+        // icon's own circle rather than the whole cell, because a cell is taller than its circle (the label sits under
+        // it) and centring on the cell put the mark off the icon.
+        val tl = IntArray(2)
+        val cl = IntArray(2)
+        target.getLocationInWindow(tl)
+        container.getLocationInWindow(cl)
+        val x = (tl[0] - cl[0]) + (target.width - widthPx) / 2f
+        val y = (tl[1] - cl[1]) + (target.height - heightPx) / 2f
         if (view.parent == null) {
             container.addView(view, 0, FrameLayout.LayoutParams(widthPx, heightPx))
             view.translationX = x

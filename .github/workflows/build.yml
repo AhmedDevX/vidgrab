@@ -477,7 +477,7 @@ jobs:
       - name: Install coturn for the transfer test
         run: |
           sudo apt-get update
-          sudo apt-get install -y coturn
+          sudo apt-get install -y coturn ffmpeg
           sudo systemctl stop coturn || true
 
       - name: Boot, install, launch, and fail on a crash

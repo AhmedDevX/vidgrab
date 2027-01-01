@@ -101,7 +101,7 @@ class NavBar(
         view.addView(row)
         // Re-place the pill when the bar is laid out again (rotation, a different width).
         row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val t = cells.getOrNull(selected) ?: return@addOnLayoutChangeListener
+            val t = cells.getOrNull(selected)?.findViewWithTag<View>("circle") ?: return@addOnLayoutChangeListener
             val d = context.resources.displayMetrics.density
             view.post { pill?.place(view, row, t, (44 * d).toInt(), (44 * d).toInt(), false) }
         }
@@ -146,7 +146,7 @@ class NavBar(
             ColorUtils.setAlphaComponent(active, if (onLightBar) 0x40 else 0x38),
             ColorUtils.setAlphaComponent(active, if (onLightBar) 0xBB else 0x99)
         ).also { pill = it }
-        val target = cells.getOrNull(index)
+        val target = cells.getOrNull(index)?.findViewWithTag<View>("circle") ?: cells.getOrNull(index)
         val w = (44 * d).toInt()
         // The pill is placed from the real window positions. Until that succeeds the cell keeps its own
         // circle, so a placement that cannot be computed can never leave the bar with no mark on it.

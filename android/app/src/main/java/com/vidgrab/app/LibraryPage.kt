@@ -78,7 +78,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     private val runRows = HashMap<Int, RunRow>()
     private val runningRows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val runningBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-    private var listScroller: View? = null
+    /** The page's list scroller. MainActivity puts the scroll lean on it. */
+    var listScroller: View? = null
 
     /** The list is unified now: the running rows are part of it, so nothing is ever "showing running" alone. */
     private fun showingRunning() = false
@@ -3047,8 +3048,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (video) {
             tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_play); setColorFilter(0x88FFFFFF.toInt()) },
                 FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER))
+            // The same three attempts every other row gets: the thumbnailer, then again after the indexing beat, then a
+            // frame out of the file itself. This branch kept the single plain call, which is why the one row he looks at
+            // - a video on the Downloads page - stayed an empty square while the grid and the songs were fixed.
             loadArt(tile) {
-                val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(240, 240), null) } catch (_: Exception) { null }
+                val bmp = rowArt(item.uri, item.name, false, 240, 240)
                 if (bmp != null) ui.post {
                     tile.removeAllViews()
                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },

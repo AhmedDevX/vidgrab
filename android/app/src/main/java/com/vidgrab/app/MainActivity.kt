@@ -101,8 +101,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var qualityGroup: android.widget.LinearLayout
     private lateinit var progressBar: ProgressBar
     private var glowBar: GlowProgress? = null
-    /** The download button while it is showing the progress of the job it started. */
-    private var downloadProgress: com.vidgrab.app.motion.ButtonToProgress? = null
     private var progressCard: View? = null
     private var progressRunning = false
     private lateinit var statusText: TextView
@@ -535,13 +533,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.fetchButton).setOnClickListener { fetchInfo() }
         updateDownloadButton()
         findViewById<Button>(R.id.downloadButton).setOnClickListener { startDownload() }
-        // The main button turns into the progress once it is tapped. (The magnetic pull was dropped: a
-        // touchscreen has no pointer to lean toward, and on his phone it read as no effect at all.)
-        (findViewById<View>(R.id.downloadButton) as? android.widget.TextView)?.let {
-            downloadProgress = com.vidgrab.app.motion.ButtonToProgress(it, getString(R.string.download))
-        }
-        // The downloads page leans with the scroll.
-        findViewById<View>(R.id.downloadScroll)?.let { com.vidgrab.app.motion.VelocityTilt.attach(it) }
+        // The button-to-progress is gone on his word ("I do not care about it"): the button stays a button.
         findViewById<Button>(R.id.updateEngineButton).setOnClickListener { updateEngine() }
         refreshEngineVersion()
         findViewById<Button>(R.id.pickFilesButton).setOnClickListener {
@@ -1134,6 +1126,10 @@ class MainActivity : AppCompatActivity() {
         hubPage?.requestImagePermission = { imagesPermission.launch(Pictures.permission()) }
         hubPage?.requestDeviceDelete = { uris -> requestDeviceDelete(uris) }
         findViewById<android.widget.FrameLayout>(R.id.pagePlayer).addView(hubPage?.root ?: failedPage())
+        // The lean goes on the list he actually scrolls. It used to sit on the home page's ScrollView, which is not a
+        // list of cards and not the page he was looking at, so nothing ever leaned.
+        lib?.listScroller?.let { com.vidgrab.app.motion.VelocityTilt.attach(it) }
+        hubPage?.listScroller?.let { com.vidgrab.app.motion.VelocityTilt.attach(it) }
         val deeny: DeenyPage? = try {
             DeenyPage(this, prefs, { url, title, mode -> deenyPlaylist(url, title, mode) },
                 { id, name, mode -> deenyChannel(id, name, mode) }, { importMushaf.launch(arrayOf("application/pdf")) },
@@ -3028,7 +3024,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean, sub: SubSel? = null,
                                  autoSubs: Boolean = false) {
-        downloadProgress?.begin()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -3244,12 +3239,6 @@ class MainActivity : AppCompatActivity() {
             statusText.animate().alpha(1f).setDuration(220).start()
         }
         glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
-        // The button that started this job shows the same numbers, then goes back to being a button.
-        downloadProgress?.let { p ->
-            if (p.isRunning) {
-                if (s.done || s.error != null) p.finish() else p.setPercent(if (s.done) 100f else s.percent)
-            }
-        }
         if (s.error != null) showErrorOnce(s.error, s.reason)
         if (s.done) refreshLibraries()
     }
