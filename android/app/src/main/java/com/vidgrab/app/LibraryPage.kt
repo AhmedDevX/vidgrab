@@ -948,8 +948,14 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
             stateListAnimator = null
-            // The label colour is chosen against the button's own fill, never against the panel behind it.
-            setTextColor(if (danger) Ui.strongText(context) else Ui.ink(context))
+            // No shadow. With one, the row below drew its shadow over the row above and clipped its bottom edge,
+            // which is what he photographed as one button "riding up" over the others.
+            elevation = 0f
+            translationZ = 0f
+            // The label colour is chosen against the button's own fill, never against the panel behind it, and it is
+            // measured rather than assumed: in a theme whose accent is light, the ink colour all but disappears on it.
+            val fill = Ui.goldTop(context)
+            setTextColor(if (danger) Ui.strongText(context) else readableOn(fill))
             background = GradientDrawable().apply {
                 cornerRadius = 16 * dp
                 if (danger) setColor(0xFFC4564A.toInt())
@@ -985,8 +991,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         // gives each label twice the width, and the same code lays out whichever actions are visible in this state.
         fun actionRow(buttons: List<Button>) = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            // A fixed height plus a little air: the buttons cannot grow into the row above, and the rows cannot touch
+            // even if a theme's text metrics make one taller than the rest.
+            setPadding(0, (3 * dp).toInt(), 0, (3 * dp).toInt())
             for ((i, b) in buttons.withIndex()) {
-                addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                addView(b, LinearLayout.LayoutParams(0, (48 * dp).toInt(), 1f).apply {
                     if (i < buttons.size - 1) marginEnd = (8 * dp).toInt()
                 })
             }
@@ -2711,6 +2720,21 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  ask after the cover cache is cleared, because the cover jpg is written after the copy. When all of it fails the
      *  log names the item, so the next log says what happened instead of showing a hole.
      */
+    /** Black or white, whichever reads better on [fill]. The panel's own buttons carry a light gradient in some
+     *  themes, and the ink colour is not always the readable one on it. */
+    private fun readableOn(fill: Int): Int {
+        fun ch(v: Int): Double {
+            val s = v / 255.0
+            return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        }
+        fun lum(c: Int) = 0.2126 * ch(android.graphics.Color.red(c)) + 0.7152 * ch(android.graphics.Color.green(c)) +
+            0.0722 * ch(android.graphics.Color.blue(c))
+        val l = lum(fill)
+        val white = (1.05) / (l + 0.05)
+        val black = (l + 0.05) / 0.05
+        return if (black >= white) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
+    }
+
     private fun rowArt(uri: android.net.Uri, name: String, audio: Boolean, w: Int, h: Int): android.graphics.Bitmap? {
         fun once(): android.graphics.Bitmap? = try {
             if (audio) Covers.loadCover(context, uri, name, w)

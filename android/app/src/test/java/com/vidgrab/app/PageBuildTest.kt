@@ -193,6 +193,34 @@ class PageBuildTest {
                     "${avail}px", v.paint.measureText(label) <= avail + 1f)
             }
 
+            // 2b. The buttons do not overlap each other. He photographed one button's shape riding over the row above
+            // and clipping its bottom edge, and every check above passed while that was true.
+            val buttons = all.filterIsInstance<android.widget.Button>().filter { it.visibility == View.VISIBLE }
+            val at = IntArray(2)
+            val boxes = buttons.map { b ->
+                b.getLocationInWindow(at)
+                android.graphics.Rect(at[0], at[1], at[0] + b.width, at[1] + b.height)
+            }
+            for (i in boxes.indices) for (j in i + 1 until boxes.size) {
+                assertFalse("in $theme \"${buttons[i].text}\" $boxes[i] overlaps \"${buttons[j].text}\" $boxes[j]",
+                    android.graphics.Rect.intersects(boxes[i], boxes[j]))
+            }
+
+            // 2c. Every button's label reads on the button's OWN fill. The header rule below skips buttons because
+            // "a button carries its own fill, checked by its own rule" - there was no such rule, so a dark label on a
+            // light accent passed. This is that rule.
+            for (b in buttons) {
+                val fill = when (val bg = b.background) {
+                    is android.graphics.drawable.GradientDrawable -> bg.colors?.firstOrNull()
+                        ?: bg.color?.defaultColor ?: 0
+                    else -> 0
+                }
+                if (fill == 0) continue
+                val ratio = contrast(b.currentTextColor, fill)
+                assertTrue("in $theme the button label \"${b.text}\" contrasts ${"%.2f".format(ratio)}:1 with its own fill",
+                    ratio >= 3.0)
+            }
+
             // 3. It reads: the panel is a dark surface and its text is light on it, which is the pair that broke.
             val surface = Ui.deepBg(app())
             assertTrue("the panel surface is not a surface in $theme: luminance ${lum(surface)}", lum(surface) < 0.2)
