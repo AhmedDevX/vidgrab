@@ -2716,6 +2716,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private val thumbCache = object : android.util.LruCache<String, android.graphics.Bitmap>(80) {}
+    /** How many "no picture" notes have gone into the app's log this session. */
+    private var artMisses = 0
 
     /** A row's picture, with the two things the plain call did not do.
      *
@@ -2752,7 +2754,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             bmp = once()
         }
         if (bmp == null && !audio) bmp = frameFrom(uri)
-        if (bmp == null) android.util.Log.w("WAGHA", "no picture for " + name + " (" + uri + ")")
+        if (bmp == null) {
+            android.util.Log.w("WAGHA", "no picture for " + name + " (" + uri + ")")
+            // The same line goes into the app's own log, because that is the log he sends. Three notes per session is
+            // enough to name the files without burying the rest of the log under one line per row.
+            if (artMisses < 3) {
+                artMisses++
+                try { CrashLog.note(context, "no picture for " + name + " (" + uri + ")") } catch (_: Throwable) {}
+            }
+        }
         return bmp
     }
 
