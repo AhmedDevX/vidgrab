@@ -101,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var qualityGroup: android.widget.LinearLayout
     private lateinit var progressBar: ProgressBar
     private var glowBar: GlowProgress? = null
+    /** The download button while it is showing the progress of the job it started. */
+    private var downloadProgress: com.vidgrab.app.motion.ButtonToProgress? = null
     private var progressCard: View? = null
     private var progressRunning = false
     private lateinit var statusText: TextView
@@ -533,6 +535,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.fetchButton).setOnClickListener { fetchInfo() }
         updateDownloadButton()
         findViewById<Button>(R.id.downloadButton).setOnClickListener { startDownload() }
+        // The main button leans toward the finger, and turns into the progress once it is tapped.
+        findViewById<View>(R.id.downloadButton)?.let { com.vidgrab.app.motion.Magnetic.apply(it) }
+        (findViewById<View>(R.id.downloadButton) as? android.widget.TextView)?.let {
+            downloadProgress = com.vidgrab.app.motion.ButtonToProgress(it, getString(R.string.download))
+        }
+        // The downloads page leans with the scroll.
+        findViewById<View>(R.id.downloadScroll)?.let { com.vidgrab.app.motion.VelocityTilt.attach(it) }
         findViewById<Button>(R.id.updateEngineButton).setOnClickListener { updateEngine() }
         refreshEngineVersion()
         findViewById<Button>(R.id.pickFilesButton).setOnClickListener {
@@ -733,6 +742,9 @@ class MainActivity : AppCompatActivity() {
         val search = { hide(); go() }
         findViewById<Button>(R.id.searchButton).setOnClickListener { search() }
         input.setOnEditorActionListener { _, _, _ -> search(); true }
+        (findViewById<View>(R.id.searchCard) as? LinearLayout)?.let { card ->
+            com.vidgrab.app.motion.SearchExpand.attach(card, input)
+        }
         // Suggestions while typing: after a short pause (350 ms) and at least 2 characters, ask YouTube's suggest endpoint
         // (only the typed text goes out); tapping a suggestion fills the box and searches. Older answers are dropped.
         input.addTextChangedListener(object : android.text.TextWatcher {
@@ -938,6 +950,9 @@ class MainActivity : AppCompatActivity() {
 
     /** XML buttons use the fixed theme colour; restyle them to the picked button colour (sand when no custom colour). */
     private fun restyleXmlButtons(v: View) {
+        // Every switch in the tree gets the squash on toggle. It only takes a click listener when the
+        // switch has none, so no switch loses the handler that saves its value.
+        if (v is android.widget.CompoundButton) com.vidgrab.app.motion.SwitchSquash.apply(v)
         if (v is Button) {
             v.setTextColor(Ui.gold(this))
             (v as? com.google.android.material.button.MaterialButton)?.strokeColor = android.content.res.ColorStateList.valueOf(Ui.gold(this))
@@ -3011,6 +3026,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDownloadFor(urls: Array<String>, quality: Quality, direct: Boolean, sub: SubSel? = null,
                                  autoSubs: Boolean = false) {
+        downloadProgress?.begin()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -3226,6 +3242,12 @@ class MainActivity : AppCompatActivity() {
             statusText.animate().alpha(1f).setDuration(220).start()
         }
         glowBar?.setIndeterminate(s.running && s.phase in listOf(0, 2, 3, 4))
+        // The button that started this job shows the same numbers, then goes back to being a button.
+        downloadProgress?.let { p ->
+            if (p.isRunning) {
+                if (s.done || s.error != null) p.finish() else p.setPercent(if (s.done) 100f else s.percent)
+            }
+        }
         if (s.error != null) showErrorOnce(s.error, s.reason)
         if (s.done) refreshLibraries()
     }

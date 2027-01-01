@@ -1081,6 +1081,13 @@ class PlayerActivity : AppCompatActivity() {
         }
         heartView = heart
         Press.apply(heart, true)
+        val heartFx = com.vidgrab.app.motion.LiquidHeart(this, Ui.gold(this))
+        heartFxView = heartFx
+        val heartBox = FrameLayout(this).apply {
+            clipChildren = false
+            addView(heart, FrameLayout.LayoutParams(px(42), px(42)))
+            addView(heartFx, FrameLayout.LayoutParams(px(42), px(42)))
+        }
         val more = ImageView(this).apply {
             setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE); setPadding(px(9), px(9), px(9), px(9))
             contentDescription = getString(R.string.song_options)
@@ -1088,7 +1095,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         Press.apply(more, true)
         val iconRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        iconRow.addView(heart, LinearLayout.LayoutParams(px(42), px(42)))
+        iconRow.addView(heartBox, LinearLayout.LayoutParams(px(42), px(42)))
         iconRow.addView(more, LinearLayout.LayoutParams(px(42), px(42)))
         root.addView(iconRow, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = px(392); marginEnd = px(28) })
         iconRowView = iconRow
@@ -1225,6 +1232,8 @@ class PlayerActivity : AppCompatActivity() {
     private var titleTv: TextView? = null
     private var rootView: FrameLayout? = null
     private var heartView: ImageView? = null
+    /** The liquid fill and ripple drawn over the heart image. */
+    private var heartFxView: com.vidgrab.app.motion.LiquidHeart? = null
     private var queueSheet: View? = null
     private var queueAdapter: RecyclerView.Adapter<*>? = null
     private var modeRefresh: () -> Unit = {}
@@ -1737,7 +1746,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun toggleHeart() {
         val u = curUri(); if (u.isEmpty()) return
         val now = Favs.toggle(this, Uri.parse(u))
-        Toast.makeText(this, if (now) R.string.fav_add else R.string.fav_remove, Toast.LENGTH_SHORT).show()
+        heartFxView?.pop(now)
         refreshHeart()
     }
 

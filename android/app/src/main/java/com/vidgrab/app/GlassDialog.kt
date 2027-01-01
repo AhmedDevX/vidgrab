@@ -76,6 +76,9 @@ object GlassDialog {
         badge: Int? = null,
         positiveIcon: Int = R.drawable.ic_download,
         negativeIcon: Int = R.drawable.ic_close,
+        /** A dangerous confirm button fills while the finger stays on it. A quick tap still confirms,
+         *  so a flow that worked by tapping cannot be left stuck. */
+        holdToConfirm: Boolean = false,
     ): Parts {
         val dp = ctx.resources.displayMetrics.density
         val dialog = Dialog(ctx)
@@ -128,6 +131,7 @@ object GlassDialog {
                 else LinearLayout.LayoutParams(0, -2, 1f).apply { if (!last) marginEnd = (10 * dp).toInt() }
             // Main action first when stacked, so it sits on top.
             val posView = if (positive != null) button(ctx, positive, true, positiveIcon) { dialog.dismiss(); onPositive?.invoke() } else null
+            if (holdToConfirm && posView != null) com.vidgrab.app.motion.HoldToConfirm.apply(posView)
             val negView = if (negative != null) button(ctx, negative, false, negativeIcon) { dialog.dismiss(); onNegative?.invoke() } else null
             val neuView = if (neutral != null) button(ctx, neutral, false, R.drawable.ic_download) { dialog.dismiss(); onNeutral?.invoke() } else null
             if (stacked) {

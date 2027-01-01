@@ -25,7 +25,7 @@ android {
         targetSdk = 34
         // Bumped per release; a tag build passes -PvidgrabVersionCode=11.
         val code = (project.findProperty("vidgrabVersionCode") as String?)
-            ?.toIntOrNull() ?: 10651
+            ?.toIntOrNull() ?: 10662
         versionCode = code
         // A tag build (GitHub Actions) passes -PvidgrabVersionName=v11. The default is derived from the code instead of
         // being typed again: the two were bumped by hand and drifted, and a build shipped labelled with the previous

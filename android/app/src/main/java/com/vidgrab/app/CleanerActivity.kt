@@ -348,7 +348,7 @@ class CleanerActivity : AppCompatActivity() {
         if (allCopies > 0) msg += "\n\n" + getString(R.string.clean_warn_all, allCopies)
         GlassDialog.build(this, getString(R.string.clean_confirm_title), msg,
             getString(R.string.clean_delete), { doDelete(items) }, getString(android.R.string.cancel), null,
-            positiveIcon = R.drawable.ic_trash).dialog.show()
+            positiveIcon = R.drawable.ic_trash, holdToConfirm = true).dialog.show()
     }
 
     private fun doDelete(items: List<Item>) {

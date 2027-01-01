@@ -44,7 +44,26 @@ class VideoRows(
     }
 
     fun show(list: List<Row>) {
-        rows.clear(); rows.addAll(list); paint()
+        val wasSkeleton = rows.isNotEmpty() && rows[0] is Row.Skeleton
+        rows.clear(); rows.addAll(list)
+        // Placeholder to content is a handover, not a jump: the skeletons fade out under the real rows.
+        if (wasSkeleton && list.isNotEmpty() && list[0] !is Row.Skeleton) crossFade() else paint()
+    }
+
+    /** Fades the skeleton rows out while the real rows fade in on top of them. */
+    private fun crossFade() {
+        val old = ArrayList<View>()
+        for (i in 0 until col.childCount) old.add(col.getChildAt(i))
+        for (v in old) v.animate().alpha(0f).setDuration(200).start()
+        lazyPics.clear()
+        for (r in rows) {
+            val v = build(r)
+            v.alpha = 0f
+            col.addView(v)
+            v.animate().alpha(1f).setDuration(260).setStartDelay(80).start()
+        }
+        col.postDelayed({ for (v in old) col.removeView(v) }, 300)
+        scheduleLoad()
     }
 
     /** Adds rows at the end without rebuilding the ones already on screen (used while a list is still arriving). */
@@ -115,6 +134,10 @@ class VideoRows(
     private fun round(bg: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
         cornerRadius = radius.toFloat(); setColor(bg)
     }
+
+    /** A loading block that breathes instead of sitting still. */
+    private fun shimmer(radius: Int): com.vidgrab.app.motion.ShimmerDrawable =
+        com.vidgrab.app.motion.ShimmerDrawable(radius.toFloat(), Ui.surface(ctx), 0x33FFFFFF).apply { start() }
 
     private fun corner(box: FrameLayout, radius: Int) {
         box.outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -275,10 +298,10 @@ class VideoRows(
             setPadding(px(12), px(7), px(8), px(7))
         }
         val tw = px(140)
-        row.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(10)) }, LinearLayout.LayoutParams(tw, tw * 9 / 16))
+        row.addView(View(ctx).apply { background = shimmer(px(10)) }, LinearLayout.LayoutParams(tw, tw * 9 / 16))
         val c = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(6), px(4), 0) }
-        c.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(4)) }, LinearLayout.LayoutParams(-1, px(11)))
-        c.addView(View(ctx).apply { background = round(Ui.surface(ctx), px(4)) }, LinearLayout.LayoutParams(px(90), px(11)).apply { topMargin = px(8) })
+        c.addView(View(ctx).apply { background = shimmer(px(4)) }, LinearLayout.LayoutParams(-1, px(11)))
+        c.addView(View(ctx).apply { background = shimmer(px(4)) }, LinearLayout.LayoutParams(px(90), px(11)).apply { topMargin = px(8) })
         row.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
         return row
     }

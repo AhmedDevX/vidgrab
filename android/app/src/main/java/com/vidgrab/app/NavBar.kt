@@ -28,6 +28,8 @@ class NavBar(
     private val row = LinearLayout(context)
     private val cells = mutableListOf<LinearLayout>()
     private var selected = -1
+    /** One indicator that travels between the tabs instead of each tab drawing its own circle. */
+    private var pill: com.vidgrab.app.motion.PillIndicator? = null
 
     private fun color(attr: Int, fallback: Int) = MaterialColors.getColor(context, attr, fallback)
 
@@ -97,6 +99,12 @@ class NavBar(
             row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         view.addView(row)
+        // Re-place the pill when the bar is laid out again (rotation, a different width).
+        row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val t = cells.getOrNull(selected) ?: return@addOnLayoutChangeListener
+            val d = context.resources.displayMetrics.density
+            view.post { pill?.place(view, t, (44 * d).toInt(), (44 * d).toInt(), false) }
+        }
     }
 
     private fun glassCircle(on: Boolean, accent: Int) = GradientDrawable().apply {
@@ -127,14 +135,27 @@ class NavBar(
         selected = index
         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
         val inactive = Ui.navInactive(context)
+        val d = context.resources.displayMetrics.density
+        val indicator = pill ?: com.vidgrab.app.motion.PillIndicator(
+            context,
+            ColorUtils.setAlphaComponent(primary, 0x38),
+            ColorUtils.setAlphaComponent(primary, 0x99)
+        ).also { pill = it }
         cells.forEachIndexed { i, cell ->
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")
             val label = cell.findViewWithTag<TextView>("label")
-            cell.findViewWithTag<View>("circle").background = glassCircle(on, primary)
+            // The travelling pill is the selected mark now, so the chosen cell keeps a clear centre
+            // and only the unselected ones draw the frosted circle.
+            cell.findViewWithTag<View>("circle").background = if (on) GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT)
+            } else glassCircle(false, primary)
             icon.setColorFilter(if (on) primary else inactive)
             label.setTextColor(if (on) primary else inactive)
             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
         }
+        val target = cells.getOrNull(index) ?: return
+        val w = (44 * d).toInt()
+        view.post { indicator.place(view, target, w, w, true) }
     }
 }

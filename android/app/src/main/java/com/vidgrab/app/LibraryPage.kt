@@ -3205,7 +3205,8 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     /** Glass confirm dialog: a confirm button and a cancel button in the app's look. */
     private fun glassConfirm(title: String, message: String?, confirm: String, onConfirm: () -> Unit) {
         GlassDialog.build(context, title, message, confirm, onConfirm,
-            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check).dialog.show()
+            context.getString(android.R.string.cancel), null, positiveIcon = R.drawable.ic_check,
+            holdToConfirm = true).dialog.show()
     }
 
     private fun share(it: LibItem) {
