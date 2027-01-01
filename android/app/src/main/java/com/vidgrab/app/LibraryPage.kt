@@ -2762,7 +2762,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setImageResource(R.drawable.ic_more); setColorFilter(Color.WHITE); setPadding(px(6), px(6), px(6), px(6))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000) }
             contentDescription = context.getString(R.string.song_options)
-            setOnClickListener { itemMenu(item) }
+            setOnClickListener { v -> itemMenu(item, v) }
         }, FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(0, px(6), px(6), 0) })
         if (!selecting) thumb.addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_play); setColorFilter(Color.WHITE); setPadding(px(7), px(7), px(7), px(7))
@@ -2831,7 +2831,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         CopyFile.copy(context, item) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
     }
 
-    private fun itemMenu(item: LibItem) {
+    private fun itemMenu(item: LibItem, anchor: View? = null) {
                 val entries = if (showTrash) listOf(
                     GlassMenu.Entry(R.drawable.ic_replay, context.getString(R.string.lib_restore)) { moveTo(item, LIVE_PATH, R.string.lib_restored) },
                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete_forever), true) { confirmDeleteForever(item) },
@@ -2865,7 +2865,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 ) else emptyList()) + listOf(
                     GlassMenu.Entry(R.drawable.ic_close, context.getString(R.string.lib_delete), true) { confirmDelete(item) },
                 )
-                GlassMenu.show(context, item.name, entries)
+                // The menu now opens out of the row that was pressed instead of the middle of the screen.
+                val anchorView = anchor
+                if (anchorView != null) {
+                    com.vidgrab.app.motion.OriginMenu.showFrom(anchorView, entries.map { e ->
+                        com.vidgrab.app.motion.OriginMenu.Entry(e.icon, e.label, e.danger) { e.action() }
+                    })
+                } else GlassMenu.show(context, item.name, entries)
     }
 
     /** Subtitles for a video that is already saved: one small run writes the .srt files next to it (Arabic and
@@ -3052,7 +3058,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setImageResource(R.drawable.ic_more); setColorFilter(sub)
             contentDescription = context.getString(R.string.lib_delete)
             setPadding(px(8), px(8), px(8), px(8))
-            setOnClickListener { itemMenu(item) }
+            setOnClickListener { v -> itemMenu(item, v) }
         }
         if (selecting) {
             more.setOnClickListener { toggleSelected(item) }
@@ -3174,7 +3180,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             setImageResource(R.drawable.ic_more); setColorFilter(sub)
             contentDescription = context.getString(R.string.lib_delete)
             setPadding(px(8), px(8), px(8), px(8))
-            setOnClickListener { itemMenu(item) }
+            setOnClickListener { v -> itemMenu(item, v) }
         }
         if (selecting) {
             // Selection mode: a round check mark instead of the menu button.
