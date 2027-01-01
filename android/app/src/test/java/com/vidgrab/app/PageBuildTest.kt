@@ -196,10 +196,12 @@ class PageBuildTest {
             // 2b. The buttons do not overlap each other. He photographed one button's shape riding over the row above
             // and clipping its bottom edge, and every check above passed while that was true.
             val buttons = all.filterIsInstance<android.widget.Button>().filter { it.visibility == View.VISIBLE }
-            val at = IntArray(2)
+            // Measured inside the panel, not in the window: getLocationInWindow answers 0,0 for these views on the
+            // JVM, which made every box start at the origin and reported an overlap that was not there.
             val boxes = buttons.map { b ->
-                b.getLocationInWindow(at)
-                android.graphics.Rect(at[0], at[1], at[0] + b.width, at[1] + b.height)
+                val r = android.graphics.Rect(0, 0, b.width, b.height)
+                bar.offsetDescendantRectToMyCoords(b, r)
+                r
             }
             for (i in boxes.indices) for (j in i + 1 until boxes.size) {
                 assertFalse("in $theme \"${buttons[i].text}\" $boxes[i] overlaps \"${buttons[j].text}\" $boxes[j]",
