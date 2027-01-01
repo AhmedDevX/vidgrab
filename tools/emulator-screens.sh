@@ -28,6 +28,13 @@ mkdir -p "$SHOTS"
 
 say() { echo "$@" | tee -a "$OUT"; }
 
+# The device's own size, once, before anything is tapped: the coordinates below are fractions of it, so the same script
+# works on a 320x640 AVD and on a phone-sized one.
+SIZE="$(adb shell wm size 2>/dev/null | sed 's/.*: //' | tr -d '\r')"
+SW="${SIZE%x*}"; SH="${SIZE#*x}"
+case "$SW" in ''|*[!0-9]*) SW=1080 ;; esac
+case "$SH" in ''|*[!0-9]*) SH=1920 ;; esac
+
 dump_ui() {
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
   adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || true
@@ -59,12 +66,13 @@ PYLIST
 # The centre of the smallest node whose text or content-desc contains [want], as "x y". [max_y] limits it to nodes whose
 # centre is above that line, which is how the Downloads ROW inside Settings is told apart from the Downloads TAB.
 find_label() {
-  local want="$1" max_y="${2:-99999}" attempt xy
+  local want="$1" max_y="${2:-99999}" min_y="${3:-0}" attempt xy
   for attempt in 1 2 3; do
     dump_ui
-    xy="$(python3 - "$want" "$max_y" <<'PYFIND'
+    xy="$(python3 - "$want" "$max_y" "$min_y" <<'PYFIND'
 import re, sys
 want, max_y = sys.argv[1].lower(), int(sys.argv[2])
+min_y = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 try:
     xml = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
 except Exception:
@@ -84,9 +92,11 @@ for m in re.finditer(r'<node[^>]*>', xml):
         continue
     x1, y1, x2, y2 = map(int, b.groups())
     cy = (y1 + y2) // 2
-    if cy >= max_y:
+    if cy >= max_y or cy < min_y:
         continue
-    area = max(1, (x2 - x1) * (y2 - y1))
+    if x2 <= x1 or y2 <= y1:
+        continue
+    area = (x2 - x1) * (y2 - y1)
     if best is None or area < best[0]:
         best = (area, (x1 + x2) // 2, cy)
 if best:
@@ -116,6 +126,18 @@ scroll_tap() {
   done
   say "  could not find \"$label\" even after scrolling"
   return 1
+}
+
+# The bottom bar repeats the page names, so a tab is the same word in the strip at the bottom of the screen, never the
+# page title at the top. Without this the title was tapped and the page never changed.
+tap_tab() {
+  local xy
+  xy="$(find_label "$1" 99999 "$((SH*85/100))")"
+  if [ -z "$xy" ]; then say "  could not find the tab \"$1\""; return 1; fi
+  say "  tapping the \"$1\" tab at $xy"
+  adb shell input tap $xy >/dev/null 2>&1
+  sleep 3
+  return 0
 }
 
 tap_label() {
@@ -198,7 +220,7 @@ say "turning on the phone's own media in Settings > Downloads"
 start_app
 tap_label "More" || true
 tap_label "Settings" || true
-if tap_label_above "Downloads" 560; then
+if tap_label_above "Downloads" "$((SH*85/100))"; then
   sleep 2
   list_labels
   if scroll_tap "Show all songs and videos on this phone"; then
@@ -237,14 +259,10 @@ say "--- driven states (animations on)"
 adb shell settings put global animator_duration_scale 1 >/dev/null 2>&1 || true
 adb shell settings put global window_animation_scale 1 >/dev/null 2>&1 || true
 adb shell settings put global transition_animation_scale 1 >/dev/null 2>&1 || true
-SIZE="$(adb shell wm size 2>/dev/null | sed 's/.*: //' | tr -d '\r')"
-SW="${SIZE%x*}"; SH="${SIZE#*x}"
-case "$SW" in ''|*[!0-9]*) SW=1080 ;; esac
-case "$SH" in ''|*[!0-9]*) SH=1920 ;; esac
 say "  device screen ${SW}x${SH}"
 
 start_app
-tap_label "Downloads" || true
+tap_tab "Downloads" || true
 sleep 3
 list_labels
 shot "drive_1_downloads"
@@ -265,19 +283,19 @@ else
 fi
 
 # The Player tab: cover art and its own search box.
-tap_label "Player" || true
+tap_tab "Player" || true
 sleep 3
 list_labels
 shot "drive_3_player"
 
 # The bar after a tab switch: the pill has settled on the tab that was chosen. This is the frame to measure the pill
 # against the icon circle.
-tap_label "Downloads" || true
+tap_tab "Downloads" || true
 sleep 2
 shot "drive_4_pill_settled"
 
 # The home Download page, for the main button as it now stands.
-tap_label "Download" || true
+tap_tab "Download" || true
 sleep 2
 shot "drive_5_button"
 
@@ -295,13 +313,13 @@ if [ -n "$xy" ]; then
   sleep 2
   adb shell input keyevent 111 >/dev/null 2>&1 || true
   sleep 1
-  tap_label_above "Download" 500 || tap_label "Download" || true
+  tap_label_above "Download" "$((SH*80/100))" || tap_tab "Download" || true
   sleep 30
   list_labels
 else
   say "  no link field found on the Download page"
 fi
-tap_label "Downloads" || true
+tap_tab "Downloads" || true
 sleep 4
 list_labels
 shot "drive_7_downloads_with_video"
@@ -309,7 +327,7 @@ shot "drive_7_downloads_with_video"
 # During a scroll: the device records while the list is thrown, and the frames come out of the clip. A still frame
 # cannot show a lean that exists only while the list moves.
 say "  recording a scroll on the Downloads page"
-tap_label "Downloads" || true
+tap_tab "Downloads" || true
 sleep 2
 adb shell screenrecord --time-limit 5 --bit-rate 8000000 /sdcard/scroll.mp4 >/dev/null 2>&1 &
 REC=$!
@@ -349,7 +367,7 @@ for theme in Dark Light Glass "Sky blue" "Pure black" ; do
   # No Back here: one press from Settings lands on the launcher, which is how an earlier run lost the app entirely.
   # The Downloads page is the same list widget as the Player, and it holds a file the app wrote itself
   # (wagha-dhikr.txt), so the panel can be opened on that row without needing the media permission at all.
-  tap_label "Downloads" || true
+  tap_tab "Downloads" || true
   sleep 3
   list_labels
   xy="$(find_label "wagha-dhikr")"
