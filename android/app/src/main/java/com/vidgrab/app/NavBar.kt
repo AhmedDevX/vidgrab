@@ -134,12 +134,17 @@ class NavBar(
     private fun paint(index: Int) {
         selected = index
         val primary = color(androidx.appcompat.R.attr.colorPrimary, Color.BLUE)
-        val inactive = Ui.navInactive(context)
+        // The bar's own background decides what reads on it. In the light theme the bar is a near-white card, and
+        // Ui.navInactive is the grey that reads on a dark one, so the icons and labels were grey on white - visible
+        // on a screenshot, nearly gone on a phone in daylight. His own report: the bar was unreadable in that theme.
+        val onLightBar = Ui.themeName(context) == "light"
+        val inactive = if (onLightBar) 0xFF57504A.toInt() else Ui.navInactive(context)
+        val active = if (onLightBar) Ui.goldDeep(context) else primary
         val d = context.resources.displayMetrics.density
         val indicator = pill ?: com.vidgrab.app.motion.PillIndicator(
             context,
-            ColorUtils.setAlphaComponent(primary, 0x38),
-            ColorUtils.setAlphaComponent(primary, 0x99)
+            ColorUtils.setAlphaComponent(active, if (onLightBar) 0x40 else 0x38),
+            ColorUtils.setAlphaComponent(active, if (onLightBar) 0xBB else 0x99)
         ).also { pill = it }
         val target = cells.getOrNull(index)
         val w = (44 * d).toInt()
@@ -150,10 +155,15 @@ class NavBar(
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")
             val label = cell.findViewWithTag<TextView>("label")
-            cell.findViewWithTag<View>("circle").background = if (on && !placed) glassCircle(true, primary)
-                else glassCircle(false, primary)
-            icon.setColorFilter(if (on) primary else inactive)
-            label.setTextColor(if (on) primary else inactive)
+            // One mark, never two: once the pill has really been placed the cell draws nothing of its own, and
+            // until then it keeps the accent circle so the bar can never be left with no indication at all.
+            cell.findViewWithTag<View>("circle").background = when {
+                on && placed -> GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT) }
+                on -> glassCircle(true, active)
+                else -> glassCircle(false, active)
+            }
+            icon.setColorFilter(if (on) active else inactive)
+            label.setTextColor(if (on) active else inactive)
             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
         }
         if (target != null && !placed) view.post { indicator.place(view, row, target, w, w, false) }
