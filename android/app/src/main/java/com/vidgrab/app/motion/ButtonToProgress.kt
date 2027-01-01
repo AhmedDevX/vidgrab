@@ -28,7 +28,10 @@ class ButtonToProgress(private val button: TextView, private val label: String) 
         running = true
         button.isClickable = false
         button.isEnabled = false
-        button.background = Overlay(originalBackground, fill)
+        // A LayerDrawable draws the button's own shape first and the fill over it, inside the same bounds. It owns
+        // the callback and the bounds for both layers, which a hand-written wrapper got wrong.
+        val base = originalBackground
+        button.background = if (base == null) fill else android.graphics.drawable.LayerDrawable(arrayOf(base, fill))
         button.text = label
         fill.setPercent(0f)
         fill.start()
@@ -51,46 +54,9 @@ class ButtonToProgress(private val button: TextView, private val label: String) 
         button.isClickable = true
     }
 
-    /** Draws the button's own shape first and the fill on top of it, inside the same bounds. */
-    private class Overlay(private val base: Drawable?, private val top: Drawable) : Drawable() {
-        init {
-            base?.callback = this
-            top.callback = this
-        }
-
-        override fun draw(canvas: Canvas) {
-            base?.draw(canvas)
-            top.draw(canvas)
-        }
-
-        override fun onBoundsChange(bounds: Rect) {
-            base?.bounds = bounds
-            top.bounds = bounds
-        }
-
-        override fun setAlpha(alpha: Int) {
-            base?.alpha = alpha
-            top.alpha = alpha
-        }
-
-        override fun setColorFilter(cf: ColorFilter?) {
-            base?.colorFilter = cf
-            top.colorFilter = cf
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-
-        override fun setCallback(cb: Callback?) {
-            super.setCallback(cb)
-            base?.callback = cb
-            top.callback = cb
-        }
-    }
-
     private class FillDrawable : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFFFFF }
-        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCCFFFFFF }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCCFFFFFF.toInt() }
         private val rect = RectF()
         private var percent = 0f
         private var known = false

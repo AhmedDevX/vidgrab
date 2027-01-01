@@ -93,7 +93,7 @@ object HoldToConfirm {
      *  progress and not as a pressed tint. */
     private class FillDrawable : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x59FFFFFF }
-        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt() }
         private val rect = RectF()
         private var progress = 0f
 
