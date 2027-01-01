@@ -1746,7 +1746,10 @@ class PlayerActivity : AppCompatActivity() {
     private fun toggleHeart() {
         val u = curUri(); if (u.isEmpty()) return
         val now = Favs.toggle(this, Uri.parse(u))
+        // The ripple is the new confirmation, but the same short message he had before stays: if the
+        // animation ever fails to run, liking still says what happened.
         heartFxView?.pop(now)
+        Toast.makeText(this, if (now) R.string.fav_add else R.string.fav_remove, Toast.LENGTH_SHORT).show()
         refreshHeart()
     }
 

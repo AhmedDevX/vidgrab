@@ -82,7 +82,7 @@ object OriginMenu {
         val h = card.measuredHeight
         val x = (touchX - w / 2).coerceIn(0, (screenW - w).coerceAtLeast(0))
         val y = (touchY - (12 * dp).toInt()).coerceIn(0, (screenH - h).coerceAtLeast(0))
-        card.pivotX = (touchX - x).coerceIn(0f, w.toFloat())
+        card.pivotX = (touchX - x).toFloat().coerceIn(0f, w.toFloat())
         card.pivotY = 0f
         pop.showAtLocation(anchor, Gravity.TOP or Gravity.START, x, y)
         card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Spring.soft).start()

@@ -1,5 +1,6 @@
 package com.vidgrab.app.motion
 
+import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.view.View
 import android.view.animation.OvershootInterpolator
@@ -22,11 +23,11 @@ object SwitchSquash {
 
     private fun squash(v: View) {
         v.animate().cancel()
-        v.animate().setDuration(320).setInterpolator(OvershootInterpolator(1.4f)).apply {
-            setValues(
-                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.14f, 0.98f, 1f),
-                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.86f, 1.02f, 1f)
-            )
+        val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.14f, 0.98f, 1f)
+        val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.86f, 1.02f, 1f)
+        ObjectAnimator.ofPropertyValuesHolder(v, sx, sy).apply {
+            duration = 320
+            interpolator = OvershootInterpolator(1.4f)
             start()
         }
     }
