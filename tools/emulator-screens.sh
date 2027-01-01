@@ -317,43 +317,14 @@ tap_tab "Download" || true
 sleep 2
 shot "drive_5_button"
 
-# A file the app downloads itself. On Android 11 the Downloads page only lists files the app owns, so this is the one
-# way to photograph a video row there with a real picture in it. Best effort: if it does not download, the log says so
-# and the row stays unverified rather than being called fixed.
-say "  asking the app to download a small direct video"
-xy="$(find_label "Paste a link")"
-if [ -z "$xy" ]; then xy="$(find_label "link")"; fi
-if [ -n "$xy" ]; then
-  say "  tapping the link field at $xy"
-  adb shell input tap $xy >/dev/null 2>&1
-  sleep 2
-  adb shell input text "https://download.samplelib.com/mp4/sample-5s.mp4" >/dev/null 2>&1 || say "  could not type the link"
-  sleep 2
-  adb shell input keyevent 111 >/dev/null 2>&1 || true
-  sleep 1
-  tap_label_above "Download" "$((SH*80/100))" || tap_tab "Download" || true
-  sleep 4
-  if [ -n "$(find_label "Choose download quality")" ]; then
-    say "  the quality picker is up; taking the first choice"
-    for q in "360P" "480P" "720P" "1080P" "Audio" "Best"; do
-      if tap_label "$q"; then break; fi
-    done
-    sleep 2
-    tap_label_above "Download" "$((SH*80/100))" || true
-  fi
-  sleep 30
-  list_labels
-else
-  say "  no link field found on the Download page"
-fi
-tap_tab "Downloads" || true
-sleep 4
-list_labels
-shot "drive_7_downloads_with_video"
-
 # A video row the app owns, by the app's own import. On Android 11 the Downloads page only lists files the app saved, so
 # importing a test clip is the way to get a row there - and the row that had the broken picture is exactly this one.
 say "  importing a test video through the app's own Import videos"
+# A modal from an earlier phase swallows every tap under it; the quality picker did exactly that in the run before.
+for closer in "Close" "Cancel" "x"; do
+  xy="$(find_label "$closer")"
+  if [ -n "$xy" ]; then say "  closing a dialog with \"$closer\" at $xy"; adb shell input tap $xy >/dev/null 2>&1; sleep 2; fi
+done
 tap_tab "Player" || true
 sleep 3
 list_labels
@@ -375,7 +346,7 @@ fi
 tap_tab "Downloads" || true
 sleep 4
 list_labels
-shot "drive_8_downloads_after_import"
+shot "drive_7_downloads_after_import"
 
 # During a scroll: the device records while the list is thrown, and the frames come out of the clip. A still frame
 # cannot show a lean that exists only while the list moves.
