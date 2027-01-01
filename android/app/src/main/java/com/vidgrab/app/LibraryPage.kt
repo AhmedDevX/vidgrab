@@ -798,6 +798,9 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             titleRow.addView(titleTv, LinearLayout.LayoutParams(-2, -2))
             titleRow.addView(sortBtn, LinearLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt()).apply { topMargin = (10 * dp).toInt(); marginStart = (4 * dp).toInt() })
             root.addView(titleRow); root.addView(searchEdit, searchLp)
+            // The Library's own "Search files" box collapses behind an icon as well: his words were about this box,
+            // not the YouTube one. One tap opens it with the cursor in it, and typing filters exactly as before.
+            com.vidgrab.app.motion.SearchExpand.attachInline(root, searchEdit)
         } else {
             // Downloads page, like the reference: a plain title with two small icons (sort / filter and trash); the search box stays
             // where it was. Type filter and sorting live behind the sort icon.
@@ -814,6 +817,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             head.setPadding(0, px(8), px(8), 0)
             root.addView(head)
             root.addView(searchEdit, searchLp)
+            com.vidgrab.app.motion.SearchExpand.attachInline(root, searchEdit)
         }
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL

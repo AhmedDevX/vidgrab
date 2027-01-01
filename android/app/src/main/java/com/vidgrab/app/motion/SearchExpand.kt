@@ -106,4 +106,70 @@ object SearchExpand {
         input.setOnFocusChangeListener { _, has -> if (has && bar.visibility != View.VISIBLE) setExpanded(true, true) }
         if (index >= 0) row.requestLayout()
     }
+
+    /** The same effect for a search field that sits straight on a page instead of inside a card: a search icon
+     *  at its start, and the field itself growing out of it. One tap opens it and puts the cursor in it, so it is
+     *  one tap to typing; tapping the icon again closes it and clears nothing the user typed. */
+    fun attachInline(page: ViewGroup, input: EditText) {
+        val ctx = input.context
+        val dp = ctx.resources.displayMetrics.density
+        val at = page.indexOfChild(input)
+        if (at < 0) return
+        val lp = input.layoutParams
+        page.removeView(input)
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val icon = ImageView(ctx).apply {
+            setImageResource(com.vidgrab.app.R.drawable.ic_search)
+            setColorFilter(com.vidgrab.app.Ui.secondaryText(ctx))
+            contentDescription = ctx.getString(com.vidgrab.app.R.string.search_files)
+            isClickable = true
+            isFocusable = true
+            val pad = (10 * dp).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        row.addView(icon, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()))
+        val fieldLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT)
+        row.addView(input, fieldLp)
+        page.addView(row, at, lp)
+
+        fun setOpen(open: Boolean, animate: Boolean) {
+            val parentW = (page.width - (44 * dp).toInt() - 8).coerceAtLeast(0)
+            if (!animate) {
+                fieldLp.width = if (open) parentW else 0
+                fieldLp.weight = 0f
+                input.layoutParams = fieldLp
+                input.visibility = if (open) View.VISIBLE else View.INVISIBLE
+                icon.alpha = if (open) 0f else 1f
+                return
+            }
+            if (open) {
+                input.visibility = View.VISIBLE
+                icon.animate().alpha(0f).setDuration(120).start()
+                ValueAnimator.ofInt(0, parentW).apply {
+                    duration = 300
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { fieldLp.width = it.animatedValue as Int; input.layoutParams = fieldLp }
+                    start()
+                }
+                input.requestFocus()
+            } else {
+                icon.animate().alpha(1f).setDuration(180).start()
+                ValueAnimator.ofInt(input.width.coerceAtLeast(0), 0).apply {
+                    duration = 240
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { fieldLp.width = it.animatedValue as Int; input.layoutParams = fieldLp }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) { input.visibility = View.INVISIBLE }
+                    })
+                    start()
+                }
+                input.clearFocus()
+            }
+        }
+        icon.setOnClickListener { setOpen(input.visibility != View.VISIBLE, true) }
+        setOpen(false, false)
+    }
 }
