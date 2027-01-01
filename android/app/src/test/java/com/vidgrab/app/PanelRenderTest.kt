@@ -132,9 +132,9 @@ class PanelRenderTest {
 
     @Test fun a_panelDark() = renderPanel("dark", "en")
     @Test fun b_panelLight() = renderPanel("light", "en")
-    @Test fun c_panelGlass() = renderPanel("glass", "en")
-    @Test fun d_panelBlack() = renderPanel("black", "en")
+    // Three themes and the Arabic layout, not all six: the job was still rendering after twenty minutes on a runner
+    // and produced nothing, and an image that never arrives cannot be looked at. The six-theme coverage is in the
+    // gate, which asserts on the laid-out view tree without drawing a bitmap (PageBuildTest).
     @Test fun e_panelSky() = renderPanel("sky", "en")
-    @Test fun f_panelCustom() = renderPanel("custom", "en")
     @Test fun g_panelArabicLight() = renderPanel("light", "ar")
 }
