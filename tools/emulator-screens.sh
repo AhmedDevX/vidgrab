@@ -165,20 +165,35 @@ start_app() {
   dismiss_dialogs
 }
 
-# --- a real video on the device
-say "recording a clip on the device"
-adb shell mkdir -p /sdcard/Download/VidGrab >/dev/null 2>&1 || true
-adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || say "  screenrecord failed"
+# --- real media on the device
+# A picture of a thumbnail needs a file whose picture cannot be mistaken for a placeholder. ffmpeg draws a colour test
+# pattern with a running clock, and each clip gets a different hue, so a frame in a row is recognisable at a glance.
+say "making test media on the runner"
+ffmpeg -y -f lavfi -i "testsrc2=size=720x1280:rate=24:duration=6" -c:v libx264 -preset veryfast -pix_fmt yuv420p /tmp/media_one.mp4 >/dev/null 2>&1 || say "  ffmpeg could not make the first video"
+ffmpeg -y -f lavfi -i "testsrc2=size=720x1280:rate=24:duration=5" -vf "hue=h=120" -c:v libx264 -preset veryfast -pix_fmt yuv420p /tmp/media_two.mp4 >/dev/null 2>&1 || true
+ffmpeg -y -f lavfi -i "smptebars=size=720x1280:rate=24:duration=4" -c:v libx264 -preset veryfast -pix_fmt yuv420p /tmp/media_three.mp4 >/dev/null 2>&1 || true
+ffmpeg -y -f lavfi -i "sine=frequency=440:duration=8" -c:a aac /tmp/media_song.m4a >/dev/null 2>&1 || true
+adb shell mkdir -p /sdcard/Movies /sdcard/Music /sdcard/Download/VidGrab >/dev/null 2>&1 || true
+for f in /tmp/media_one.mp4 /tmp/media_two.mp4 /tmp/media_three.mp4; do
+  if [ -s "$f" ]; then adb push "$f" "/sdcard/Movies/$(basename "$f")" >/dev/null 2>&1 || say "  push failed for $f"; fi
+done
+if [ -s /tmp/media_song.m4a ]; then adb push /tmp/media_song.m4a /sdcard/Music/media_song.m4a >/dev/null 2>&1 || say "  push failed for the song"; fi
+adb shell screenrecord --time-limit 2 --size 320x240 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || true
 adb shell chmod 644 /sdcard/Download/VidGrab/clip.mp4 >/dev/null 2>&1 || true
-say "asking MediaProvider to scan it"
-for target in /storage/emulated/0/Download/VidGrab/clip.mp4 /sdcard/Download/VidGrab/clip.mp4; do
+say "asking MediaProvider to index them"
+for target in /sdcard/Movies/media_one.mp4 /sdcard/Movies/media_two.mp4 /sdcard/Movies/media_three.mp4 /sdcard/Music/media_song.m4a /sdcard/Download/VidGrab/clip.mp4; do
   adb shell content call --uri content://media --method scan_file --arg "$target" 2>&1 | tee -a "$OUT" || true
 done
 sleep 3
-adb shell content query --uri content://media/external/downloads \
-  --projection _display_name:relative_path 2>/dev/null | grep "Download/VidGrab" | tee -a "$OUT" || true
+adb shell content query --uri content://media/external/video/media \
+  --projection _display_name:relative_path 2>/dev/null | head -10 | tee -a "$OUT" || true
+adb shell content query --uri content://media/external/audio/media \
+  --projection _display_name:relative_path 2>/dev/null | head -10 | tee -a "$OUT" || true
 
-# --- the app's own switch that lists the phone's media, which is the only way it sees a file it did not write itself
+# --- the app's switch that lists the phone's own media
+# Two ways in, and the log says which one worked. The switch is below the fold on Settings > Downloads and the earlier
+# run could not reach it by scrolling, so the deterministic way is the app's own preference, written with the app
+# stopped and the media permission granted; the UI way is still tried first and every label is logged.
 say "turning on the phone's own media in Settings > Downloads"
 start_app
 tap_label "More" || true
@@ -194,6 +209,25 @@ if tap_label_above "Downloads" 560; then
     list_labels
   fi
 fi
+
+say "also setting it directly, so the screenshots do not depend on reaching that switch"
+adb root >/dev/null 2>&1 || true
+sleep 3
+for perm in android.permission.READ_EXTERNAL_STORAGE android.permission.READ_MEDIA_VIDEO android.permission.READ_MEDIA_AUDIO; do
+  adb shell pm grant com.vidgrab.app "$perm" >/dev/null 2>&1 || true
+done
+adb shell am force-stop com.vidgrab.app >/dev/null 2>&1 || true
+sleep 2
+adb shell "mkdir -p /data/data/com.vidgrab.app/shared_prefs" >/dev/null 2>&1 || true
+adb shell "cat > /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml <<'XEOF'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name=\"scan_media\" value=\"true\" />
+</map>
+XEOF" >/dev/null 2>&1 || say "  could not write the preference"
+adb shell restorecon /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
+adb shell chmod 660 /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
+adb shell "cat /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml" 2>&1 | tee -a "$OUT" || true
 
 # --- the states he judges by, driven and photographed
 # The emulator job runs with disable-animations, which sets the animator duration scale to 0. Every animation in the
@@ -246,6 +280,31 @@ shot "drive_4_pill_settled"
 tap_label "Download" || true
 sleep 2
 shot "drive_5_button"
+
+# A file the app downloads itself. On Android 11 the Downloads page only lists files the app owns, so this is the one
+# way to photograph a video row there with a real picture in it. Best effort: if it does not download, the log says so
+# and the row stays unverified rather than being called fixed.
+say "  asking the app to download a small direct video"
+xy="$(find_label "Paste a link")"
+if [ -z "$xy" ]; then xy="$(find_label "link")"; fi
+if [ -n "$xy" ]; then
+  say "  tapping the link field at $xy"
+  adb shell input tap $xy >/dev/null 2>&1
+  sleep 2
+  adb shell input text "https://download.samplelib.com/mp4/sample-5s.mp4" >/dev/null 2>&1 || say "  could not type the link"
+  sleep 2
+  adb shell input keyevent 111 >/dev/null 2>&1 || true
+  sleep 1
+  tap_label_above "Download" 500 || tap_label "Download" || true
+  sleep 30
+  list_labels
+else
+  say "  no link field found on the Download page"
+fi
+tap_label "Downloads" || true
+sleep 4
+list_labels
+shot "drive_7_downloads_with_video"
 
 # During a scroll: the device records while the list is thrown, and the frames come out of the clip. A still frame
 # cannot show a lean that exists only while the list moves.
