@@ -240,7 +240,13 @@ tap_label "Settings" || true
 if tap_label_above "Downloads" "$((SH*85/100))"; then
   sleep 2
   list_labels
-  if scroll_tap "Show all songs and videos on this phone"; then
+  if scroll_tap "Show all songs and videos on this phone" || {
+       say "  the page did not scroll; walking down it with the focus keys"
+       for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do adb shell input keyevent KEYCODE_DPAD_DOWN >/dev/null 2>&1 || true; done
+       sleep 2
+       list_labels
+       scroll_tap "Show all songs and videos on this phone"
+     }; then
     sleep 3
     tap_label "Allow" || true
     sleep 2
@@ -268,7 +274,15 @@ adb shell "cat > /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml <<
 XEOF" >/dev/null 2>&1 || say "  could not write the preference"
 adb shell "dumpsys package com.vidgrab.app | grep -i -A3 'runtime permissions' | head -20" 2>&1 | tee -a "$OUT" || true
 adb shell restorecon /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
+# The file is written as root, so it must be handed to the app's own user: a 660 file owned by root is unreadable to
+# the app, which then falls back to the default and shows nothing. That is what happened in the run before this one.
+APP_UID="$(adb shell stat -c %u /data/data/com.vidgrab.app 2>/dev/null | tr -d '\r')"
+APP_GID="$(adb shell stat -c %g /data/data/com.vidgrab.app 2>/dev/null | tr -d '\r')"
+case "$APP_UID" in ''|*[!0-9]*) APP_UID=10123 ;; esac
+case "$APP_GID" in ''|*[!0-9]*) APP_GID=10123 ;; esac
+adb shell chown "$APP_UID:$APP_GID" /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
 adb shell chmod 660 /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
+adb shell ls -l /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml 2>&1 | tee -a "$OUT" || true
 adb shell "cat /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml" 2>&1 | tee -a "$OUT" || true
 
 # --- the states he judges by, driven and photographed
