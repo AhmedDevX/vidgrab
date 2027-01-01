@@ -121,7 +121,7 @@ scroll_tap() {
       return 0
     fi
     say "  \"$label\" is not on screen; scrolling down"
-    adb shell input swipe 160 460 160 200 300 >/dev/null 2>&1 || true
+    adb shell input swipe "$((SW/2))" "$((SH*7/10))" "$((SW/2))" "$((SH*4/10))" 300 >/dev/null 2>&1 || true
     sleep 2
   done
   say "  could not find \"$label\" even after scrolling"
@@ -130,10 +130,27 @@ scroll_tap() {
 
 # The bottom bar repeats the page names, so a tab is the same word in the strip at the bottom of the screen, never the
 # page title at the top. Without this the title was tapped and the page never changed.
+tab_index() {
+  case "$1" in
+    Download) echo 0 ;; Downloads) echo 1 ;; Player) echo 2 ;; Deeny) echo 3 ;; More) echo 4 ;; *) echo -1 ;;
+  esac
+}
+
 tap_tab() {
-  local xy
+  local xy idx x y
   xy="$(find_label "$1" 99999 "$((SH*85/100))")"
-  if [ -z "$xy" ]; then say "  could not find the tab \"$1\""; return 1; fi
+  if [ -z "$xy" ]; then
+    idx="$(tab_index "$1")"
+    if [ "$idx" -ge 0 ]; then
+      # The bar is five equal cells; this is where the app puts them, so a dump that fails cannot stop the run.
+      x=$(( SW * (2 * idx + 1) / 10 )); y=$(( SH * 86 / 100 ))
+      say "  the \"$1\" tab was not in the dump; tapping its place at $x $y"
+      adb shell input tap "$x" "$y" >/dev/null 2>&1
+      sleep 3
+      return 0
+    fi
+    say "  could not find the tab \"$1\""; return 1
+  fi
   say "  tapping the \"$1\" tab at $xy"
   adb shell input tap $xy >/dev/null 2>&1
   sleep 3
@@ -247,6 +264,7 @@ adb shell "cat > /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml <<
     <boolean name=\"scan_media\" value=\"true\" />
 </map>
 XEOF" >/dev/null 2>&1 || say "  could not write the preference"
+adb shell "dumpsys package com.vidgrab.app | grep -i -A1 'READ_EXTERNAL_STORAGE\|READ_MEDIA_VIDEO' | head -12" 2>&1 | tee -a "$OUT" || true
 adb shell restorecon /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
 adb shell chmod 660 /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
 adb shell "cat /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml" 2>&1 | tee -a "$OUT" || true
