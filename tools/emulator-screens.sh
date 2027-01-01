@@ -332,6 +332,15 @@ if [ -n "$xy" ]; then
   adb shell input keyevent 111 >/dev/null 2>&1 || true
   sleep 1
   tap_label_above "Download" "$((SH*80/100))" || tap_tab "Download" || true
+  sleep 4
+  if [ -n "$(find_label "Choose download quality")" ]; then
+    say "  the quality picker is up; taking the first choice"
+    for q in "360P" "480P" "720P" "1080P" "Audio" "Best"; do
+      if tap_label "$q"; then break; fi
+    done
+    sleep 2
+    tap_label_above "Download" "$((SH*80/100))" || true
+  fi
   sleep 30
   list_labels
 else
@@ -341,6 +350,32 @@ tap_tab "Downloads" || true
 sleep 4
 list_labels
 shot "drive_7_downloads_with_video"
+
+# A video row the app owns, by the app's own import. On Android 11 the Downloads page only lists files the app saved, so
+# importing a test clip is the way to get a row there - and the row that had the broken picture is exactly this one.
+say "  importing a test video through the app's own Import videos"
+tap_tab "Player" || true
+sleep 3
+list_labels
+if tap_label "Import videos"; then
+  sleep 5
+  list_labels
+  if tap_label "media_one"; then
+    say "  picked media_one in the system picker"
+    sleep 8
+    list_labels
+    dismiss_dialogs
+  else
+    say "  the picker did not list media_one"
+    list_labels
+  fi
+else
+  say "  no Import videos control on the Player page"
+fi
+tap_tab "Downloads" || true
+sleep 4
+list_labels
+shot "drive_8_downloads_after_import"
 
 # During a scroll: the device records while the list is thrown, and the frames come out of the clip. A still frame
 # cannot show a lean that exists only while the list moves.
