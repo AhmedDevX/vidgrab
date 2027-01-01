@@ -250,8 +250,10 @@ if tap_label_above "Downloads" "$((SH*85/100))"; then
 fi
 
 say "also setting it directly, so the screenshots do not depend on reaching that switch"
-adb root >/dev/null 2>&1 || true
-sleep 3
+adb root 2>&1 | tee -a "$OUT" || true
+adb wait-for-device >/dev/null 2>&1 || true
+sleep 5
+adb shell id 2>&1 | tee -a "$OUT" || true
 for perm in android.permission.READ_EXTERNAL_STORAGE android.permission.READ_MEDIA_VIDEO android.permission.READ_MEDIA_AUDIO; do
   adb shell pm grant com.vidgrab.app "$perm" >/dev/null 2>&1 || true
 done
@@ -264,7 +266,7 @@ adb shell "cat > /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml <<
     <boolean name=\"scan_media\" value=\"true\" />
 </map>
 XEOF" >/dev/null 2>&1 || say "  could not write the preference"
-adb shell "dumpsys package com.vidgrab.app | grep -i -A1 'READ_EXTERNAL_STORAGE\|READ_MEDIA_VIDEO' | head -12" 2>&1 | tee -a "$OUT" || true
+adb shell "dumpsys package com.vidgrab.app | grep -i -A3 'runtime permissions' | head -20" 2>&1 | tee -a "$OUT" || true
 adb shell restorecon /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
 adb shell chmod 660 /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml >/dev/null 2>&1 || true
 adb shell "cat /data/data/com.vidgrab.app/shared_prefs/vidgrab_settings.xml" 2>&1 | tee -a "$OUT" || true
