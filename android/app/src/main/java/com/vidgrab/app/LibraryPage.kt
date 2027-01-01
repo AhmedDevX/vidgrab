@@ -2702,6 +2702,43 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private val thumbCache = object : android.util.LruCache<String, android.graphics.Bitmap>(80) {}
+
+    /** A row's picture, with the two things the plain call did not do.
+     *
+     *  A file written moments ago is not indexed yet, so the platform thumbnailer answers nothing for it and the row
+     *  kept an empty square for good. So: ask once, ask again after a beat (which covers the indexing delay), then
+     *  read a frame out of the file itself for a video the thumbnailer will never draw. A song gets the same second
+     *  ask after the cover cache is cleared, because the cover jpg is written after the copy. When all of it fails the
+     *  log names the item, so the next log says what happened instead of showing a hole.
+     */
+    private fun rowArt(uri: android.net.Uri, name: String, audio: Boolean, w: Int, h: Int): android.graphics.Bitmap? {
+        fun once(): android.graphics.Bitmap? = try {
+            if (audio) Covers.loadCover(context, uri, name, w)
+            else context.contentResolver.loadThumbnail(uri, android.util.Size(w, h), null)
+        } catch (_: Exception) { null }
+        var bmp = once()
+        if (bmp == null) {
+            try { Thread.sleep(1500) } catch (_: InterruptedException) {}
+            if (audio) Covers.forget(name)
+            bmp = once()
+        }
+        if (bmp == null && !audio) bmp = frameFrom(uri)
+        if (bmp == null) android.util.Log.w("WAGHA", "no picture for " + name + " (" + uri + ")")
+        return bmp
+    }
+
+    /** One frame out of the file itself: the last way to draw a row whose thumbnail the platform refuses. */
+    private fun frameFrom(uri: android.net.Uri): android.graphics.Bitmap? {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(context, uri)
+            r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { r.release() } catch (_: Throwable) {}
+        }
+    }
     private val metaCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** What the file itself says its length is, per file. The media index is a hint; this is the file. */
     private val durCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -2749,7 +2786,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val key = item.uri.toString() + "|" + item.size
         val cached = thumbCache.get(key)
         if (cached != null) img.setImageBitmap(cached) else artPool.execute {
-            val bmp = try { context.contentResolver.loadThumbnail(item.uri, android.util.Size(360, 202), null) } catch (_: Exception) { null }
+            val bmp = rowArt(item.uri, item.name, false, 360, 202)
             if (bmp != null) { thumbCache.put(key, bmp); ui.post { img.setImageBitmap(bmp) } }
         }
         val tick = ImageView(context).apply {
@@ -3012,7 +3049,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             disc.addView(inner, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
             tile.addView(disc, FrameLayout.LayoutParams(px(74), px(74), Gravity.CENTER))
             loadArt(tile) {
-                val bmp = Covers.loadCover(context, item.uri, item.name, 200)
+                val bmp = rowArt(item.uri, item.name, true, 200, 200)
                 if (bmp != null) ui.post {
                     inner.removeAllViews()
                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
@@ -3135,7 +3172,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             tile.addView(inner, FrameLayout.LayoutParams(px(38), px(38), Gravity.CENTER))
             loadArt(tile) {
-                val bmp = Covers.loadCover(context, item.uri, item.name, 160)
+                val bmp = rowArt(item.uri, item.name, true, 160, 160)
                 if (bmp != null) ui.post {
                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))

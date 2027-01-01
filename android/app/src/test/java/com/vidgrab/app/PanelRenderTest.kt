@@ -52,6 +52,7 @@ class PanelRenderTest {
             LibItem(android.net.Uri.parse("content://x/2"), "Podcast episode 12.mp3", 48_500_000, "audio/mpeg", 1_795_000_100),
             LibItem(android.net.Uri.parse("content://x/3"), "Family trip.jpg", 3_200_000, "image/jpeg", 1_795_000_200),
         ))
+        seedThumb(lib, "content://x/1", 312_000_000)
         ShadowLooper.idleMainLooper()
 
         // Selection mode set directly: this is about what the panel looks like, not about the long press that opens it.
@@ -78,6 +79,54 @@ class PanelRenderTest {
         try { controller.pause().stop().destroy() } catch (_: Exception) {}
         androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
             androidx.core.os.LocaleListCompat.getEmptyLocaleList())
+        org.robolectric.RuntimeEnvironment.setQualifiers("")
+    }
+
+    /** Puts a picture in the row cache the row reads first, so the image shows a row that HAS a thumbnail.
+     *  Without it the platform thumbnailer answers nothing on the JVM and every row renders as the empty square
+     *  he photographed, which would make the render blind to exactly the thing it is meant to check. */
+    private fun seedThumb(lib: LibraryPage, uri: String, size: Long) {
+        val field = LibraryPage::class.java.getDeclaredField("thumbCache").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val cache = field.get(lib) as android.util.LruCache<String, android.graphics.Bitmap>
+        val bmp = Bitmap.createBitmap(360, 202, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(android.graphics.Color.rgb(38, 84, 128))
+        val p = android.graphics.Paint().apply { color = android.graphics.Color.rgb(230, 190, 120) }
+        c.drawCircle(180f, 101f, 58f, p)
+        cache.put(uri + "|" + size, bmp)
+    }
+
+    /** The download button in the state he could not see: tapped, showing a real percent inside itself. */
+    @Test
+    fun h_downloadButtonProgress() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        app.getSharedPreferences("vidgrab_settings", Context.MODE_PRIVATE).edit()
+            .putString("theme", "dark").putInt("accent_color", 0xFFE0B15A.toInt()).commit()
+        org.robolectric.RuntimeEnvironment.setQualifiers("en-w360dp-h780dp-xxhdpi")
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val button = activity.findViewById<View>(R.id.downloadButton)
+        button.visibility = View.VISIBLE
+        val field = MainActivity::class.java.getDeclaredField("downloadProgress").apply { isAccessible = true }
+        val progress = field.get(activity) as com.vidgrab.app.motion.ButtonToProgress
+        progress.begin()
+        progress.setPercent(42f)
+        ShadowLooper.idleMainLooper()
+        val root: View = activity.window.decorView
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, widthPx, heightPx)
+        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        val dir = File("build/outputs/visual")
+        dir.mkdirs()
+        val out = File(dir, "download_button_progress.png")
+        FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        println("PANEL_RENDER ${out.absolutePath} ${out.length()} bytes")
+        try { controller.pause().stop().destroy() } catch (_: Exception) {}
         org.robolectric.RuntimeEnvironment.setQualifiers("")
     }
 
