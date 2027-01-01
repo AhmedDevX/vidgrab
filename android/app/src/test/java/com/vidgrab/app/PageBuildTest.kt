@@ -198,9 +198,10 @@ class PageBuildTest {
             val buttons = all.filterIsInstance<android.widget.Button>().filter { it.visibility == View.VISIBLE }
             // Measured inside the panel, not in the window: getLocationInWindow answers 0,0 for these views on the
             // JVM, which made every box start at the origin and reported an overlap that was not there.
+            val barGroup = bar as ViewGroup
             val boxes = buttons.map { b ->
                 val r = android.graphics.Rect(0, 0, b.width, b.height)
-                bar.offsetDescendantRectToMyCoords(b, r)
+                barGroup.offsetDescendantRectToMyCoords(b, r)
                 r
             }
             for (i in boxes.indices) for (j in i + 1 until boxes.size) {
