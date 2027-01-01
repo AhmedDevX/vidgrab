@@ -380,22 +380,28 @@ jobs:
           # phone never sees a release whose small update is not there yet.
           draft: true
           body: |
-            WAGHA 1.6.61: the offline translation screen stops blocking the app
+            WAGHA 1.6.62: عشر حركات في الواجهة
 
-            What is in this build:
-            - The offline translation screen no longer stands in the way. It has a clear Skip button, the language
-              list scrolls inside the card so the buttons are always on the screen, and it comes up once, on the
-              first launch only: an update does not bring it back.
-            - Tapping a language now starts its download at once. The row says it is downloading while it runs, then
-              says the language is on the phone, or says it failed and to try again.
-            - Nothing else changes: downloads, the player, the vault and the share screens are the 1.6.60 code.
+            اللي في البيلد:
+            - السويتش بيعمل سكواش وسترينش لما تشغّله أو تقفله.
+            - زرار الحذف في ديالوج التأكيد بيتعبّى وانت ضاغط عليه، والدوسة السريعة لسه بتنفّذ زي الأول.
+            - زرار التحميل بيتجذب ناحية صباعك، وأول ما تدوس عليه هو نفسه بيبقى شريط التقدّم بالنسبة الحقيقية.
+            - شريحة التاب النشط بتزحلق بين التابات بدل ما كل تاب يرسم دايرته.
+            - السكلتون بيلمع وبيتسلّم للمحتوى الحقيقي بانتقال بدل ما يتبدّل فجأة.
+            - قائمة صف المكتبة بتفتح من نقطة الضغط نفسها.
+            - أيقونة البحث بتتوسّع لبار البحث كامل.
+            - صفحة التحميلات بتميل شوية مع سرعة السكرول.
+            - قلب اللايك بيتعبّى سايل وموجة بتطلع منه، والرسالة اللي كانت بتظهر لسه موجودة.
+            - زرار الحذف في المنظّف بيطلب ضغطة مستمرة.
 
-            What to check on the phone:
-            - open the app: does the translation screen appear with a Skip button at the bottom;
-            - scroll the language list: do the rows move while the buttons stay where they are;
-            - tap a language: does its row say it is downloading, and then that it is on the phone;
-            - tap Skip, close the app and open it again: the screen must not come back;
-            - install this over 1.6.60 without uninstalling it.
+            التحميل والبلاير والبيانات زي 1.6.61 بالظبط: الحركات طبقة على الشكل بس.
+
+            اللي تتأكد منه على الموبايل:
+            - افتح المكتبة واضغط على النقط في صف: القائمة بتفتح من الصف ولا من نص الشاشة؟
+            - اضغط بحث: الأيقونة بتتوسّع للبار؟
+            - نزّل حاجة: الزرار بيبقى شريط تقدّم؟
+            - اعمل لايك على أغنية في البلاير: القلب بيتعبّى والرسالة بتظهر؟
+            - ثبّت النسخة فوق 1.6.61 من غير ما تمسح التطبيق.
           files: |
             dist/android-apks/*.apk
             VidGrab-${{ github.ref_name }}-windows.zip
