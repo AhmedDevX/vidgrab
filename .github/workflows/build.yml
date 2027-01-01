@@ -269,9 +269,13 @@ jobs:
           set -e
           VARIANT="$(echo '${{ steps.signing.outputs.variant }}' | tr 'A-Z' 'a-z')"
           SRC="android/app/build/outputs/apk/$VARIANT"
+          # A branch name can carry a slash (feature/motion-kit), and a slash inside the file name made
+          # the cp write into a directory that does not exist, failing the job after the APKs were built.
+          # The tag builds are unaffected: a tag has no slash.
+          REF_SAFE="$(echo "$GITHUB_REF_NAME" | tr '/' '-')"
           mkdir -p phone-apks
-          cp "$SRC/app-arm64-v8a-$VARIANT.apk" "phone-apks/VidGrab-${GITHUB_REF_NAME}-phone-64bit.apk"
-          cp "$SRC/app-armeabi-v7a-$VARIANT.apk" "phone-apks/VidGrab-${GITHUB_REF_NAME}-phone-32bit.apk"
+          cp "$SRC/app-arm64-v8a-$VARIANT.apk" "phone-apks/VidGrab-$REF_SAFE-phone-64bit.apk"
+          cp "$SRC/app-armeabi-v7a-$VARIANT.apk" "phone-apks/VidGrab-$REF_SAFE-phone-32bit.apk"
           # The emulator image on the runner is x86_64, so the launch test installs the x86_64 split of this same build.
           mkdir -p emulator-apk
           cp "$SRC/app-x86_64-$VARIANT.apk" "emulator-apk/app-x86_64.apk"
