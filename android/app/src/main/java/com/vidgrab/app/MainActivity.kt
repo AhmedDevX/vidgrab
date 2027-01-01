@@ -742,6 +742,11 @@ class MainActivity : AppCompatActivity() {
         val search = { hide(); go() }
         findViewById<Button>(R.id.searchButton).setOnClickListener { search() }
         input.setOnEditorActionListener { _, _, _ -> search(); true }
+        // The search starts as an icon and opens into the bar on a tap. The field and the button are the
+        // same views the page already uses, so everything below still finds them by id and behaves as before.
+        (findViewById<View>(R.id.searchCard) as? LinearLayout)?.let { card ->
+            com.vidgrab.app.motion.SearchExpand.attach(card, input)
+        }
         // Suggestions while typing: after a short pause (350 ms) and at least 2 characters, ask YouTube's suggest endpoint
         // (only the typed text goes out); tapping a suggestion fills the box and searches. Older answers are dropped.
         input.addTextChangedListener(object : android.text.TextWatcher {

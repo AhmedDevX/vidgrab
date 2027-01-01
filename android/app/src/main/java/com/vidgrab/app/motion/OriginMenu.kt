@@ -85,7 +85,12 @@ object OriginMenu {
         card.pivotX = (touchX - x).toFloat().coerceIn(0f, w.toFloat())
         card.pivotY = 0f
         pop.showAtLocation(anchor, Gravity.TOP or Gravity.START, x, y)
-        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Spring.soft).start()
+        // The animation has to start once the popup's own window exists: started straight after showAtLocation the
+        // card has no parent yet, the animator is dropped, and the menu appeared at full size with no motion.
+        pop.contentView.post {
+            pop.contentView.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(220).setInterpolator(Spring.soft).start()
+        }
         return pop
     }
 

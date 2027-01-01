@@ -1416,4 +1416,6 @@ For a YouTube link the app asks YouTube\'s own player for the video, the same re
     <string name="wn_1659_3">The sound starts with the picture instead of five seconds later. It used to wait for a whole 4 MB slice of the video to finish, which on a slow connection is forty seconds, so the wait always timed out; it now waits only for the first byte of the video.</string>
     <string name="wn_1650_1">A download keeps the fast path when the quality you picked has no exact stream. Before, a 480 cap on a video that only offers 1080, 720, 360 and 144 was handed to the slow engine, which fetched the same 360 much slower. And when a download does run on the slower path, the progress line says so instead of looking normal.</string>
     <string name="hold_hint">Keep holding…</string>
+    <string name="fail_r_novideo">The download finished with sound only: the file has no picture track, so it was not saved. Try again, or choose another quality.</string>
+    <string name="dl_repair_note">The join step failed, so the file was saved as it came down.</string>
 </resources>

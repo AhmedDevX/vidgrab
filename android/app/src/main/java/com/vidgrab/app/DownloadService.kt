@@ -1202,7 +1202,27 @@ class DownloadService : Service() {
                         " video=" + AudioFix.videoTracks(produced0) +
                         " fragmented=" + AudioFix.fragmented(produced0) + " bytes=" + produced0.length())
                     if (AudioFix.audioTracks(produced0) == 0) job.soundNote = " " + getString(R.string.dl_silent_note)
-                } catch (_: Throwable) {}
+                } catch (t: Throwable) {
+                    // The repair is best effort, but a throw here used to leave the unrepaired file saved with the job
+                    // reporting success and nothing in the log to say why. Now the log names the failure and the
+                    // download carries a note, so a bad output can be traced back to this line.
+                    DlTiming.mark(job, "repair failed: " + (t.message ?: t.toString()).take(160))
+                    job.soundNote = " " + getString(R.string.dl_repair_note)
+                }
+            }
+            // A video request that produced sound but no picture is not a finished download. Only the audio count used
+            // to be checked here, so such a file passed as a success and was saved and played that way.
+            //
+            // Narrow on purpose: it fires only when the container was read AND it holds sound AND it holds no picture
+            // track. -1 means the file could not be read at all (an avi or flv, or a damaged file), and 0/0 means the
+            // container opened empty; neither is this defect, and both stay exactly as they were.
+            if (!audioOnly) {
+                val vTracks = AudioFix.videoTracks(produced0)
+                val aTracks = AudioFix.audioTracks(produced0)
+                if (vTracks == 0 && aTracks > 0) {
+                    DlTiming.mark(job, "the produced file has sound and no picture track (v=0 a=" + aTracks + "); refusing it")
+                    throw IllegalStateException("no video track in the produced file")
+                }
             }
             // A cancel that arrived while yt-dlp or the repair was running must not end with a file in Downloads.
             if (job.cancelled()) throw IllegalStateException("cancelled")
@@ -2236,6 +2256,7 @@ class DownloadService : Service() {
     private fun failReason(phase: Int, msg: String): Int {
         val l = msg.lowercase()
         return when {
+            "no video track" in l -> R.string.fail_r_novideo
             "no space left" in l || "enospc" in l -> R.string.fail_r_space
             phase == 2 || "ffmpeg" in l || "postprocess" in l || "merger" in l -> R.string.fail_r_merge
             "sign in" in l || "not a bot" in l || "login required" in l || "cookies" in l -> R.string.fail_r_signin
