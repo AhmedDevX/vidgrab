@@ -103,7 +103,7 @@ class NavBar(
         row.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val t = cells.getOrNull(selected) ?: return@addOnLayoutChangeListener
             val d = context.resources.displayMetrics.density
-            view.post { pill?.place(view, t, (44 * d).toInt(), (44 * d).toInt(), false) }
+            view.post { pill?.place(view, row, t, (44 * d).toInt(), (44 * d).toInt(), false) }
         }
     }
 
@@ -145,7 +145,7 @@ class NavBar(
         val w = (44 * d).toInt()
         // The pill is placed from the real window positions. Until that succeeds the cell keeps its own
         // circle, so a placement that cannot be computed can never leave the bar with no mark on it.
-        val placed = target != null && indicator.place(view, target, w, w, true)
+        val placed = target != null && indicator.place(view, row, target, w, w, true)
         cells.forEachIndexed { i, cell ->
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")
@@ -156,6 +156,6 @@ class NavBar(
             label.setTextColor(if (on) primary else inactive)
             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
         }
-        if (target != null && !placed) view.post { indicator.place(view, target, w, w, false) }
+        if (target != null && !placed) view.post { indicator.place(view, row, target, w, w, false) }
     }
 }

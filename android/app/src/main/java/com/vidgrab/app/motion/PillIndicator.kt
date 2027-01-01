@@ -23,15 +23,12 @@ class PillIndicator(context: Context, private val fill: Int, private val edge: I
 
     /** Moves the pill onto [target]'s centre inside [container]. Returns false when the target has not been
      *  laid out yet, so the caller can keep its own mark until the pill can really be placed. */
-    fun place(container: ViewGroup, target: View, widthPx: Int, heightPx: Int, animate: Boolean): Boolean {
+    fun place(container: ViewGroup, row: View, target: View, widthPx: Int, heightPx: Int, animate: Boolean): Boolean {
         if (target.width <= 0 || target.height <= 0) return false
-        val c = IntArray(2)
-        val t = IntArray(2)
-        container.getLocationInWindow(c)
-        target.getLocationInWindow(t)
-        if (c[0] == 0 && c[1] == 0 && t[0] == 0 && t[1] == 0) return false
-        val x = (t[0] - c[0]) + (target.width - widthPx) / 2f
-        val y = (t[1] - c[1]) + (target.height - heightPx) / 2f
+        // Measured inside the bar, from the row that holds the tabs to the cell that was chosen. Window coordinates
+        // were the wrong instrument: the bar slides in with the page, and the pill came out above the tabs and clipped.
+        val x = row.left + target.left + (target.width - widthPx) / 2f
+        val y = row.top + target.top + (target.height - heightPx) / 2f
         if (view.parent == null) {
             container.addView(view, 0, FrameLayout.LayoutParams(widthPx, heightPx))
             view.translationX = x
