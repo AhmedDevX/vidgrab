@@ -535,8 +535,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.fetchButton).setOnClickListener { fetchInfo() }
         updateDownloadButton()
         findViewById<Button>(R.id.downloadButton).setOnClickListener { startDownload() }
-        // The main button leans toward the finger, and turns into the progress once it is tapped.
-        findViewById<View>(R.id.downloadButton)?.let { com.vidgrab.app.motion.Magnetic.apply(it) }
+        // The main button turns into the progress once it is tapped. (The magnetic pull was dropped: a
+        // touchscreen has no pointer to lean toward, and on his phone it read as no effect at all.)
         (findViewById<View>(R.id.downloadButton) as? android.widget.TextView)?.let {
             downloadProgress = com.vidgrab.app.motion.ButtonToProgress(it, getString(R.string.download))
         }
@@ -742,9 +742,6 @@ class MainActivity : AppCompatActivity() {
         val search = { hide(); go() }
         findViewById<Button>(R.id.searchButton).setOnClickListener { search() }
         input.setOnEditorActionListener { _, _, _ -> search(); true }
-        (findViewById<View>(R.id.searchCard) as? LinearLayout)?.let { card ->
-            com.vidgrab.app.motion.SearchExpand.attach(card, input)
-        }
         // Suggestions while typing: after a short pause (350 ms) and at least 2 characters, ask YouTube's suggest endpoint
         // (only the typed text goes out); tapping a suggestion fills the box and searches. Older answers are dropped.
         input.addTextChangedListener(object : android.text.TextWatcher {

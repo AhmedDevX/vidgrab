@@ -23,11 +23,12 @@ object SwitchSquash {
 
     private fun squash(v: View) {
         v.animate().cancel()
-        val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.14f, 0.98f, 1f)
-        val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.86f, 1.02f, 1f)
+        // Big enough to see on a 52 dp switch: a 1.1x nudge read as nothing on his phone.
+        val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.26f, 0.96f, 1f)
+        val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.76f, 1.03f, 1f)
         ObjectAnimator.ofPropertyValuesHolder(v, sx, sy).apply {
-            duration = 320
-            interpolator = OvershootInterpolator(1.4f)
+            duration = 380
+            interpolator = OvershootInterpolator(1.6f)
             start()
         }
     }

@@ -131,7 +131,9 @@ object GlassDialog {
                 else LinearLayout.LayoutParams(0, -2, 1f).apply { if (!last) marginEnd = (10 * dp).toInt() }
             // Main action first when stacked, so it sits on top.
             val posView = if (positive != null) button(ctx, positive, true, positiveIcon) { dialog.dismiss(); onPositive?.invoke() } else null
-            if (holdToConfirm && posView != null) com.vidgrab.app.motion.HoldToConfirm.apply(posView)
+            if (holdToConfirm && posView != null) {
+                com.vidgrab.app.motion.HoldToConfirm.apply(posView, hint = ctx.getString(R.string.hold_hint))
+            }
             val negView = if (negative != null) button(ctx, negative, false, negativeIcon) { dialog.dismiss(); onNegative?.invoke() } else null
             val neuView = if (neutral != null) button(ctx, neutral, false, R.drawable.ic_download) { dialog.dismiss(); onNeutral?.invoke() } else null
             if (stacked) {

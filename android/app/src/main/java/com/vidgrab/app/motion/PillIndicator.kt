@@ -1,14 +1,14 @@
 package com.vidgrab.app.motion
 
 import android.content.Context
-import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 
 /** One indicator that travels between places (the bottom bar's tabs) instead of each place drawing its
- *  own. It sits behind the row it belongs to and slides to the chosen child. */
+ *  own. It is placed from the two views' window positions, which is exact whatever padding or nesting
+ *  sits between them: the first version measured inside the card and put the pill in the corner. */
 class PillIndicator(context: Context, private val fill: Int, private val edge: Int) {
     val view: View = View(context).apply {
         background = GradientDrawable().apply {
@@ -21,19 +21,32 @@ class PillIndicator(context: Context, private val fill: Int, private val edge: I
 
     private var placed = false
 
-    /** Moves the pill onto [target]'s centre inside [container]. Call after layout; animate=false to snap. */
-    fun place(container: ViewGroup, target: View, widthPx: Int, heightPx: Int, animate: Boolean) {
-        val rect = Rect()
-        try { container.offsetDescendantRectToMyCoords(target, rect) } catch (_: Exception) { return }
-        val x = rect.exactCenterX() - widthPx / 2f
-        val y = rect.exactCenterY() - heightPx / 2f
+    /** Moves the pill onto [target]'s centre inside [container]. Returns false when the target has not been
+     *  laid out yet, so the caller can keep its own mark until the pill can really be placed. */
+    fun place(container: ViewGroup, target: View, widthPx: Int, heightPx: Int, animate: Boolean): Boolean {
+        if (target.width <= 0 || target.height <= 0) return false
+        val c = IntArray(2)
+        val t = IntArray(2)
+        container.getLocationInWindow(c)
+        target.getLocationInWindow(t)
+        if (c[0] == 0 && c[1] == 0 && t[0] == 0 && t[1] == 0) return false
+        val x = (t[0] - c[0]) + (target.width - widthPx) / 2f
+        val y = (t[1] - c[1]) + (target.height - heightPx) / 2f
         if (view.parent == null) {
             container.addView(view, 0, FrameLayout.LayoutParams(widthPx, heightPx))
-            view.translationX = x; view.translationY = y
+            view.translationX = x
+            view.translationY = y
             placed = true
-            return
+            return true
         }
-        if (!animate || !placed) { view.animate().cancel(); view.translationX = x; view.translationY = y; placed = true; return }
+        if (!animate || !placed) {
+            view.animate().cancel()
+            view.translationX = x
+            view.translationY = y
+            placed = true
+            return true
+        }
         view.animate().translationX(x).translationY(y).setDuration(340).setInterpolator(Spring.glide).start()
+        return true
     }
 }

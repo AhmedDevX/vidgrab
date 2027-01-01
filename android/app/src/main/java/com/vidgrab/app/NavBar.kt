@@ -141,21 +141,21 @@ class NavBar(
             ColorUtils.setAlphaComponent(primary, 0x38),
             ColorUtils.setAlphaComponent(primary, 0x99)
         ).also { pill = it }
+        val target = cells.getOrNull(index)
+        val w = (44 * d).toInt()
+        // The pill is placed from the real window positions. Until that succeeds the cell keeps its own
+        // circle, so a placement that cannot be computed can never leave the bar with no mark on it.
+        val placed = target != null && indicator.place(view, target, w, w, true)
         cells.forEachIndexed { i, cell ->
             val on = i == index
             val icon = cell.findViewWithTag<ImageView>("icon")
             val label = cell.findViewWithTag<TextView>("label")
-            // The travelling pill is the selected mark now, so the chosen cell keeps a clear centre
-            // and only the unselected ones draw the frosted circle.
-            cell.findViewWithTag<View>("circle").background = if (on) GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT)
-            } else glassCircle(false, primary)
+            cell.findViewWithTag<View>("circle").background = if (on && !placed) glassCircle(true, primary)
+                else glassCircle(false, primary)
             icon.setColorFilter(if (on) primary else inactive)
             label.setTextColor(if (on) primary else inactive)
             icon.animate().scaleX(if (on) 1.15f else 1f).scaleY(if (on) 1.15f else 1f).setDuration(160).start()
         }
-        val target = cells.getOrNull(index) ?: return
-        val w = (44 * d).toInt()
-        view.post { indicator.place(view, target, w, w, true) }
+        if (target != null && !placed) view.post { indicator.place(view, target, w, w, false) }
     }
 }
