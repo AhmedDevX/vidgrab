@@ -876,16 +876,34 @@ object Mp4Remux {
                         prev = off
                     }
                 }
-                // An edit list carried over from the input holds the track back or starts it past its own media, and
-                // every count above still adds up while a player shows a late picture or none at all. So the edit, if
-                // there is one, must be a single real edit that starts inside the track.
+                // An edit list is where a file states the moment a track's presentation starts, and every count above
+                // still adds up while a player shows a late picture or none at all. So the list is checked against the
+                // starts this merge computed: at most two entries, an empty edit that holds the track back by exactly
+                // the difference between this stream's start and the earlier one, then one edit that plays the media
+                // from a media time inside the track.
+                val isVideo = String(readAt(raf, hdlr.bodyStart + 8, 4), Charsets.ISO_8859_1) == "vide"
                 val edts = child(raf, trak, "edts")
                 if (edts != null) {
                     val elst = child(raf, edts, "elst") ?: throw Fail("a track has an edit box with no edit list")
                     val eb = readAt(raf, elst.bodyStart, minOf(elst.bodySize, 32L).toInt())
-                    if (eb.size < 20 || u32(eb, 4) != 1L) throw Fail("a track's edit list is not one entry")
-                    val mt = if (eb[0].toInt() == 1) ByteBuffer.wrap(eb).getLong(16) else ByteBuffer.wrap(eb).getInt(12).toLong()
+                    if (eb.size < 20 || eb[0].toInt() != 0) throw Fail("a track's edit list is not the one this merge writes")
+                    val editCount = u32(eb, 4).toInt()
+                    if (editCount != 1 && editCount != 2) throw Fail("a track's edit list has " + editCount + " entries")
+                    var editAt = 8
+                    var held = 0L
+                    if (editCount == 2) {
+                        if (eb.size < 32) throw Fail("a track's edit list is cut short")
+                        held = u32(eb, editAt)
+                        if (ByteBuffer.wrap(eb).getInt(editAt + 4).toLong() != -1L) throw Fail("a track's first edit is not an empty edit")
+                        if (held <= 0L) throw Fail("a track is held back by nothing")
+                        editAt += 12
+                    }
+                    val mt = ByteBuffer.wrap(eb).getInt(editAt + 4).toLong()
                     if (mt < 0L) throw Fail("a track carries an empty edit")
+                    val earlierUs = minOf(r.vStartUs, r.aStartUs)
+                    val wantHeld = if (movieScale > 0)
+                        ((if (isVideo) r.vStartUs else r.aStartUs) - earlierUs) * movieScale / 1_000_000L else 0L
+                    if (held != wantHeld) throw Fail("a track is held back by " + held + " ticks, not the " + wantHeld + " its start states")
                     val sttsBox = child(raf, stbl, "stts") ?: throw Fail("a track has no time table")
                     val sb = readAt(raf, sttsBox.bodyStart, sttsBox.bodySize.toInt())
                     var ticks = 0L
