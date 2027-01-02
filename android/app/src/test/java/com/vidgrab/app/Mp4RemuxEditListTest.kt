@@ -187,6 +187,29 @@ class Mp4RemuxEditListTest {
     }
 
     @Test
+    fun aDelayTheInputAsksForIsKept() {
+        // A stream whose init segment says "hold me back 500 ms" has to say it after the merge too. The merge used to
+        // drop the empty edit whenever the track's own start was zero, which moved the sound 500 ms earlier and left
+        // the picture behind it for the rest of the file: constant, on every download, and invisible in startV/startA.
+        val v = fixture("fx_v_frag.mp4")
+        val a = withEditList(fixture("fx_a_frag.m4a"), 500L, -1L)
+        val out = File.createTempFile("merge-", ".mp4")
+        try {
+            val r = Mp4Remux.merge(v, a, out)
+            assertEquals("the merge must report the hold it applied", 500_000L, r.aHoldUs)
+            val edits = edits(out)
+            val sound = edits.filter { it.first == "soun" }
+            assertEquals("the sound must carry an empty edit and then its play: $edits", 2, sound.size)
+            assertEquals("the empty edit holds the sound back 500 ms of movie time", 500L, sound[0].second.first)
+            assertEquals(-1L, sound[0].second.second)
+            assertEquals("the play starts at the beginning of the media", 0L, sound[1].second.second)
+            assertTrue("the picture must not be held back: $edits", edits.none { it.first == "vide" })
+        } finally {
+            out.delete()
+        }
+    }
+
+    @Test
     fun aPlainInputWithoutAnEditListGetsNoneInvented() {
         val out = File.createTempFile("merge-", ".mp4")
         try {
