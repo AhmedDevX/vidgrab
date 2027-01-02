@@ -45,14 +45,24 @@ object CrashLog {
 
     fun deviceInfo(ctx: Context): String = device(ctx)
 
+    /** "1.6.65-test (10665)": the build as the phone itself knows it, name and the number an update is compared by.
+     *  Both are read from PackageManager every time, so neither can go stale inside the app. */
+    fun appVersion(ctx: Context): String = try {
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        (info.versionName ?: "?") + " (" + info.longVersionCode + ")"
+    } catch (_: Throwable) { "? (-1)" }
+
+    /** The clock time a log file was written, so a file that is a build or a day old says so instead of looking current. */
+    fun now(): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+
     private fun device(ctx: Context): String {
-        val version = try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
-        } catch (_: Throwable) { "?" }
+        // The name alone was not enough: a -test build and the release it became can share a name, and the number is
+        // what a phone compares before it installs. Read from PackageManager, which always answers for the installed
+        // build, so a log can never claim a version the phone does not have.
         val web = try {
             android.webkit.WebView.getCurrentWebViewPackage()?.let { it.packageName + " " + it.versionName } ?: "none"
         } catch (_: Throwable) { "?" }
-        return "app: " + version +
+        return "app: " + appVersion(ctx) +
             "\nandroid: " + Build.VERSION.RELEASE + " (sdk " + Build.VERSION.SDK_INT + ")" +
             "\ndevice: " + Build.MANUFACTURER + " " + Build.MODEL +
             "\nabi: " + Build.SUPPORTED_ABIS.joinToString(",") +

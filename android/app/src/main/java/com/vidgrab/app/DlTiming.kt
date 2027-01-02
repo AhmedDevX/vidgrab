@@ -47,7 +47,13 @@ object DlTiming {
 
     fun save(ctx: Context, body: String) {
         try {
-            CrashLog.saveNamed(ctx, NAME, body + "\n" + CrashLog.deviceInfo(ctx))
+            // This file is only rewritten when a download ends, so a file sent before that still belongs to the build
+            // that ran the previous download. The first line therefore says which build wrote it and when, in the
+            // phone's own words: a log that names an older build is then visibly old instead of looking like a lie
+            // about the build the user is on.
+            CrashLog.saveNamed(ctx, NAME,
+                "written " + CrashLog.now() + " by WAGHA " + CrashLog.appVersion(ctx) + "\n" +
+                    body + "\n" + CrashLog.deviceInfo(ctx))
         } catch (_: Throwable) {}
     }
 }

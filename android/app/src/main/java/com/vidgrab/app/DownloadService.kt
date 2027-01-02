@@ -836,7 +836,7 @@ class DownloadService : Service() {
             if (job.path.isEmpty()) job.path = "ytdlp"
             // Which engine, which clients and which silence budget this run uses: the first thing to look at in a
             // log, and the thing neither of his 1.6.64 logs said.
-            DlTiming.mark(job, "engine yt-dlp=" + Engine.version(this) + " ready=" + Engine.ready +
+            DlTiming.mark(job, "engine app=" + CrashLog.appVersion(this) + " yt-dlp=" + Engine.version(this) + " ready=" + Engine.ready +
                 " clients=" + Engine.FALLBACK_CLIENTS.joinToString(",") + " silenceMs=" + ATTEMPT_SILENCE_MS)
             publish()
             fun runWithFormatFallback() {
