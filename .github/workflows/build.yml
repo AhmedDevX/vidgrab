@@ -27,6 +27,14 @@ on:
         description: "Also prove the TURN relay path with a real coturn (relay job)"
         required: false
         default: "false"
+      version_name:
+        description: "versionName for a manual build (for example 1.6.65-test). Empty keeps the project default."
+        required: false
+        default: ""
+      version_code:
+        description: "versionCode for a manual build. It has to climb above the installed one, or a phone refuses it as a downgrade."
+        required: false
+        default: ""
       net:
         description: "Also prove the transfer code format and a data channel between two peers (net job)"
         required: false
@@ -201,6 +209,8 @@ jobs:
           # Repository variable (Settings > Secrets and variables > Actions > Variables): SHA-256 of the release
           # certificate. Empty = the app's startup certificate check stays off.
           CERT_SHA: ${{ vars.VIDGRAB_CERT_SHA256 }}
+          IN_NAME: ${{ github.event.inputs.version_name }}
+          IN_CODE: ${{ github.event.inputs.version_code }}
         run: |
           set -o pipefail
           chmod +x android/gradlew
@@ -208,6 +218,11 @@ jobs:
           # x86_64 is built for the emulator launch test only; it is not named or uploaded with the release APKs.
           ARGS="-PvidgrabUniversal=false -PvidgrabAbis=arm64-v8a,armeabi-v7a,x86_64 -PvidgrabRequireReleaseKey=true"
           if [ -n "$CERT_SHA" ]; then ARGS="$ARGS -PvidgrabCertSha256=$CERT_SHA"; fi
+          # A manual run can name its own version. Without this every dispatch build carries the project default
+          # versionCode 2, which a phone with the published app refuses to install as a downgrade: the build is only
+          # useful to the person who asked for it, so it has to be able to climb.
+          if [ -n "$IN_CODE" ]; then ARGS="$ARGS -PvidgrabVersionCode=$IN_CODE"; fi
+          if [ -n "$IN_NAME" ]; then ARGS="$ARGS -PvidgrabVersionName=$IN_NAME"; fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             # versionCode has to climb with every release or a phone refuses the update.
             # A dotted tag such as v1.6.1 becomes major*10000+minor*100+patch, so
