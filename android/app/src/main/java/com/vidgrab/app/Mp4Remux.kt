@@ -428,7 +428,7 @@ object Mp4Remux {
                 // The play segment states the media that is actually there from mediaTime on, in movie ticks; the
                 // empty edit in front of it is the delay. Stating the whole media length there instead would make the
                 // track claim a few frames it does not have.
-                val mediaStartUs = if (inp.timescale > 0) mediaTime * 1_000_000L / inp.timescale else 0L
+                val mediaStartUs = if (inp.mdhdTimescale > 0) mediaTime * 1_000_000L / inp.mdhdTimescale else 0L
                 val playTicks = if (movieScale > 0) maxOf(0L, inp.endUs - mediaStartUs) * movieScale / 1_000_000L else 0L
                 replace["edts"] = box("edts", box("elst", elstBox(playTicks, mediaTime, emptyTicks)))
             } else {
