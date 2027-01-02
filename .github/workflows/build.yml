@@ -160,6 +160,8 @@ jobs:
             --tests "com.vidgrab.app.FastPathTest" \
             --tests "com.vidgrab.app.FastDlScaleTest" \
             --tests "com.vidgrab.app.Mp4RemuxTracksTest" \
+            --tests "com.vidgrab.app.Mp4RemuxEditListTest" \
+            --tests "com.vidgrab.app.Mp4RemuxSyncTest" \
             --tests "com.vidgrab.app.CoverArtTest" \
             --console=plain 2>&1 | tee ../unit-tests.log
           # A gate that silently ran nothing must not read as green: the result files are listed and counted, and the
@@ -176,6 +178,8 @@ jobs:
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.FastPathTest.xml
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.FastDlScaleTest.xml
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.Mp4RemuxTracksTest.xml
+          test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.Mp4RemuxEditListTest.xml
+          test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.Mp4RemuxSyncTest.xml
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.CoverArtTest.xml
 
       - name: Keep the unit test log when they fail
@@ -188,6 +192,15 @@ jobs:
             grep -o 'message="[^"]*"' "$f" >> unit-tests.log 2>&1 || true
           done
         continue-on-error: true
+
+      # The merged files the sync test writes, so the real output of the merge can be opened and measured outside CI.
+      - name: Keep the merged sync fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remux-sync-files
+          path: android/app/build/test-sync/
+          if-no-files-found: ignore
 
       - name: Upload the unit test log
         if: failure()

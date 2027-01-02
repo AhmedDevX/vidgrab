@@ -24,6 +24,9 @@ object Mp4Remux {
         val vSamples: Long, val aSamples: Long,
         val vEndUs: Long, val aEndUs: Long,
         val bytes: Long,
+        /** Where each track starts on the content timeline, in microseconds. The same number for both means the two
+         *  streams began together; a difference is the offset the merge now carries into the edit list. */
+        val vStartUs: Long = 0, val aStartUs: Long = 0,
     )
 
     private const val BUF = 1 shl 20
@@ -113,7 +116,10 @@ object Mp4Remux {
      *  and a byte offset, and the defaults live in trex/tfhd. Rebuilding those runs into one index is arithmetic on
      *  numbers the file already states, so nothing is decoded and nothing is guessed: a run that does not state its
      *  sizes or durations and has no default to fall back on is refused rather than filled in. */
-    private fun fragmentSamples(raf: RandomAccessFile, top: List<Box>, moov: Box, trak: Box): List<Sample> {
+    /** The samples of one fragmented input, and the decode time the track's first fragment states it starts at. */
+    private class Frags(val samples: List<Sample>, val baseTicks: Long)
+
+    private fun fragmentSamples(raf: RandomAccessFile, top: List<Box>, moov: Box, trak: Box): Frags {
         val tkhd = path(raf, trak, "mdia", "hdlr")?.let { path(raf, trak, "tkhd") } ?: path(raf, trak, "tkhd")
             ?: throw Fail("no track header")
         val tk = readAt(raf, tkhd.bodyStart, minOf(tkhd.bodySize, 24L).toInt())
@@ -134,6 +140,11 @@ object Mp4Remux {
         }
 
         val out = ArrayList<Sample>()
+        // The decode time the first fragment starts at. Every fragment states its own in tfdt, and the merge used to
+        // ignore it: both tracks were rebuilt from zero, so two streams that do not start at the same instant came out
+        // shifted by exactly that difference. Durations still added up, which is why the log looked right while the
+        // picture played behind the sound.
+        var firstBase = -1L
         for (moof in top.filter { it.type == "moof" }) {
             for (traf in boxes(raf, moof.bodyStart, moof.end).filter { it.type == "traf" }) {
                 val tfhd = child(raf, traf, "tfhd") ?: continue
@@ -151,6 +162,16 @@ object Mp4Remux {
                 if (tfFlags and 0x8L != 0L) { runDur = u32(tf, at); at += 4 }
                 if (tfFlags and 0x10L != 0L) { runSize = u32(tf, at); at += 4 }
                 if (tfFlags and 0x20L != 0L) { runFlags = u32(tf, at); at += 4 }
+
+                // tfdt: the absolute decode time of this fragment's first sample. Read for the track's start, which the
+                // output has to state as an edit; the samples themselves are still written back to back.
+                child(raf, traf, "tfdt")?.let { tfdt ->
+                    val td = readAt(raf, tfdt.bodyStart, minOf(tfdt.bodySize, 12L).toInt())
+                    if (td.size >= 8) {
+                        val base = if (td[0].toInt() == 1 && td.size >= 12) u64(td, 4) else u32(td, 4)
+                        if (firstBase < 0L) firstBase = base
+                    }
+                }
 
                 for (trun in boxes(raf, traf.bodyStart, traf.end).filter { it.type == "trun" }) {
                     val tr = readAt(raf, trun.bodyStart, trun.bodySize.toInt())
@@ -182,7 +203,7 @@ object Mp4Remux {
             }
         }
         if (out.isEmpty()) throw Fail("no samples in the fragments")
-        return out
+        return Frags(out, if (firstBase < 0L) 0L else firstBase)
     }
 
     // ---------------------------------------------------------------- one input
@@ -207,6 +228,11 @@ object Mp4Remux {
         /** The first sample's presentation time in media ticks: the decode time it lands on plus its composition
          *  offset. Zero for a plain sample table, whose own edit list is left alone. */
         val firstPts: Long = 0,
+        /** Where this track starts on the content timeline, in microseconds: the decode time its first fragment states
+         *  (tfdt) plus its first composition offset. Two streams that do not start at the same instant must keep that
+         *  difference in the merged file, or the picture and the sound are shifted against each other for the whole
+         *  file. Zero for a plain sample table, whose own edit list already says where it starts. */
+        val startUs: Long = 0,
     ) {
         /** Where each sample of a fragmented input lands in the output, once the layout is decided. Null until then,
          *  and always null for a plain sample table, whose chunk offsets are mapped through [newStarts] instead. */
@@ -303,7 +329,8 @@ object Mp4Remux {
         val spans = top.filter { it.type == "mdat" }
         if (spans.isEmpty()) throw Fail("no media data in " + file.name)
         if (fragmented) {
-            val samples = fragmentSamples(raf, top, moov, trak)
+            val frags = fragmentSamples(raf, top, moov, trak)
+            val samples = frags.samples
             val dur = samples.sumOf { it.dur }
             // Where the picture or the sound actually starts on the presentation timeline. A stream with B-frames
             // decodes its first sample at 0 but shows it two frames later, and that difference is what an edit list
@@ -316,8 +343,12 @@ object Mp4Remux {
                 dts += s.dur
             }
             val firstPts = if (earliest == Long.MAX_VALUE || earliest < 0L) 0L else earliest
+            // Where the track itself begins, in microseconds: the fragment's own stated start plus the composition
+            // offset of its first presented frame.
+            val startUs = if (timescale > 0) (frags.baseTicks + firstPts) * 1_000_000L / timescale else 0L
             return Input(file, raf, moov, trak, stbl, handler, timescale, samples.size.toLong(),
-                if (timescale > 0) dur * 1_000_000L / timescale else 0L, spans, LongArray(spans.size), samples, firstPts)
+                if (timescale > 0) dur * 1_000_000L / timescale else 0L, spans, LongArray(spans.size), samples,
+                firstPts, startUs)
         }
         return Input(file, raf, moov, trak, stbl, handler, timescale, sampleCount, endUs, spans, LongArray(spans.size), null)
     }
@@ -333,7 +364,7 @@ object Mp4Remux {
      *    merge never wrote it, so the finished file declared a track of length zero next to a movie of 87 minutes.
      *  A player that reads tkhd for its timeline got a nonsense length from it.
      */
-    private fun rebuildTrak(inp: Input, newTrackId: Long, movieScale: Long): ByteArray {
+    private fun rebuildTrak(inp: Input, newTrackId: Long, movieScale: Long, delayUs: Long = 0L): ByteArray {
         val samples = inp.samples
         val newMdia: ByteArray
         if (samples != null) {
@@ -390,9 +421,12 @@ object Mp4Remux {
             // every count and the movie length still add up. That is what 1.6.54 shipped.
             val stated = elstMediaTime(inp.raf, inp.trak)
             val mediaTime = if (stated != null && stated >= 0L) stated else inp.firstPts
-            if (mediaTime > 0L) {
+            // The other track started earlier than this one by [delayUs]: say so with an empty edit, which is how a
+            // file states "hold this track back", instead of starting it early and playing the whole file out of sync.
+            val emptyTicks = if (movieScale > 0) delayUs * movieScale / 1_000_000L else 0L
+            if (emptyTicks > 0L || mediaTime > 0L) {
                 val dur = if (movieScale > 0) inp.endUs * movieScale / 1_000_000L else 0L
-                replace["edts"] = box("edts", box("elst", elstBox(dur, mediaTime)))
+                replace["edts"] = box("edts", box("elst", elstBox(maxOf(0L, dur - emptyTicks), mediaTime, emptyTicks)))
             } else {
                 // No edit is the same statement as "start at the media's first sample": an empty edit would hold the
                 // track back by a gap instead, which is the one thing that must never be carried over.
@@ -430,10 +464,16 @@ object Mp4Remux {
 
     /** One edit that plays the media from [mediaTime] for [duration] movie ticks: the entry ffmpeg writes, and the one
      *  every player reads. Version 0, because 32-bit fields are what the platform parsers expect. */
-    private fun elstBox(duration: Long, mediaTime: Long): ByteArray {
+    private fun elstBox(duration: Long, mediaTime: Long, emptyTicks: Long = 0L): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         writeU32(out, 0)
-        writeU32(out, 1)
+        writeU32(out, if (emptyTicks > 0L) 2 else 1)
+        if (emptyTicks > 0L) {
+            // Entry one is an empty edit: nothing plays for this long, which delays the track by exactly that much.
+            writeU32(out, emptyTicks)
+            writeU32(out, 0xffffffffL)     // media_time -1: an empty edit, not a place in the media
+            writeU32(out, 0x00010000)
+        }
         writeU32(out, duration)
         writeU32(out, mediaTime and 0xffffffffL)
         writeU32(out, 0x00010000)      // media_rate 1.0
@@ -650,9 +690,12 @@ object Mp4Remux {
             val mvVer = mvhdRaw[mvhd.header].toInt()
             val movieScale = if (mvVer == 1) u32(mvhdRaw, mvhd.header + 20) else u32(mvhdRaw, mvhd.header + 12)
             val endUs = maxOf(v.endUs, a.endUs)
+            // The movie starts where the earlier of the two tracks starts; the later one is held back by the
+            // difference. Rebuilding both timelines from zero threw that difference away.
+            val movieStartUs = minOf(v.startUs, a.startUs)
             // Two tracks, two numbers: the video keeps 1, the audio gets 2, and the movie says 3 is free next.
-            val vTrak = rebuildTrak(v, 1, movieScale)
-            val aTrak = rebuildTrak(a, 2, movieScale)
+            val vTrak = rebuildTrak(v, 1, movieScale, v.startUs - movieStartUs)
+            val aTrak = rebuildTrak(a, 2, movieScale, a.startUs - movieStartUs)
             val mvhdBytes = patchDuration(v.raf, mvhd, if (movieScale > 0) endUs * movieScale / 1_000_000L else 0L)
             patchNextTrackId(mvhdBytes, mvhd.header, mvVer, 3)
             val moovBody = mvhdBytes + vTrak + aTrak
@@ -719,8 +762,8 @@ object Mp4Remux {
                 }
                 at += p.len
             }
-            val vTrak2 = rebuildTrak(v, 1, movieScale)
-            val aTrak2 = rebuildTrak(a, 2, movieScale)
+            val vTrak2 = rebuildTrak(v, 1, movieScale, v.startUs - movieStartUs)
+            val aTrak2 = rebuildTrak(a, 2, movieScale, a.startUs - movieStartUs)
             val moov = box("moov", mvhdBytes + vTrak2 + aTrak2)
             if (moov.size.toLong() != moovSize) throw Fail("movie index changed size between passes")
 
@@ -737,7 +780,7 @@ object Mp4Remux {
                 for (p in pieces) copyRange(p.inp, p.src, p.len, o)
                 o.fd.sync()
             }
-            val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length())
+            val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length(), v.startUs, a.startUs)
             // The output must be about the size of its parts: a table rewrite cannot shrink the media.
             val inBytes = video.length() + audio.length()
             // One percent, or 64 KB on a small file: the merge drops each input's edit lists and metadata, which is a

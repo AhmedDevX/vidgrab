@@ -1949,7 +1949,10 @@ class DownloadService : Service() {
                         ok = true
                         DlTiming.mark(job, "fastdl remux ms=" + (System.currentTimeMillis() - remuxAt) +
                             " v=" + r.vSamples + " samples to " + (r.vEndUs / 1000) + "ms a=" + r.aSamples +
-                            " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes)
+                            " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes +
+                            // Where each stream says it starts: equal numbers mean they began together, a difference
+                            // is the offset the merge now writes as an empty edit instead of dropping.
+                            " startV=" + (r.vStartUs / 1000) + "ms startA=" + (r.aStartUs / 1000) + "ms")
                     }
                 }
             } catch (e: Throwable) {
