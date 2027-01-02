@@ -133,15 +133,18 @@ class Mp4RemuxSyncTest {
         }
     }
 
-    private fun merge(video: File, audio: File, name: String): File {
+    private var lastMerged: File? = null
+
+    private fun merge(video: File, audio: File, name: String): Mp4Remux.Result {
         val out = File.createTempFile("merged-", ".mp4")
         out.deleteOnExit()
-        Mp4Remux.merge(video, audio, out)
+        val r = Mp4Remux.merge(video, audio, out)
+        lastMerged = out
         // Kept where the CI job can pick it up, so the file the merge really writes can be opened by a real player
         // and measured, not only read back by this test's own box reader.
         val keep = File("build/test-sync").apply { mkdirs() }
         out.copyTo(File(keep, name), overwrite = true)
-        return out
+        return r
     }
 
     @Test
@@ -154,7 +157,12 @@ class Mp4RemuxSyncTest {
         }
         // One second of the audio's own media time, stated the way a DASH fragment states it.
         shiftFirstTfdt(audio, audioScale)
-        val merged = merge(video, audio, "audio-late-by-1s.mp4")
+        val r = merge(video, audio, "audio-late-by-1s.mp4")
+        val merged = lastMerged!!
+        // The number the merge itself worked out for each stream's start, before any edit list is written: the audio
+        // one comes from the tfdt this test moved, so a zero here means the fragment's start was never read.
+        assertTrue("the audio's start must come from its tfdt, was " + r.aStartUs + "us", r.aStartUs in 990_000L..1_010_000L)
+        assertTrue("the video starts at the top, was " + r.vStartUs + "us", r.vStartUs < 40_000L)
         val vEdits = edits(merged, "vide")
         val aEdits = edits(merged, "soun")
         // The video starts the movie, so it has no empty edit in front.
@@ -173,7 +181,8 @@ class Mp4RemuxSyncTest {
 
     @Test
     fun streamsThatStartTogetherGetNoEmptyEdit() {
-        val merged = merge(fixture("fx_v_frag.mp4"), fixture("fx_a_frag.m4a"), "streams-aligned.mp4")
+        merge(fixture("fx_v_frag.mp4"), fixture("fx_a_frag.m4a"), "streams-aligned.mp4")
+        val merged = lastMerged!!
         assertTrue("no empty edit on the video: " + edits(merged, "vide").map { it.mediaTime },
             edits(merged, "vide").none { it.mediaTime < 0 })
         assertTrue("no empty edit on the audio: " + edits(merged, "soun").map { it.mediaTime },

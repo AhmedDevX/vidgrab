@@ -425,8 +425,12 @@ object Mp4Remux {
             // file states "hold this track back", instead of starting it early and playing the whole file out of sync.
             val emptyTicks = if (movieScale > 0) delayUs * movieScale / 1_000_000L else 0L
             if (emptyTicks > 0L || mediaTime > 0L) {
-                val dur = if (movieScale > 0) inp.endUs * movieScale / 1_000_000L else 0L
-                replace["edts"] = box("edts", box("elst", elstBox(maxOf(0L, dur - emptyTicks), mediaTime, emptyTicks)))
+                // The play segment states the media that is actually there from mediaTime on, in movie ticks; the
+                // empty edit in front of it is the delay. Stating the whole media length there instead would make the
+                // track claim a few frames it does not have.
+                val mediaStartUs = if (inp.timescale > 0) mediaTime * 1_000_000L / inp.timescale else 0L
+                val playTicks = if (movieScale > 0) maxOf(0L, inp.endUs - mediaStartUs) * movieScale / 1_000_000L else 0L
+                replace["edts"] = box("edts", box("elst", elstBox(playTicks, mediaTime, emptyTicks)))
             } else {
                 // No edit is the same statement as "start at the media's first sample": an empty edit would hold the
                 // track back by a gap instead, which is the one thing that must never be carried over.
@@ -444,7 +448,8 @@ object Mp4Remux {
             if (ver == 1 && durAt + 8 <= b.size) put64(b, durAt, dur) else if (durAt + 4 <= b.size) put32(b, durAt, dur)
             replace["tkhd"] = b
         }
-        return rebuild(inp.raf, inp.trak, replace, drop)
+        // tkhd | edts | mdia: the edit list goes where every player looks for it, whether or not the input had one.
+        return rebuild(inp.raf, inp.trak, replace, drop, "edts", "tkhd", replace["edts"])
     }
 
     /** The media time the track's first edit starts at, or null when it has no edit list. A negative value is an empty
@@ -481,11 +486,18 @@ object Mp4Remux {
     }
 
     /** Copy [box] with some of its children replaced; children not named are copied byte for byte, and children named
-     *  in [drop] are left out. */
+     *  in [drop] are left out. A child the input does not have can be added with [insert], which goes in right after
+     *  the child of type [insertAfter]. */
     private fun rebuild(raf: RandomAccessFile, box: Box, replace: Map<String, ByteArray>,
-                        drop: Set<String> = emptySet()): ByteArray {
+                        drop: Set<String> = emptySet(),
+                        insertType: String? = null, insertAfter: String? = null, insert: ByteArray? = null): ByteArray {
         val kids = boxes(raf, box.bodyStart, box.end).filter { it.type !in drop }
-        var size = box.header.toLong()
+        // A box the input does not carry at all cannot be replaced into place - replace only swaps children that are
+        // already there - so it has to be added, right after the child named here. This is what made the new edit list
+        // come out of a fragmented input that has no edts of its own as no edit list at all.
+        val insertBytes: ByteArray? = if (insert != null && insertType != null && insertAfter != null &&
+            kids.any { it.type == insertAfter } && kids.none { it.type == insertType }) insert else null
+        var size = box.header.toLong() + (insertBytes?.size?.toLong() ?: 0L)
         for (k in kids) size += if (replace.containsKey(k.type)) replace[k.type]!!.size.toLong() else k.size
         if (size > Int.MAX_VALUE) throw Fail("box too large")
         val out = ByteArray(size.toInt())
@@ -495,10 +507,16 @@ object Mp4Remux {
         System.arraycopy(head, 0, out, 0, box.header)
         put32(out, 0, size)
         at = box.header
+        var added = false
         for (k in kids) {
             val bytes = replace[k.type] ?: readAt(raf, k.start, k.size.toInt())
             System.arraycopy(bytes, 0, out, at, bytes.size)
             at += bytes.size
+            if (insertBytes != null && !added && k.type == insertAfter) {
+                System.arraycopy(insertBytes, 0, out, at, insertBytes.size)
+                at += insertBytes.size
+                added = true
+            }
         }
         return out
     }
