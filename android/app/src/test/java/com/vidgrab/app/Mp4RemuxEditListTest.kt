@@ -170,17 +170,23 @@ class Mp4RemuxEditListTest {
     }
 
     @Test
-    fun anEmptyEditFromTheInputNeverSurvives() {
-        // media_time -1 is a gap in front of the media: copied into the result it holds the picture back by that
-        // amount, which is a late picture on a phone and a stutter while the player catches up.
+    fun anEmptyEditFromTheInputIsKept() {
+        // media_time -1 is a gap in front of the media: the stream is asking to be held back by that much, which is how
+        // a muxer states an offset. This test used to demand the opposite - that the gap never survive - and that rule
+        // was the bug: dropped, the whole track moves earlier by the gap and the other stream sits behind it for the
+        // rest of the file. That is what every download did, and it looked like the picture lagging the sound.
         val v = withEditList(fixture("fx_v_frag.mp4"), 3000L, -1L)
         val a = fixture("fx_a_frag.m4a")
         val out = File.createTempFile("merge-", ".mp4")
         try {
-            Mp4Remux.merge(v, a, out)
+            val r = Mp4Remux.merge(v, a, out)
+            assertEquals("the merge must report the hold it applied", 3_000_000L, r.vHoldUs)
             val edits = edits(out)
-            assertTrue("an empty edit must never be copied: $edits", edits.none { it.second.second < 0 })
-            assertTrue("the picture track may not be held back: $edits", edits.none { it.first == "vide" && it.second.first == 3000L })
+            val picture = edits.filter { it.first == "vide" }
+            assertEquals("the picture must carry the delay it asked for: $edits", 2, picture.size)
+            assertEquals("the empty edit holds it back by the stated 3000 ms of movie time", 3000L, picture[0].second.first)
+            assertEquals(-1L, picture[0].second.second)
+            assertTrue("the sound must not be held back: $edits", edits.none { it.first == "soun" })
         } finally {
             out.delete()
         }
