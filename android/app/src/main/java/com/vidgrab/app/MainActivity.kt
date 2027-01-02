@@ -559,14 +559,13 @@ class MainActivity : AppCompatActivity() {
         (findViewById<View>(R.id.pageSettings) as? PullScroll)?.onPull = {
             runOnUiThread {
                 try {
-                    findViewById<TextView>(R.id.versionPill).text =
-                        "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+                    showVersionPill()
                     toast(getString(R.string.lib_refreshed))
                 } catch (_: Throwable) { }
             }
         }
         findViewById<TextView>(R.id.versionPill).apply {
-            text = "v" + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" })
+            showVersionPill()
             // The pill's gradient is a drawable, so the sky theme gets its own copy of the same shape.
             if (Ui.sky(this@MainActivity)) {
                 setBackgroundResource(R.drawable.btn_gradient_sky)
@@ -672,7 +671,16 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         try { PrayerWidget.refreshLocation(this); PrayerWidget.refreshAll(this) } catch (_: Throwable) {}
+        // Read the build again every time the app comes forward. The pill used to be filled once in onCreate, so a
+        // value captured before an in-place update could outlive it and show a build that is no longer installed.
+        try { showVersionPill() } catch (_: Throwable) {}
         AppLock.onStart(this)
+    }
+
+    /** The build this phone actually has, name and versionCode, read from PackageManager: one place, so the pill can
+     *  never disagree with the log footer or with what the phone installed. */
+    private fun showVersionPill() {
+        findViewById<TextView>(R.id.versionPill)?.text = "v" + CrashLog.appVersion(this)
     }
 
     override fun onStop() {
