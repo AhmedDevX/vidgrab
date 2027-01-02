@@ -2,7 +2,9 @@ package com.vidgrab.app
 
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Which release the app offers itself. A phone on a -test build is the case that matters: /releases/latest skips
@@ -35,5 +37,28 @@ class UpdaterReleaseTest {
     @Test
     fun anEmptyListOffersNothing() {
         assertNull(Updater.newestOf(list()))
+    }
+
+    // His phone, 1.6.66-test installed, 1.6.67-test published: the comparison with the real strings.
+    @Test
+    fun theRealVersionStringsCompareTheRightWay() {
+        assertTrue(Updater.isNewer("v1.6.67-test", "1.6.66-test"))
+        assertFalse(Updater.isNewer("v1.6.66-test", "1.6.66-test"))
+        assertTrue(Updater.isNewer("v1.6.67-test", "v1.6.66-test"))
+    }
+
+    /** What shipped and why it said "you are on the latest": 1.6.67-test was created on a commit three weeks older
+     *  than the releases above it, so the date-ordered page did not hold it and the app never saw it. */
+    @Test
+    fun aReleaseBelowThePageIsStillFoundThroughLatest() {
+        val page = "[" + (60 downTo 47).joinToString(",") { rel("v1.6.$it-test") } + "]"
+        assertNull("the page alone must not hold it: the bug this guards", Updater.newestOf(page, null)
+            ?.optString("tag_name")?.takeIf { it == "v1.6.67-test" })
+        assertEquals("v1.6.67-test", Updater.newestOf(page, rel("v1.6.67-test"))?.optString("tag_name"))
+    }
+
+    @Test
+    fun anUnreadableLatestStillLeavesTheList() {
+        assertEquals("v1.6.60-test", Updater.newestOf("[" + rel("v1.6.60-test") + "]", null)?.optString("tag_name"))
     }
 }

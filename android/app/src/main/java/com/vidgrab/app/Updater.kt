@@ -34,7 +34,7 @@ object Updater {
     /** The release list, used instead of [API] when the installed build is itself a -test build. /releases/latest
      *  skips prereleases, and every build he installs is a prerelease, so that endpoint could never see the update
      *  he is being told about: the in-app update never offered one, and the small delta was never reached. */
-    private const val API_LIST = "https://api.github.com/repos/AhmedDevX/vidgrab/releases?per_page=20"
+    private const val API_LIST = "https://api.github.com/repos/AhmedDevX/vidgrab/releases?per_page=100"
     private var checked = false
 
     class Release(val tag: String, val pageUrl: String, val apkUrl: String?, val apkSize: Long,
@@ -106,6 +106,35 @@ object Updater {
         return best
     }
 
+    /** The best release out of the list page and the one GitHub marks latest. The list is ordered by the date each
+     *  release was created, which for a release cut from an older commit is that commit's date: 1.6.67-test was tagged
+     *  on a commit three weeks old and landed 57 rows down, so a phone reading the first page never saw it and said
+     *  "you are on the latest". Asking /releases/latest as well makes the newest release a candidate whatever row it
+     *  sits on, and the list still covers the -test builds that endpoint skips while they are prereleases. */
+    fun newestOf(listBody: String, latestBody: String?): JSONObject? {
+        val all = JSONArray()
+        runCatching { JSONArray(listBody) }.getOrNull()?.let { a ->
+            for (i in 0 until a.length()) a.optJSONObject(i)?.let { all.put(it) }
+        }
+        if (latestBody != null) runCatching { JSONObject(latestBody) }.getOrNull()
+            ?.let { if (it.optString("tag_name").isNotEmpty()) all.put(it) }
+        return newestOf(all)
+    }
+
+    private fun get(url: String, timeoutMs: Int): String {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = timeoutMs; readTimeout = timeoutMs
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "VidGrab-app")
+        }
+        try {
+            if (c.responseCode != 200) throw java.io.IOException("HTTP " + c.responseCode)
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
     /** [current] decides which endpoint is asked: a -test build looks at the release list, anything else keeps to
      *  /releases/latest so a test build is never offered to a normal install. */
     private fun fetchLatest(current: String): Fetch = try {
@@ -120,7 +149,10 @@ object Updater {
         else if (code != 200) Fetch(null, ERR_OTHER) else {
             val body = c.inputStream.bufferedReader().use { it.readText() }
             if (testBuild) {
-                val o = newestOf(JSONArray(body))
+                // The list alone is not enough: a release can sit below the page. If /releases/latest cannot be read,
+                // the list is still used on its own rather than failing the whole check.
+                val latest = runCatching { get(API, 8000) }.getOrNull()
+                val o = newestOf(body, latest)
                 if (o == null) Fetch(null, ERR_OTHER) else Fetch(releaseOf(o), ERR_NONE)
             } else Fetch(releaseOf(JSONObject(body)), ERR_NONE)
         }
