@@ -2742,41 +2742,71 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         return if (black >= white) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
     }
 
-    private fun rowArt(uri: android.net.Uri, name: String, audio: Boolean, w: Int, h: Int): android.graphics.Bitmap? {
+    private fun rowArt(uri: android.net.Uri, name: String, audio: Boolean, w: Int, h: Int,
+                       path: String? = null): android.graphics.Bitmap? {
+        // Why each attempt failed is carried along and written into the log with the name: "no picture" on its own
+        // cannot be acted on, and the next log has to say whether it was a refusal, a missing thumbnail or a bad file.
+        val why = StringBuilder()
         fun once(): android.graphics.Bitmap? = try {
             if (audio) Covers.loadCover(context, uri, name, w)
             else context.contentResolver.loadThumbnail(uri, android.util.Size(w, h), null)
-        } catch (_: Exception) { null }
+        } catch (e: Throwable) {
+            why.append(" thumbnailer:").append(e.javaClass.simpleName).append(':').append(e.message)
+            null
+        }
         var bmp = once()
         if (bmp == null) {
             try { Thread.sleep(1500) } catch (_: InterruptedException) {}
             if (audio) Covers.forget(name)
             bmp = once()
         }
-        if (bmp == null && !audio) bmp = frameFrom(uri)
+        if (bmp == null && !audio) bmp = frameFrom(uri, path, why)
         if (bmp == null) {
-            android.util.Log.w("WAGHA", "no picture for " + name + " (" + uri + ")")
+            val line = "no picture for " + name + " (" + uri + ")" + if (why.isEmpty()) "" else " -" + why
+            android.util.Log.w("WAGHA", line)
             // The same line goes into the app's own log, because that is the log he sends. Three notes per session is
             // enough to name the files without burying the rest of the log under one line per row.
             if (artMisses < 3) {
                 artMisses++
-                try { CrashLog.note(context, "no picture for " + name + " (" + uri + ")") } catch (_: Throwable) {}
+                try { CrashLog.note(context, line) } catch (_: Throwable) {}
             }
         }
         return bmp
     }
 
-    /** One frame out of the file itself: the last way to draw a row whose thumbnail the platform refuses. */
-    private fun frameFrom(uri: android.net.Uri): android.graphics.Bitmap? {
-        val r = android.media.MediaMetadataRetriever()
-        return try {
-            r.setDataSource(context, uri)
-            r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try { r.release() } catch (_: Throwable) {}
+    /** One frame out of the file itself, the last way to draw a row whose thumbnail the platform refuses.
+     *
+     *  Three ways in, because on Android 13 and newer the app's downloads are listed through the MediaStore
+     *  "downloads" collection (content://media/external/downloads/<id>), and that collection is not one of the
+     *  media types READ_MEDIA_VIDEO covers. The thumbnailer can refuse it and setDataSource(Context, Uri) can refuse
+     *  it as well, while the same bytes open perfectly through a plain file descriptor. So: the real path when the
+     *  app can reach it, then the uri through its descriptor, then the plain call as the last resort. */
+    private fun frameFrom(uri: android.net.Uri, path: String? = null, why: StringBuilder? = null): android.graphics.Bitmap? {
+        fun frame(set: (android.media.MediaMetadataRetriever) -> Unit): android.graphics.Bitmap? {
+            val r = android.media.MediaMetadataRetriever()
+            return try {
+                set(r)
+                r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (e: Throwable) {
+                why?.append(" ").append(if (path != null) "path/fd:" else "fd:").append(e.javaClass.simpleName).append(':').append(e.message)
+                null
+            } finally {
+                try { r.release() } catch (_: Throwable) {}
+            }
         }
+        if (!path.isNullOrBlank()) {
+            val byPath = frame { it.setDataSource(path) }
+            if (byPath != null) return byPath
+        }
+        try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val byFd = frame { it.setDataSource(pfd.fileDescriptor) }
+                if (byFd != null) return byFd
+            }
+        } catch (e: Throwable) {
+            why?.append(" open:").append(e.javaClass.simpleName).append(':').append(e.message)
+        }
+        return frame { it.setDataSource(context, uri) }
     }
     private val metaCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** What the file itself says its length is, per file. The media index is a hint; this is the file. */
@@ -2825,7 +2855,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val key = item.uri.toString() + "|" + item.size
         val cached = thumbCache.get(key)
         if (cached != null) img.setImageBitmap(cached) else artPool.execute {
-            val bmp = rowArt(item.uri, item.name, false, 360, 202)
+            val bmp = rowArt(item.uri, item.name, false, 360, 202, item.path)
             if (bmp != null) { thumbCache.put(key, bmp); ui.post { img.setImageBitmap(bmp) } }
         }
         val tick = ImageView(context).apply {
@@ -3062,7 +3092,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             // frame out of the file itself. This branch kept the single plain call, which is why the one row he looks at
             // - a video on the Downloads page - stayed an empty square while the grid and the songs were fixed.
             loadArt(tile) {
-                val bmp = rowArt(item.uri, item.name, false, 240, 240)
+                val bmp = rowArt(item.uri, item.name, false, 240, 240, item.path)
                 if (bmp != null) ui.post {
                     tile.removeAllViews()
                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
@@ -3091,7 +3121,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             disc.addView(inner, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
             tile.addView(disc, FrameLayout.LayoutParams(px(74), px(74), Gravity.CENTER))
             loadArt(tile) {
-                val bmp = rowArt(item.uri, item.name, true, 200, 200)
+                val bmp = rowArt(item.uri, item.name, true, 200, 200, item.path)
                 if (bmp != null) ui.post {
                     inner.removeAllViews()
                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
@@ -3214,7 +3244,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             tile.addView(inner, FrameLayout.LayoutParams(px(38), px(38), Gravity.CENTER))
             loadArt(tile) {
-                val bmp = rowArt(item.uri, item.name, true, 160, 160)
+                val bmp = rowArt(item.uri, item.name, true, 160, 160, item.path)
                 if (bmp != null) ui.post {
                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))
