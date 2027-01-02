@@ -834,6 +834,10 @@ class DownloadService : Service() {
             var noChunk = false
             job.detail = getString(R.string.dl_detail_reading)
             if (job.path.isEmpty()) job.path = "ytdlp"
+            // Which engine, which clients and which silence budget this run uses: the first thing to look at in a
+            // log, and the thing neither of his 1.6.64 logs said.
+            DlTiming.mark(job, "engine yt-dlp=" + Engine.version(this) + " ready=" + Engine.ready +
+                " clients=" + Engine.FALLBACK_CLIENTS.joinToString(",") + " silenceMs=" + ATTEMPT_SILENCE_MS)
             publish()
             fun runWithFormatFallback() {
                 // Facebook reels, fb.watch and share/r links are served by one progressive stream, and a YouTube-shaped
@@ -849,9 +853,22 @@ class DownloadService : Service() {
                     else -> listOf(format, null, "best*")
                 }
                 var last: Exception? = null
+                // One budget for the whole ladder, across selectors. A refusal that repeats on every client is
+                // YouTube's answer, and paying for a seventh extraction to hear it again is what made a failure take
+                // 199 seconds on his phone.
+                val ladderStart = android.os.SystemClock.elapsedRealtime()
+                var lastError = ""
                 for (sel in selectors) {
                     var formatMissing = false
                     while (true) {
+                        // YouTube only: another site's slow attempt says nothing about the next one, and its ladder
+                        // is left as long as it was. On YouTube every client answers or refuses on its own.
+                        if (fastEligible(url) && attempts > 0 &&
+                            android.os.SystemClock.elapsedRealtime() - ladderStart > LADDER_BUDGET_MS) {
+                            DlTiming.mark(job, "client ladder out of time after " + attempts + " attempts; last error: " + lastError)
+                            throw IllegalStateException("every client refused (" +
+                                triedClients.joinToString(",") + "): " + lastError)
+                        }
                         val req = YoutubeDLRequest(url)
                         Engine.jsRuntimeOption(this)?.let { req.addOption(it.first, it.second) }
                         req.addOption("--no-playlist")
@@ -959,6 +976,10 @@ class DownloadService : Service() {
                                 continue
                             }
                             attempts++
+                            // The reason for each attempt, in the timeline. Without it a 200 second failure said
+                            // nothing about why it failed, and two logs of the same wall could not be told apart.
+                            lastError = (e.message ?: e.toString()).lineSequence().firstOrNull()?.take(180) ?: ""
+                            DlTiming.mark(job, "attempt " + attempts + " failed: " + lastError)
                             val room = attempts <= 9
                             if (gotFormat.get()) {
                                 // A usable format was already chosen and the bytes had started: another extraction cannot
@@ -1139,6 +1160,9 @@ class DownloadService : Service() {
                     // The site just refused these requests. Give the next attempt (yt-dlp, with its own fresh link) a
                     // moment instead of asking again in the same instant, which is what turns a limit into a failure.
                     val m = t.message ?: ""
+                    // A refused link is this client's answer, not a bad moment: remember it so the next download
+                    // starts from a client whose links are not refused.
+                    if (m.contains("403")) try { YtFast.markRefused(YtFast.cached(url)?.client) } catch (_: Throwable) {}
                     val waitMs = when {
                         m.contains("429") -> 4000L
                         m.contains("403") -> 1500L
@@ -1308,8 +1332,15 @@ class DownloadService : Service() {
     /** Which streams a quality choice means in the fast read: the itags when the selector names them, else the
      *  best video up to the selector's height limit, with the best audio. Null when nothing fits. */
     /** How long one yt-dlp attempt may print nothing before it is killed. The JS challenge is the thing that sits
-     *  silent: 167 s on his 1.6.44 log, while a working extraction prints every second or two. */
-    private val ATTEMPT_SILENCE_MS = 45_000L
+     *  silent: 167 s on his 1.6.44 log, and 45 s on 1.6.64 before the watchdog cut it, while a working extraction
+     *  prints every second or two. Fifteen seconds is still many times a working extraction's silence, and it keeps
+     *  one dead client from spending a minute of the run. */
+    private val ATTEMPT_SILENCE_MS = 15_000L
+
+    /** The whole client ladder may not run longer than this. Every client answers or refuses on its own, and when all
+     *  of them refuse, another attempt cannot change the answer: his 1.6.64 log spent 199 s finding that out. Past
+     *  this the run ends with the last real error and the failure message says every client was refused. */
+    private val LADDER_BUDGET_MS = 45_000L
 
     /** The fast downloader reads its streams from YouTube's player answer, so it only ever runs on a YouTube link.
      *  A link from anywhere else (Pinterest, Instagram, X, Facebook) goes to yt-dlp from the first byte: those sites
@@ -2256,6 +2287,7 @@ class DownloadService : Service() {
     private fun failReason(phase: Int, msg: String): Int {
         val l = msg.lowercase()
         return when {
+            l.startsWith("every client refused") -> R.string.fail_r_all_refused
             "no video track" in l -> R.string.fail_r_novideo
             "no space left" in l || "enospc" in l -> R.string.fail_r_space
             phase == 2 || "ffmpeg" in l || "postprocess" in l || "merger" in l -> R.string.fail_r_merge

@@ -31,13 +31,22 @@ object Engine {
 
     val FAST_CLIENT_OPTION = "--extractor-args" to "youtube:player_client=$CHALLENGE_FREE_CLIENT"
 
-    /** Player clients tried, in order, when the default one is refused (an HTTP 403 on the stream links): the
-     *  default client's links are bound to it, so asking again with another client is the only way to get links
-     *  that work. Which of them works today is a hypothesis: YouTube changes this often. */
-    /** The clients that answer without solving a JS challenge first are tried before the ones that do: on his phone
-     *  "tv" spent 55 seconds and "mweb" 78 seconds inside quickjs before they were abandoned, and the download had
-     *  already been waiting a minute by then. Order only; which client works still changes with YouTube. */
-    val FALLBACK_CLIENTS = listOf("ios", "web", "tv", "mweb")
+    /** Player clients tried, in order, when a stream is refused (an HTTP 403 on the media link).
+     *
+     *  The order is not a guess. yt-dlp 2026.12.12's own client table (extractor/youtube/_base.py) says what each
+     *  client costs, and two things cost seconds: the JavaScript challenge (REQUIRE_JS_PLAYER) and the GVS PO token
+     *  a client's media links now demand (GVS_PO_TOKEN_POLICY, HTTPS "required").
+     *
+     *  - visionos, ios_producer: no JS challenge and no PO token requirement in that table, so their links are the
+     *    only ones this app can play without minting a token. Tried first.
+     *  - ios, web: every HTTPS format needs a PO token, so yt-dlp drops those formats and the attempt ends in a few
+     *    seconds (his 1.6.64 log: ios 3.3 s, web 5.6 s). Cheap to rule out.
+     *  - tv: no PO token requirement, but its extraction solves the JS challenge first, which took 45 s and 78 s on
+     *    his phone, so it goes last, inside the run's own time budget.
+     *  - mweb is gone: it needs both a PO token and the JS challenge, so it could only ever cost time.
+     *
+     *  Which client works still changes with YouTube. This only fixes the order and the price of being wrong. */
+    val FALLBACK_CLIENTS = listOf("visionos", "ios_producer", "ios", "web", "tv")
 
     /** True when a run failed because a name could not be looked up inside the bundled Python runtime:
      *  "[Errno 7] No address associated with hostname", "[Errno -2] Name or service not known",

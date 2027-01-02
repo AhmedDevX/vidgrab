@@ -75,6 +75,20 @@ object YtFast {
     /** Name of the client that last answered with a stream list, tried first on the next read. */
     @Volatile private var lastGood: String? = null
 
+    /** Clients whose media links this network has refused (HTTP 403) during a download. A client can answer the read
+     *  and still hand out links that are refused: that is what 1.6.64 did on every download of the day, and it is why
+     *  the read kept landing on the same client. Skipping them lets the next read reach one whose links do work. Held
+     *  for the life of the process, so a restart starts clean. */
+    private val refusedClients = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** A download got HTTP 403 from this client's links: do not choose it again in this session. */
+    fun markRefused(client: String?) {
+        val name = client?.substringBefore('/') ?: return
+        if (name.isEmpty()) return
+        refusedClients.add(name)
+        if (lastGood == name) lastGood = null
+    }
+
     private fun ctx(name: String, ver: String, vararg extra: Pair<String, Any>): JSONObject {
         val o = JSONObject().put("clientName", name).put("clientVersion", ver).put("hl", "en")
         for ((k, v) in extra) o.put(k, v)
@@ -83,13 +97,22 @@ object YtFast {
 
     /** Tried in order. The first one that returns playable formats wins; a client that answers "sign in" is retried
      *  once with a visitor id, then the next one is asked. Which client works changes over time, so the list is long
-     *  and every entry is cheap to try (one request, a short timeout). */
+     *  and every entry is cheap to try (one request, a short timeout).
+     *
+     *  The two token-free clients come first. yt-dlp 2026.12.12's client table (extractor/youtube/_base.py) gives
+     *  visionos and ios_producer no GVS PO token requirement on their media links; every other client here requires
+     *  one, and a URL without it is answered with 403 however alive the read looked. The read still walks the rest
+     *  when those two refuse, and its one byte probe drops a client whose stream does not answer. */
     private val clients: List<Client> by lazy {
         listOf(
             Client("visionos", "101", "1.02",
                 ctx("VISIONOS", "1.02", "deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1",
                     "osName" to "visionOS", "osVersion" to "26.5.23O471"),
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"),
+            Client("ios_producer", "92", "0.147.945",
+                ctx("IOS_PRODUCER", "0.147.945", "deviceMake" to "Apple", "deviceModel" to "iPhone16,2",
+                    "osName" to "iPhone", "osVersion" to "18.3.2.22D82"),
+                "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"),
             Client("android_vr", "28", "1.60.19",
                 ctx("ANDROID_VR", "1.60.19", "deviceMake" to "Oculus", "deviceModel" to "Quest 3",
                     "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32),
@@ -268,7 +291,10 @@ object YtFast {
         // The client that answered last time goes first. A phone network can refuse the first few clients outright
         // (each refusal costs a full round trip), so remembering the winner turns a slow read into a fast one.
         val good = lastGood
-        val order = if (good == null) clients else clients.sortedBy { if (it.name == good) 0 else 1 }
+        // A client whose links this session already had refused is passed over; when every one of them has been
+        // refused the full list is used again, because YouTube's answer changes and a read is better than none.
+        val usable = clients.filter { !refusedClients.contains(it.name) }.ifEmpty { clients }
+        val order = if (good == null) usable else usable.sortedBy { if (it.name == good) 0 else 1 }
         val started = System.currentTimeMillis()
         for ((n, c) in order.withIndex()) {
             // The remembered client gets one quick try. After that the walk is bounded as a whole: a network that

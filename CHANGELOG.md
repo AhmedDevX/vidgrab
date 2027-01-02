@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A YouTube download that YouTube refuses now ends in about half a minute with a plain reason, instead of 199 seconds. Every player client is asked once, in an order taken from yt-dlp 2026.12.12's own client table, and the whole walk has a 45 second budget: past it the run stops and the message says YouTube refused the file on every client (error 403). The error of each attempt is written to wagha-timing.txt, which neither of his 1.6.64 logs contained.
+- One attempt may print nothing for 15 seconds before it is killed, not 45. A working extraction prints every second or two; the JavaScript challenge that prints nothing for a minute is what spent his time.
+- The clients that need neither a JavaScript challenge nor a GVS PO token go first (visionos, ios_producer). That table marks the HTTPS media links of ios, web, mweb and android_vr as requiring a PO token unless a player PO token is supplied, which is why every range request in his 1.6.64 log answered 403 while the reads themselves worked. mweb is out of the list: it needs both a token and the challenge, so it could only cost time.
+- The app's own player read tries ios_producer as well, next to visionos, so a download can start from a link that needs no token. A client whose links were refused is not chosen again in that session: the read kept landing on android_vr because it answered, even though every one of its links was refused.
+- The timing file now opens with the yt-dlp version, the client list and the silence budget, and closes with the yt-dlp version too.
+
 ## v1.6.61
 
 - The offline translation screen no longer blocks the app. It has a Skip button, the language list scrolls inside the card so the buttons are always on screen, and the answer is recorded on every way out, so the screen comes up on the first launch only and not again after an update.

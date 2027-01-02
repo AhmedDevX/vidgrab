@@ -916,6 +916,7 @@
     <string name="fail_r_format">The chosen quality is not offered for this video.</string>
     <string name="fail_r_unavail">The video is private, removed or not available in your country.</string>
     <string name="fail_r_blocked">The site refused the download (error 403 or 429). Nothing was saved. Try again later, or update yt-dlp; a link that needs a sign-in cannot be downloaded without it.</string>
+    <string name="fail_r_all_refused">YouTube refused the file on every client WAGHA asked with (error 403). Nothing was saved. This is YouTube\'s answer, not a problem with the link: try again later, and use Settings &gt; Update yt-dlp if it keeps failing.</string>
     <string name="fail_r_empty">The download ended but no file was produced.</string>
     <string name="fail_r_unknown">WAGHA could not tell why. Copy the details to see the exact error.</string>
     <string name="fail_kept">What was downloaded is kept: download the same link again and it continues from there.</string>

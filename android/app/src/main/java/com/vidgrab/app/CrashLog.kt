@@ -56,6 +56,8 @@ object CrashLog {
             "\nandroid: " + Build.VERSION.RELEASE + " (sdk " + Build.VERSION.SDK_INT + ")" +
             "\ndevice: " + Build.MANUFACTURER + " " + Build.MODEL +
             "\nabi: " + Build.SUPPORTED_ABIS.joinToString(",") +
+            // The engine's own version, so a log says which yt-dlp produced it instead of leaving it to be guessed.
+            "\nytdlp: " + Engine.version(ctx) +
             "\nwebview: " + web + "\n"
     }
 
