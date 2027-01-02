@@ -2798,6 +2798,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  it as well, while the same bytes open perfectly through a plain file descriptor. So: the real path when the
      *  app can reach it, then the uri through its descriptor, then the plain call as the last resort. */
     private fun frameFrom(uri: android.net.Uri, path: String? = null, why: StringBuilder? = null): android.graphics.Bitmap? {
+        val log = why ?: StringBuilder()
         // Every route says what it did, including the ones that simply returned nothing: a null frame with no exception
         // is what made the last three logs silent about the attempts that ran.
         fun frame(label: String, set: (android.media.MediaMetadataRetriever) -> Unit): android.graphics.Bitmap? {
@@ -2805,10 +2806,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             return try {
                 set(r)
                 val b = r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if (b == null) why?.append(" ").append(label).append(":no-frame")
+                if (b == null) log.append(" ").append(label).append(":no-frame")
                 b
             } catch (e: Throwable) {
-                why?.append(" ").append(label).append(':').append(e.javaClass.simpleName).append(':').append(e.message)
+                log.append(" ").append(label).append(':').append(e.javaClass.simpleName).append(':').append(e.message)
                 null
             } finally {
                 try { r.release() } catch (_: Throwable) {}
@@ -2818,21 +2819,21 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             val byPath = frame("path") { it.setDataSource(path) }
             if (byPath != null) return byPath
         } else {
-            why?.append(" path:absent")
+            log.append(" path:absent")
         }
         try {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
             if (pfd == null) {
-                why?.append(" fd:null")
+                log.append(" fd:null")
             } else {
                 pfd.use { p ->
-                    why?.append(" fdLen=").append(p.statSize)
+                    log.append(" fdLen=").append(p.statSize)
                     val byFd = frame("fd") { it.setDataSource(p.fileDescriptor) }
                     if (byFd != null) return byFd
                 }
             }
         } catch (e: Throwable) {
-            why?.append(" fd:").append(e.javaClass.simpleName).append(':').append(e.message)
+            log.append(" fd:").append(e.javaClass.simpleName).append(':').append(e.message)
         }
         return frame("uri") { it.setDataSource(context, uri) }
     }
@@ -2876,10 +2877,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  nothing, while the bundled ffmpeg decodes both in software. It runs at most one at a time, never while a
      *  download is running (the engine is shared), and every frame it makes is cached, so scrolling cannot re-run it. */
     private fun ffmpegFrame(path: String?, name: String, size: Long, why: StringBuilder? = null): android.graphics.Bitmap? {
-        if (path.isNullOrBlank()) { why?.append(" ffmpeg:no-path"); return null }
+        val log = why ?: StringBuilder()
+        if (path.isNullOrBlank()) { log.append(" ffmpeg:no-path"); return null }
         val src = java.io.File(path)
-        if (!src.isFile) { why?.append(" ffmpeg:not-a-file"); return null }
-        if (!src.canRead()) { why?.append(" ffmpeg:unreadable"); return null }
+        if (!src.isFile) { log.append(" ffmpeg:not-a-file"); return null }
+        if (!src.canRead()) { log.append(" ffmpeg:unreadable"); return null }
         val dir = java.io.File(context.cacheDir, "rowart").apply { mkdirs() }
         val key = Integer.toHexString((name + "|" + size).hashCode()) + "-" + Integer.toHexString(path.hashCode())
         val out = java.io.File(dir, key + ".jpg")
@@ -2887,10 +2889,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             android.graphics.BitmapFactory.decodeFile(out.absolutePath)?.let { return it }
         }
         // The engine belongs to the downloads first: nothing here may start while a job is running.
-        if (ProgressBus.items.value.any { !it.queued && !it.paused }) { why?.append(" ffmpeg:busy-download"); return null }
+        if (ProgressBus.items.value.any { !it.queued && !it.paused }) { log.append(" ffmpeg:busy-download"); return null }
         Engine.ensureInit(context)
         val bin = ffmpegBinary()
-        if (bin == null) { why?.append(" ffmpeg:no-binary"); return null }
+        if (bin == null) { log.append(" ffmpeg:no-binary"); return null }
         synchronized(frameLock) {
             if (out.length() > 0) return android.graphics.BitmapFactory.decodeFile(out.absolutePath)
             val p = try {
@@ -2905,13 +2907,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 val said = p.inputStream.bufferedReader().readText()
                 if (!p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) {
                     p.destroyForcibly()
-                    why?.append(" ffmpeg:timeout")
+                    log.append(" ffmpeg:timeout")
                     null
                 } else if (out.length() > 0) {
                     android.graphics.BitmapFactory.decodeFile(out.absolutePath)
                 } else {
                     // Its own words, shortened: this is the line that names the real problem when there is one.
-                    why?.append(" ffmpeg:exit=").append(p.exitValue()).append(':').append(said.take(160))
+                    log.append(" ffmpeg:exit=").append(p.exitValue()).append(':').append(said.take(160))
                     null
                 }
             } finally {
