@@ -1734,8 +1734,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         if (songs.isEmpty()) { Toast.makeText(context, R.string.export_pick_hint, Toast.LENGTH_SHORT).show(); return }
         val u = songs.map { it.uri.toString() }; val n = songs.map { it.name }
         if (PlaybackBridge.player != null && PlaybackBridge.kind == FileKind.AUDIO.name && PlaybackBridge.queueUris.isNotEmpty()) {
-            val added = PlaybackBridge.addToQueue(u, n)
-            Toast.makeText(context, if (added > 0) context.getString(R.string.queue_added, added) else context.getString(R.string.queue_already), Toast.LENGTH_SHORT).show()
+            // A song the queue already holds is put in again as a second copy, right after the one playing now, so it
+            // plays next instead of staying wherever the shuffle left it. The toast says so instead of "already there".
+            val r = PlaybackBridge.addToQueue(u, n)
+            val msg = when {
+                r.added <= 0 -> context.getString(R.string.queue_already)
+                r.copies > 0 -> context.getString(R.string.queue_added_copy, r.added)
+                else -> context.getString(R.string.queue_added, r.added)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             return
         }
         // Nothing is playing: start these songs as the queue.

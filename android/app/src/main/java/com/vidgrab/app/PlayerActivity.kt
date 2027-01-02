@@ -2038,6 +2038,9 @@ class PlayerActivity : AppCompatActivity() {
                 .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { root.removeView(s) }.start()
             return
         }
+        // Songs added from the Library go into the shared queue, not into this screen's copy of it; take the shared one
+        // first so the sheet shows the song he just added (and a drag here cannot write the stale list back over it).
+        adoptBridgeQueue()
         if (queueUris.isEmpty()) { Toast.makeText(this, R.string.queue_none, Toast.LENGTH_LONG).show(); return }
         val r = px(28).toFloat()
         val sheet = LinearLayout(this).apply {

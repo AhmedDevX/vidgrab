@@ -868,6 +868,7 @@
     <string name="queue_add">Add to queue</string>
     <string name="queue_added">%1$d added to the queue</string>
     <string name="queue_already">Already in the queue</string>
+    <string name="queue_added_copy">%1$d added right after the playing song</string>
     <string name="queue_started">Playing %1$d songs</string>
     <string name="wn_1536_5">You can now select songs and tap Add to queue (also in a song\'s menu) to put them after the song that is playing. Add to playlist is in the same selection bar.</string>
     <string name="wn_1536_6">Play modes are now three buttons in the queue: In order, Shuffle and Repeat one. Shuffle only mixes the songs of the current queue, and turning it off puts the queue back in its list order.</string>
