@@ -2788,7 +2788,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 set(r)
                 r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             } catch (e: Throwable) {
-                why?.append(" ").append(if (path != null) "path/fd:" else "fd:").append(e.javaClass.simpleName).append(':').append(e.message)
+                why?.append(" ")
+                why?.append(if (path != null) "path/fd:" else "fd:")
+                why?.append(e.javaClass.simpleName)
+                why?.append(':')
+                why?.append(e.message)
                 null
             } finally {
                 try { r.release() } catch (_: Throwable) {}
@@ -2804,7 +2808,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 if (byFd != null) return byFd
             }
         } catch (e: Throwable) {
-            why?.append(" open:").append(e.javaClass.simpleName).append(':').append(e.message)
+            why?.append(" open:")
+            why?.append(e.javaClass.simpleName)
+            why?.append(':')
+            why?.append(e.message)
         }
         return frame { it.setDataSource(context, uri) }
     }
