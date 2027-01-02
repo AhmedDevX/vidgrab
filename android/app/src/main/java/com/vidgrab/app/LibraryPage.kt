@@ -2750,7 +2750,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
     }
 
     private fun rowArt(uri: android.net.Uri, name: String, audio: Boolean, w: Int, h: Int,
-                       path: String? = null, size: Long = 0L): android.graphics.Bitmap? {
+                       path: String? = null, size: Long = 0L, mime: String? = null): android.graphics.Bitmap? {
         // Why each attempt failed is carried along and written into the log with the name: "no picture" on its own
         // cannot be acted on, and the next log has to say whether it was a refusal, a missing thumbnail or a bad file.
         val why = StringBuilder()
@@ -2768,10 +2768,15 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             bmp = once()
         }
         if (bmp == null && !audio) bmp = frameFrom(uri, path, why)
-        if (bmp == null && !audio) bmp = ffmpegFrame(path, name, size)
+        if (bmp == null && !audio) bmp = ffmpegFrame(path, name, size, why)
         if (bmp == null) {
             val codec = if (audio) null else codecOf(uri, path)
+            val f = if (path.isNullOrBlank()) null else java.io.File(path)
             val line = "no picture for " + name + " (" + uri + ")" +
+                " mime=" + (mime ?: "?") +
+                " size=" + size +
+                " path=" + (path ?: "none") +
+                (if (f != null) " canRead=" + f.canRead() + " realLen=" + f.length() else "") +
                 (if (codec != null) " codec=" + codec else "") +
                 (if (why.isEmpty()) "" else " -" + why)
             android.util.Log.w("WAGHA", line)
@@ -2793,38 +2798,43 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  it as well, while the same bytes open perfectly through a plain file descriptor. So: the real path when the
      *  app can reach it, then the uri through its descriptor, then the plain call as the last resort. */
     private fun frameFrom(uri: android.net.Uri, path: String? = null, why: StringBuilder? = null): android.graphics.Bitmap? {
-        fun frame(set: (android.media.MediaMetadataRetriever) -> Unit): android.graphics.Bitmap? {
+        // Every route says what it did, including the ones that simply returned nothing: a null frame with no exception
+        // is what made the last three logs silent about the attempts that ran.
+        fun frame(label: String, set: (android.media.MediaMetadataRetriever) -> Unit): android.graphics.Bitmap? {
             val r = android.media.MediaMetadataRetriever()
             return try {
                 set(r)
-                r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val b = r.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (b == null) why?.append(" ").append(label).append(":no-frame")
+                b
             } catch (e: Throwable) {
-                why?.append(" ")
-                why?.append(if (path != null) "path/fd:" else "fd:")
-                why?.append(e.javaClass.simpleName)
-                why?.append(':')
-                why?.append(e.message)
+                why?.append(" ").append(label).append(':').append(e.javaClass.simpleName).append(':').append(e.message)
                 null
             } finally {
                 try { r.release() } catch (_: Throwable) {}
             }
         }
         if (!path.isNullOrBlank()) {
-            val byPath = frame { it.setDataSource(path) }
+            val byPath = frame("path") { it.setDataSource(path) }
             if (byPath != null) return byPath
+        } else {
+            why?.append(" path:absent")
         }
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                val byFd = frame { it.setDataSource(pfd.fileDescriptor) }
-                if (byFd != null) return byFd
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            if (pfd == null) {
+                why?.append(" fd:null")
+            } else {
+                pfd.use { p ->
+                    why?.append(" fdLen=").append(p.statSize)
+                    val byFd = frame("fd") { it.setDataSource(p.fileDescriptor) }
+                    if (byFd != null) return byFd
+                }
             }
         } catch (e: Throwable) {
-            why?.append(" open:")
-            why?.append(e.javaClass.simpleName)
-            why?.append(':')
-            why?.append(e.message)
+            why?.append(" fd:").append(e.javaClass.simpleName).append(':').append(e.message)
         }
-        return frame { it.setDataSource(context, uri) }
+        return frame("uri") { it.setDataSource(context, uri) }
     }
     /** The codec the file actually carries, read from the container without decoding anything. The log names it, so a
      *  row with no picture says whether the phone has no decoder for that stream instead of leaving it to guesswork. */
@@ -2865,10 +2875,11 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
      *  video stream, which on YouTube is often VP9 or AV1): ImageDecoder refuses it and MediaMetadataRetriever returns
      *  nothing, while the bundled ffmpeg decodes both in software. It runs at most one at a time, never while a
      *  download is running (the engine is shared), and every frame it makes is cached, so scrolling cannot re-run it. */
-    private fun ffmpegFrame(path: String?, name: String, size: Long): android.graphics.Bitmap? {
-        if (path.isNullOrBlank()) return null
+    private fun ffmpegFrame(path: String?, name: String, size: Long, why: StringBuilder? = null): android.graphics.Bitmap? {
+        if (path.isNullOrBlank()) { why?.append(" ffmpeg:no-path"); return null }
         val src = java.io.File(path)
-        if (!src.isFile || !src.canRead()) return null
+        if (!src.isFile) { why?.append(" ffmpeg:not-a-file"); return null }
+        if (!src.canRead()) { why?.append(" ffmpeg:unreadable"); return null }
         val dir = java.io.File(context.cacheDir, "rowart").apply { mkdirs() }
         val key = Integer.toHexString((name + "|" + size).hashCode()) + "-" + Integer.toHexString(path.hashCode())
         val out = java.io.File(dir, key + ".jpg")
@@ -2876,9 +2887,10 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             android.graphics.BitmapFactory.decodeFile(out.absolutePath)?.let { return it }
         }
         // The engine belongs to the downloads first: nothing here may start while a job is running.
-        if (ProgressBus.items.value.any { !it.queued && !it.paused }) return null
+        if (ProgressBus.items.value.any { !it.queued && !it.paused }) { why?.append(" ffmpeg:busy-download"); return null }
         Engine.ensureInit(context)
-        val bin = ffmpegBinary() ?: return null
+        val bin = ffmpegBinary()
+        if (bin == null) { why?.append(" ffmpeg:no-binary"); return null }
         synchronized(frameLock) {
             if (out.length() > 0) return android.graphics.BitmapFactory.decodeFile(out.absolutePath)
             val p = try {
@@ -2890,13 +2902,16 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
                 return null
             }
             return try {
-                p.inputStream.use { it.readBytes() }
+                val said = p.inputStream.bufferedReader().readText()
                 if (!p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) {
                     p.destroyForcibly()
+                    why?.append(" ffmpeg:timeout")
                     null
                 } else if (out.length() > 0) {
                     android.graphics.BitmapFactory.decodeFile(out.absolutePath)
                 } else {
+                    // Its own words, shortened: this is the line that names the real problem when there is one.
+                    why?.append(" ffmpeg:exit=").append(p.exitValue()).append(':').append(said.take(160))
                     null
                 }
             } finally {
@@ -2954,7 +2969,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
         val key = item.uri.toString() + "|" + item.size
         val cached = thumbCache.get(key)
         if (cached != null) img.setImageBitmap(cached) else artPool.execute {
-            val bmp = rowArt(item.uri, item.name, false, 360, 202, item.path, item.size)
+            val bmp = rowArt(item.uri, item.name, false, 360, 202, item.path, item.size, item.mime)
             if (bmp != null) { thumbCache.put(key, bmp); ui.post { img.setImageBitmap(bmp) } }
         }
         val tick = ImageView(context).apply {
@@ -3185,33 +3200,13 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             clipToOutline = true
         }
         if (video) {
-            // A designed placeholder, not an empty square. Some downloads carry a stream no decoder on the phone will
-            // render, and for those this tile is the row for good - so it has to look deliberate: a soft gradient, the
-            // play glyph on a disc, and the length when the index already knows it.
-            tile.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Ui.tileBg(context), Ui.sheetBg(context))).apply { cornerRadius = 8 * dp }
-            tile.addView(View(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0x59000000)
-                    setStroke(px(1).coerceAtLeast(1), Ui.strokeMid(context))
-                }
-            }, FrameLayout.LayoutParams(px(34), px(34), Gravity.CENTER))
-            tile.addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_play); setColorFilter(0xE6FFFFFF.toInt())
-            }, FrameLayout.LayoutParams(px(17), px(17), Gravity.CENTER))
-            if (item.durMs > 0) tile.addView(TextView(context).apply {
-                val secs = item.durMs / 1000
-                text = if (secs >= 3600) "%d:%02d:%02d".format(secs / 3600, secs / 60 % 60, secs % 60)
-                       else "%d:%02d".format(secs / 60, secs % 60)
-                textSize = 9.5f
-                setTextColor(0xCCFFFFFF.toInt())
-            }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(5), px(3)) })
+            tile.addView(ImageView(context).apply { setImageResource(R.drawable.ic_play); setColorFilter(0x88FFFFFF.toInt()) },
+                FrameLayout.LayoutParams(px(26), px(26), Gravity.CENTER))
             // The same three attempts every other row gets: the thumbnailer, then again after the indexing beat, then a
             // frame out of the file itself. This branch kept the single plain call, which is why the one row he looks at
             // - a video on the Downloads page - stayed an empty square while the grid and the songs were fixed.
             loadArt(tile) {
-                val bmp = rowArt(item.uri, item.name, false, 240, 240, item.path, item.size)
+                val bmp = rowArt(item.uri, item.name, false, 240, 240, item.path, item.size, item.mime)
                 if (bmp != null) ui.post {
                     tile.removeAllViews()
                     tile.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
@@ -3240,7 +3235,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             disc.addView(inner, FrameLayout.LayoutParams(px(44), px(44), Gravity.CENTER))
             tile.addView(disc, FrameLayout.LayoutParams(px(74), px(74), Gravity.CENTER))
             loadArt(tile) {
-                val bmp = rowArt(item.uri, item.name, true, 200, 200, item.path, item.size)
+                val bmp = rowArt(item.uri, item.name, true, 200, 200, item.path, item.size, item.mime)
                 if (bmp != null) ui.post {
                     inner.removeAllViews()
                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
@@ -3363,7 +3358,7 @@ class LibraryPage(private val context: Context, private val hub: Boolean = false
             }
             tile.addView(inner, FrameLayout.LayoutParams(px(38), px(38), Gravity.CENTER))
             loadArt(tile) {
-                val bmp = rowArt(item.uri, item.name, true, 160, 160, item.path, item.size)
+                val bmp = rowArt(item.uri, item.name, true, 160, 160, item.path, item.size, item.mime)
                 if (bmp != null) ui.post {
                     inner.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) },
                         FrameLayout.LayoutParams(-1, -1))
