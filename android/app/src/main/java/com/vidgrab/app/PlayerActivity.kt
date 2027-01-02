@@ -414,6 +414,7 @@ class PlayerActivity : AppCompatActivity() {
             playerView = pv
             root.addView(pv, FrameLayout.LayoutParams(-1, -1))
             buildControls(root, p, name, video = true, pv = pv)
+            startPlayLog(p)
         } else {
             buildControls(root, p, name, video = false, pv = null)
         }
@@ -476,6 +477,79 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var autoCaps = false
+
+    // ---- play diagnostics --------------------------------------------------------------------------------------
+    /** One line every ten seconds of video playback, in Download/VidGrab/wagha-play.txt next to the download log:
+     *  where the player is, the frames it dropped, and how far behind its own presentation time the video renderer
+     *  is (media3 reports that as a running total). A picture held back by a fixed pipeline delay keeps that number
+     *  flat; a renderer that cannot keep up makes it climb with the position, and a sound that runs away from the
+     *  picture shows up as dropped frames and a climbing offset rather than as lag. Which of the two it is decides
+     *  whether the fix belongs in the app or on the device, so it is measured instead of argued about. */
+    private val playLog = StringBuilder()
+    private var playDropped = 0L
+    private var playOffsetUs = 0L
+    private var playOffsetFrames = 0L
+    private var playLogging = false
+    private val playHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun startPlayLog(p: ExoPlayer) {
+        if (playLogging) return
+        playLogging = true
+        try {
+            p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onDroppedVideoFrames(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    droppedFrames: Int, elapsedMs: Long,
+                ) { playDropped += droppedFrames }
+
+                override fun onVideoFrameProcessingOffset(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    totalProcessingOffsetUs: Long, frameCount: Int,
+                ) { playOffsetUs = totalProcessingOffsetUs; playOffsetFrames += frameCount }
+            })
+        } catch (_: Throwable) {}
+        playLog.setLength(0)
+        playLog.append("written ").append(CrashLog.now()).append(" by WAGHA ")
+            .append(CrashLog.appVersion(this)).append('\n')
+        val tick = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                try {
+                    if (p.isPlaying) {
+                        val formats = p.currentTracks.groups.mapNotNull { g ->
+                            if (g.length <= 0) return@mapNotNull null
+                            val f = g.getTrackFormat(0)
+                            when (g.type) {
+                                androidx.media3.common.C.TRACK_TYPE_VIDEO ->
+                                    "v=" + f.codecs + " " + f.width + "x" + f.height + " " + f.frameRate + "fps"
+                                androidx.media3.common.C.TRACK_TYPE_AUDIO ->
+                                    "a=" + f.codecs + " " + f.sampleRate + "Hz/" + f.channelCount + "ch"
+                                else -> null
+                            }
+                        }.joinToString(" ")
+                        val avg = if (playOffsetFrames > 0) playOffsetUs / playOffsetFrames / 1000 else 0L
+                        playLog.append("pos=").append(p.currentPosition / 1000).append('s')
+                            .append(" dropped=").append(playDropped)
+                            .append(" behind=").append(playOffsetUs / 1000).append("ms")
+                            .append(" frames=").append(playOffsetFrames)
+                            .append(" avgBehind=").append(avg).append("ms")
+                            .append(" speed=").append(p.playbackParameters.speed)
+                            .append(' ').append(formats).append('\n')
+                        savePlayLog()
+                    }
+                } catch (_: Throwable) {}
+                playHandler.postDelayed(this, 10_000)
+            }
+        }
+        playHandler.postDelayed(tick, 10_000)
+    }
+
+    private fun savePlayLog() {
+        try {
+            if (playLog.length < 16) return
+            CrashLog.saveNamed(this, "wagha-play.txt", playLog.toString() + "\n" + CrashLog.deviceInfo(this))
+        } catch (_: Throwable) {}
+    }
 
     /** Saved captions stay attached to the video but are not shown until the user picks one with CC. */
     private fun captionsOffByDefault(p: ExoPlayer) {
@@ -2914,6 +2988,8 @@ class PlayerActivity : AppCompatActivity() {
         }
         closeLyricsSheet()
         stopViz()
+        playHandler.removeCallbacksAndMessages(null)
+        if (playLogging) savePlayLog()
         handler.removeCallbacks(fadeRun)
         ticker?.let { handler.removeCallbacks(it) }
         playerView?.player = null
