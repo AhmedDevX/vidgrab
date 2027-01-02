@@ -27,6 +27,11 @@ object Mp4Remux {
         /** Where each track starts on the content timeline, in microseconds. The same number for both means the two
          *  streams began together; a difference is the offset the merge now carries into the edit list. */
         val vStartUs: Long = 0, val aStartUs: Long = 0,
+        /** How far each track is actually held back in the merged file, in microseconds: the difference between the
+         *  two starts plus whatever the stream's own init segment asked for. */
+        val vHoldUs: Long = 0, val aHoldUs: Long = 0,
+        /** Each input's first edit as it stated it ("duration/mediaTime"), or "none", for the log. */
+        val vEdit: String = "none", val aEdit: String = "none",
     )
 
     private const val BUF = 1 shl 20
@@ -233,6 +238,14 @@ object Mp4Remux {
          *  difference in the merged file, or the picture and the sound are shifted against each other for the whole
          *  file. Zero for a plain sample table, whose own edit list already says where it starts. */
         val startUs: Long = 0,
+        /** The input's own movie timescale, needed to read its edit list. Zero when it has no movie header. */
+        val movieScale: Long = 0,
+        /** How long the input's first edit holds the track back before it plays anything, in microseconds: an empty
+         *  edit (media time -1) in the stream's init segment. Dropped by the merge until now, which moved the whole
+         *  stream that much earlier and put the picture behind the sound for the rest of the file. */
+        val editEmptyUs: Long = 0,
+        /** The first edit as the input stated it, for the log: "duration/mediaTime" or "none". */
+        val editDesc: String = "none",
     ) {
         /** Where each sample of a fragmented input lands in the output, once the layout is decided. Null until then,
          *  and always null for a plain sample table, whose chunk offsets are mapped through [newStarts] instead. */
@@ -328,6 +341,18 @@ object Mp4Remux {
 
         val spans = top.filter { it.type == "mdat" }
         if (spans.isEmpty()) throw Fail("no media data in " + file.name)
+        // The input's own edit list: an empty edit in the init segment is the stream saying "hold me back this long".
+        val inputMovieScale = run {
+            val mv = child(raf, moov, "mvhd")
+            if (mv == null) 0L else {
+                val raw = readAt(raf, mv.bodyStart, minOf(mv.bodySize, 32L).toInt())
+                if (raw.size < 20) 0L else if (raw[0].toInt() == 1) u32(raw, 20) else u32(raw, 12)
+            }
+        }
+        val firstEd = firstEdit(raf, trak)
+        val editEmptyUs = if (firstEd != null && firstEd[1] < 0L && inputMovieScale > 0)
+            firstEd[0] * 1_000_000L / inputMovieScale else 0L
+        val editDesc = if (firstEd == null) "none" else firstEd[0].toString() + "/" + firstEd[1]
         if (fragmented) {
             val frags = fragmentSamples(raf, top, moov, trak)
             val samples = frags.samples
@@ -348,9 +373,10 @@ object Mp4Remux {
             val startUs = if (timescale > 0) (frags.baseTicks + firstPts) * 1_000_000L / timescale else 0L
             return Input(file, raf, moov, trak, stbl, handler, timescale, samples.size.toLong(),
                 if (timescale > 0) dur * 1_000_000L / timescale else 0L, spans, LongArray(spans.size), samples,
-                firstPts, startUs)
+                firstPts, startUs, inputMovieScale, editEmptyUs, editDesc)
         }
-        return Input(file, raf, moov, trak, stbl, handler, timescale, sampleCount, endUs, spans, LongArray(spans.size), null)
+        return Input(file, raf, moov, trak, stbl, handler, timescale, sampleCount, endUs, spans, LongArray(spans.size),
+            null, 0L, 0L, inputMovieScale, editEmptyUs, editDesc)
     }
 
     /** A trak rebuilt for the output: chunk offsets moved to where the payload landed, and, for a fragmented input,
@@ -419,11 +445,14 @@ object Mp4Remux {
             // rebuilt here rather than copied. A DASH init states segment_duration 0 ("unknown") and media_time
             // 1024; a player that reads that against the new table starts the picture late or shows nothing while
             // every count and the movie length still add up. That is what 1.6.54 shipped.
-            val stated = elstMediaTime(inp.raf, inp.trak)
+            val stated = firstEdit(inp.raf, inp.trak)?.let { it[1] }
             val mediaTime = if (stated != null && stated >= 0L) stated else inp.firstPts
             // The other track started earlier than this one by [delayUs]: say so with an empty edit, which is how a
             // file states "hold this track back", instead of starting it early and playing the whole file out of sync.
-            val emptyTicks = if (movieScale > 0) delayUs * movieScale / 1_000_000L else 0L
+            // The track is held back by whatever the other stream's start needs plus whatever this stream's own init
+            // said, so an input that states a delay keeps it instead of being moved earlier.
+            val holdUs = delayUs + inp.editEmptyUs
+            val emptyTicks = if (movieScale > 0) holdUs * movieScale / 1_000_000L else 0L
             if (emptyTicks > 0L || mediaTime > 0L) {
                 // The play segment states the media that is actually there from mediaTime on, in movie ticks; the
                 // empty edit in front of it is the delay. Stating the whole media length there instead would make the
@@ -454,16 +483,19 @@ object Mp4Remux {
 
     /** The media time the track's first edit starts at, or null when it has no edit list. A negative value is an empty
      *  edit: a gap in front of the media, not a place to start reading it. */
-    private fun elstMediaTime(raf: RandomAccessFile, trak: Box): Long? {
+    /** The track's first edit as [segment duration, media time] in the input's own units, or null when it has none.
+     *  A media time of -1 is an empty edit: the file is saying "hold this track back for this long", which is a
+     *  statement the merged track has to keep, because dropping it moves the whole stream earlier by that much. */
+    private fun firstEdit(raf: RandomAccessFile, trak: Box): LongArray? {
         val edts = child(raf, trak, "edts") ?: return null
         val elst = child(raf, edts, "elst") ?: return null
         if (elst.bodySize < 20L) return null
-        val b = readAt(raf, elst.bodyStart, minOf(elst.bodySize, 32L).toInt())
+        val b = readAt(raf, elst.bodyStart, minOf(elst.bodySize, 44L).toInt())
         if (u32(b, 4) < 1L) return null
         return if (b[0].toInt() == 1) {
-            if (b.size < 24) null else ByteBuffer.wrap(b).getLong(16)
+            if (b.size < 32) null else longArrayOf(u64(b, 8), ByteBuffer.wrap(b).getLong(16))
         } else {
-            ByteBuffer.wrap(b).getInt(12).toLong()
+            longArrayOf(u32(b, 8), ByteBuffer.wrap(b).getInt(12).toLong())
         }
     }
 
@@ -798,7 +830,8 @@ object Mp4Remux {
                 for (p in pieces) copyRange(p.inp, p.src, p.len, o)
                 o.fd.sync()
             }
-            val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length(), v.startUs, a.startUs)
+            val result = Result(v.sampleCount, a.sampleCount, v.endUs, a.endUs, out.length(), v.startUs, a.startUs,
+                v.startUs - movieStartUs + v.editEmptyUs, a.startUs - movieStartUs + a.editEmptyUs, v.editDesc, a.editDesc)
             // The output must be about the size of its parts: a table rewrite cannot shrink the media.
             val inBytes = video.length() + audio.length()
             // One percent, or 64 KB on a small file: the merge drops each input's edit lists and metadata, which is a
@@ -900,9 +933,8 @@ object Mp4Remux {
                     }
                     val mt = ByteBuffer.wrap(eb).getInt(editAt + 4).toLong()
                     if (mt < 0L) throw Fail("a track carries an empty edit")
-                    val earlierUs = minOf(r.vStartUs, r.aStartUs)
                     val wantHeld = if (movieScale > 0)
-                        ((if (isVideo) r.vStartUs else r.aStartUs) - earlierUs) * movieScale / 1_000_000L else 0L
+                        (if (isVideo) r.vHoldUs else r.aHoldUs) * movieScale / 1_000_000L else 0L
                     if (held != wantHeld) throw Fail("a track is held back by " + held + " ticks, not the " + wantHeld + " its start states")
                     val sttsBox = child(raf, stbl, "stts") ?: throw Fail("a track has no time table")
                     val sb = readAt(raf, sttsBox.bodyStart, sttsBox.bodySize.toInt())

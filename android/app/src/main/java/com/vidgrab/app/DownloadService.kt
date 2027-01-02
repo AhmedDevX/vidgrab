@@ -1952,7 +1952,13 @@ class DownloadService : Service() {
                             " samples to " + (r.aEndUs / 1000) + "ms of " + declaredMs + "ms declared bytes=" + r.bytes +
                             // Where each stream says it starts: equal numbers mean they began together, a difference
                             // is the offset the merge now writes as an empty edit instead of dropping.
-                            " startV=" + (r.vStartUs / 1000) + "ms startA=" + (r.aStartUs / 1000) + "ms")
+                            " startV=" + (r.vStartUs / 1000) + "ms startA=" + (r.aStartUs / 1000) + "ms" +
+                            // What each stream's own init segment said about starting late, and how far each track is
+                            // actually held back in the file that was written: a stream that asks for a delay and a
+                            // file that carries it say the same number here, and a zero next to a real edit is the
+                            // merge having thrown the delay away.
+                            " vEdit=" + r.vEdit + " aEdit=" + r.aEdit +
+                            " holdV=" + (r.vHoldUs / 1000) + "ms holdA=" + (r.aHoldUs / 1000) + "ms")
                     }
                 }
             } catch (e: Throwable) {
