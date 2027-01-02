@@ -161,6 +161,7 @@ jobs:
             --tests "com.vidgrab.app.FastDlScaleTest" \
             --tests "com.vidgrab.app.Mp4RemuxTracksTest" \
             --tests "com.vidgrab.app.CoverArtTest" \
+            --tests "com.vidgrab.app.QueueEditTest" \
             --console=plain 2>&1 | tee ../unit-tests.log
           # A gate that silently ran nothing must not read as green: the result files are listed and counted, and the
           # PageBuildTest result has to exist by name.
@@ -177,6 +178,7 @@ jobs:
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.FastDlScaleTest.xml
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.Mp4RemuxTracksTest.xml
           test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.CoverArtTest.xml
+          test -f app/build/test-results/testReleaseUnitTest/TEST-com.vidgrab.app.QueueEditTest.xml
 
       - name: Keep the unit test log when they fail
         if: failure()

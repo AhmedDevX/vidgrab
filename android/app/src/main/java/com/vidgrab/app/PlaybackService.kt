@@ -16,6 +16,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 
+/** What an add to the queue did: how many songs went in, and how many of them were a second copy of a song the
+ *  queue already held. */
+class QueueAdd(val added: Int, val copies: Int)
+
 /** What the in-app player shares with the background-playback service and the mini-player. */
 object PlaybackBridge {
     @Volatile var player: ExoPlayer? = null
@@ -42,35 +46,28 @@ object PlaybackBridge {
         return true
     }
 
-    /** Puts songs in the queue right after the one playing now (songs already in it are skipped). Returns how many were added. */
-    fun addToQueue(u: List<String>, n: List<String>): Int {
-        val have = queueUris.toHashSet()
-        val au = ArrayList<String>(); val an = ArrayList<String>()
-        for (i in u.indices) if (u[i] !in have && u[i] !in au) { au.add(u[i]); an.add(n.getOrNull(i) ?: "") }
-        if (au.isEmpty()) return 0
+    /** Puts songs in the queue right after the one playing now. A song the queue already holds goes in again as a
+     *  second copy, so it plays next; the first copy keeps its place. Returns what the add put in. */
+    fun addToQueue(u: List<String>, n: List<String>): QueueAdd {
+        val r = QueueEdit.add(queueUris, queueIdx, u)
+        if (r.songs.isEmpty()) return QueueAdd(0, 0)
         val cur = queueUris.getOrNull(queueIdx)
         val names = ArrayList(queueNames); while (names.size < queueUris.size) names.add("")
+        val an = r.songs.map { s -> n.getOrNull(u.indexOf(s)) ?: "" }
         // Next in line, not last: with the first song playing the new one is second, and after two songs have played
         // it is the fourth. Nothing playing (or an index that no longer matches the queue) means the end of the queue.
-        val at = if (queueIdx in queueUris.indices) queueIdx + 1 else queueUris.size
-        val nu = ArrayList<String>(queueUris.size + au.size)
-        nu.addAll(queueUris.subList(0, at)); nu.addAll(au); nu.addAll(queueUris.subList(at, queueUris.size))
-        val nn = ArrayList<String>(names.size + an.size)
-        nn.addAll(names.subList(0, at)); nn.addAll(an); nn.addAll(names.subList(at, names.size))
-        queueUris = nu; queueNames = nn
+        queueUris = r.queue
+        queueNames = QueueEdit.splice(names, an, r.at)
         // The same place in the natural (unshuffled) order, so switching shuffle off keeps it next to where it was added.
         naturalUris?.let { nat ->
             val natNames = (naturalNames ?: emptyList()).toMutableList()
             while (natNames.size < nat.size) natNames.add("")
             val i = if (cur == null) -1 else nat.indexOf(cur)
             val natAt = if (i >= 0) i + 1 else nat.size
-            val mu = ArrayList<String>(nat.size + au.size)
-            mu.addAll(nat.subList(0, natAt)); mu.addAll(au); mu.addAll(nat.subList(natAt, nat.size))
-            val mn = ArrayList<String>(natNames.size + an.size)
-            mn.addAll(natNames.subList(0, natAt)); mn.addAll(an); mn.addAll(natNames.subList(natAt, natNames.size))
-            naturalUris = mu; naturalNames = mn
+            naturalUris = QueueEdit.splice(nat, r.songs, natAt)
+            naturalNames = QueueEdit.splice(natNames, an, natAt)
         }
-        return au.size
+        return QueueAdd(r.added, r.copies)
     }
     /** True while the full player screen is open; it then handles "next song" itself. */
     @Volatile var screenOpen: Boolean = false
