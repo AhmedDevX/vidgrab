@@ -8,6 +8,7 @@
 - The app's own player read tries ios_producer as well, next to visionos, so a download can start from a link that needs no token. A client whose links were refused is not chosen again in that session: the read kept landing on android_vr because it answered, even though every one of its links was refused.
 - The timing file now opens with the yt-dlp version, the client list and the silence budget, and closes with the yt-dlp version too.
 - The settings header pill shows the same thing: `v1.6.66-test (10666)`, read from the package every time the app comes forward instead of once at startup, so it cannot show a build that is no longer installed.
+- A video row with no picture now draws its frame from the file itself, three ways (the real path, then the uri through a plain file descriptor, then the plain call), and writes why each way failed into the app's log. The app's downloads are MediaStore "downloads" rows, which neither the thumbnailer nor setDataSource(Context, Uri) reliably accepts on Android 13 and newer, though the same bytes open fine through a descriptor.
 - A log now names the build that wrote it, name and versionCode, and the time it was written: `written 2027-01-02 10:31:05 by WAGHA 1.6.66-test (10666)` as the first line and `app: 1.6.66-test (10666)` in the footer. The file is only rewritten when a download ends, so a log sent before that still belongs to the build that ran the previous download; with the date and the number on it, that is now visible instead of looking like the app reporting the wrong version.
 
 ## v1.6.61
